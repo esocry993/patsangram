@@ -105,34 +105,6 @@ pub fn first_copy(_: bool) -> bool {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
-// Windows shows notifications only of the programs it knows by name.
-#[cfg(windows)]
-pub fn introduce(dir: &std::path::Path) {
-    use windows_sys::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
-    let icon = dir.join("notification.png");
-    let picture = include_bytes!("../icons/toast.png");
-    if std::fs::read(&icon).ok().as_deref() != Some(picture) {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(&icon, picture);
-    }
-    let key = wide("Software\\Classes\\AppUserModelId\\dev.rustgram.desktop");
-    for (name, value) in [("DisplayName", NAME), ("IconUri", &icon.to_string_lossy())] {
-        let value = wide(value);
-        unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                wide(name).as_ptr(),
-                REG_SZ,
-                value.as_ptr().cast(),
-                (value.len() * 2) as u32,
-            );
-        }
-    }
-}
-#[cfg(not(windows))]
-pub fn introduce(_: &std::path::Path) {}
-
 // Shows a photo or a video of the open chat in its own window.
 #[tauri::command]
 pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Result<(), ()> {

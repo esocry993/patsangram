@@ -4,6 +4,7 @@ import "./chat.css"
 import "./glass.css"
 import { App } from "./App"
 import { Frame } from "./Frame"
+import { Popups } from "./Popups"
 import { Viewer } from "./Viewer"
 import { native } from "./native"
 import { start } from "./settings"
@@ -11,13 +12,17 @@ import { start } from "./settings"
 start()
 native()
 const view = location.hash.match(/^#view=([0-9a-f]{32})$/)
+// The window of the notifications, see alerts.rs.
+const popups = location.hash === "#popups"
 // The photo window is half transparent, see desktop.rs.
-if (view) document.documentElement.dataset.view = ""
+if (view || popups) document.documentElement.dataset.view = ""
 // The main window draws its bar itself.
 else document.documentElement.dataset.framed = ""
 createRoot(document.getElementById("root")!).render(
   view ? (
     <Viewer first={view[1]} />
+  ) : popups ? (
+    <Popups />
   ) : (
     <>
       <Frame />

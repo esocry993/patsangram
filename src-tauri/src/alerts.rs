@@ -1,23 +1,31 @@
-use crate::dialogs::{kind, list, num};
+use crate::dialogs::{body, kind, list, num, string, Dialogs};
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Mutex,
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager};
-use tauri_plugin_notification::NotificationExt;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-pub struct Preferences {
+// The program shows its notifications itself, in a small window in the corner of the
+// screen, see Popups.tsx. The window is made for the first of them and goes away soon after
+// the last one, so it costs nothing in between.
+const LABEL: &str = "popups";
+const WIDTH: f64 = 372.0;
+
+pub struct Popups {
     disabled: PathBuf,
-    enabled: Arc<AtomicBool>,
+    enabled: AtomicBool,
+    // What the page has not taken yet.
+    waiting: Mutex<Vec<Value>>,
+    open: AtomicBool,
 }
 #[tauri::command]
-pub fn alerts(state: tauri::State<'_, Preferences>, enabled: Option<bool>) -> Result<bool, ()> {
+pub fn alerts(state: tauri::State<'_, Popups>, enabled: Option<bool>) -> Result<bool, ()> {
     if let Some(value) = enabled {
         if value {
             if let Err(e) = std::fs::remove_file(&state.disabled) {
@@ -34,43 +42,36 @@ pub fn alerts(state: tauri::State<'_, Preferences>, enabled: Option<bool>) -> Re
 }
 pub fn setup(app: &AppHandle, dir: PathBuf) -> Listener {
     let disabled = dir.join("notifications.off");
-    let enabled = Arc::new(AtomicBool::new(!disabled.exists()));
-    app.manage(Preferences {
+    app.manage(Popups {
+        enabled: AtomicBool::new(!disabled.exists()),
         disabled,
-        enabled: enabled.clone(),
+        waiting: Mutex::default(),
+        open: AtomicBool::new(false),
     });
-    let handle = app.clone();
-    let _ = app.notification().on_action(move |_| {
-        if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.unminimize();
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
-    });
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(i64, i64)>(32);
-    let handle = app.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        while let Some((chat, active)) = rx.recv().await {
-            if !enabled.load(Ordering::Acquire) {
-                continue;
+        while let Some(news) = rx.recv().await {
+            let state = app.state::<Popups>();
+            match news {
+                News::Came { chat, active, list } => {
+                    let seen = chat == active
+                        && app
+                            .get_webview_window("main")
+                            .is_some_and(|w| w.is_focused().unwrap_or(false));
+                    if seen || !state.enabled.load(Ordering::Acquire) || screen::busy() {
+                        continue;
+                    }
+                    state.waiting.lock().unwrap().extend(list);
+                }
+                News::Gone(ids) => {
+                    if !state.open.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    state.waiting.lock().unwrap().push(json!({"gone":ids}));
+                }
             }
-            if chat == active
-                && handle
-                    .get_webview_window("main")
-                    .is_some_and(|w| w.is_focused().unwrap_or(false))
-            {
-                continue;
-            }
-            if handle
-                .notification()
-                .builder()
-                .title(crate::desktop::NAME)
-                .body("Новое сообщение в Telegram")
-                .show()
-                .is_err()
-            {
-                tracing::warn!("Could not dispatch desktop notification")
-            }
+            raise(&app).await;
         }
     });
     Listener {
@@ -78,29 +79,258 @@ pub fn setup(app: &AppHandle, dir: PathBuf) -> Listener {
         seen: VecDeque::new(),
     }
 }
+async fn raise(app: &AppHandle) {
+    let state = app.state::<Popups>();
+    if state.open.load(Ordering::Acquire) {
+        if let Some(w) = app.get_webview_window(LABEL) {
+            let _ = w.eval("window.dispatchEvent(new Event('popups'))");
+            return;
+        }
+    }
+    // The last window may still be on its way out.
+    for _ in 0..20 {
+        if build(app).is_ok() {
+            state.open.store(true, Ordering::Release);
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    state.waiting.lock().unwrap().clear();
+    tracing::warn!("Could not show a notification")
+}
+fn build(app: &AppHandle) -> tauri::Result<()> {
+    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#popups".into()))
+        .title(crate::desktop::NAME)
+        .inner_size(WIDTH, 100.0)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .initialization_script("document.documentElement.dataset.view = ''")
+        .always_on_top(true)
+        .skip_taskbar(true)
+        // What the user is typing elsewhere is not interrupted.
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .build()
+        .map(|_| ())
+}
+fn own(window: &WebviewWindow) -> Result<(), ()> {
+    (window.label() == LABEL).then_some(()).ok_or(())
+}
+#[tauri::command]
+pub fn popups(window: WebviewWindow, state: tauri::State<'_, Popups>) -> Result<Vec<Value>, ()> {
+    own(&window)?;
+    Ok(std::mem::take(&mut *state.waiting.lock().unwrap()))
+}
+// The page knows how high its notifications are. Without a height the window is hidden.
+#[tauri::command]
+pub async fn place_popups(window: WebviewWindow, height: f64) -> Result<(), ()> {
+    own(&window)?;
+    let screen = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or(window.current_monitor().ok().flatten())
+        .ok_or(())?;
+    let k = screen.scale_factor();
+    let work = screen.work_area();
+    let (w, h) = (
+        (WIDTH * k) as i32,
+        ((height.clamp(0.0, 900.0) * k) as i32).min(work.size.height as i32),
+    );
+    let at = (
+        work.position.x + work.size.width as i32 - w,
+        work.position.y + work.size.height as i32 - h,
+    );
+    screen::place(&window, at, (w, h))
+}
+// True when the window is gone, false when something new has come meanwhile.
+#[tauri::command]
+pub async fn close_popups(
+    window: WebviewWindow,
+    state: tauri::State<'_, Popups>,
+) -> Result<bool, ()> {
+    own(&window)?;
+    if !state.waiting.lock().unwrap().is_empty() {
+        return Ok(false);
+    }
+    state.open.store(false, Ordering::Release);
+    window.destroy().map_err(|_| ())?;
+    Ok(true)
+}
+// The sound of a new message, the one that is chosen in Windows.
+#[tauri::command]
+pub fn chime() {
+    screen::chime()
+}
+// How many seconds nobody has touched the mouse or the keyboard.
+#[tauri::command]
+pub fn rest() -> u32 {
+    screen::rest()
+}
+#[tauri::command]
+pub async fn front(app: AppHandle) {
+    crate::desktop::show(&app)
+}
+// Shows how a notification looks, from the settings.
+#[tauri::command]
+pub async fn sample_popup(app: AppHandle) {
+    let state = app.state::<Popups>();
+    state.waiting.lock().unwrap().push(json!({"id":-1,"chat":0,"title":crate::desktop::NAME,"avatar":0,"sender":"",
+        "text":"Так выглядят новые сообщения. Нажатие открывает чат."}));
+    raise(&app).await
+}
+
+#[cfg(windows)]
+mod screen {
+    use tauri::WebviewWindow;
+    use windows_sys::Win32::{
+        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT, SND_SYSTEM},
+        System::SystemInformation::GetTickCount,
+        UI::{
+            Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+            Shell::{
+                SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+                QUNS_RUNNING_D3D_FULL_SCREEN,
+            },
+            WindowsAndMessaging::{
+                SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOSIZE, SWP_SHOWWINDOW,
+            },
+        },
+    };
+    // A game, a film or a presentation over the whole screen is left in peace.
+    pub fn busy() -> bool {
+        let mut state = 0;
+        let known = unsafe { SHQueryUserNotificationState(&mut state) } == 0;
+        known
+            && matches!(
+                state,
+                QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
+            )
+    }
+    // At once and without activation: moved and resized apart the window would flicker.
+    pub fn place(window: &WebviewWindow, at: (i32, i32), size: (i32, i32)) -> Result<(), ()> {
+        let handle = window.hwnd().map_err(|_| ())?.0;
+        let how = if size.1 > 0 {
+            SWP_NOACTIVATE | SWP_SHOWWINDOW
+        } else {
+            SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE
+        };
+        let done =
+            unsafe { SetWindowPos(handle, HWND_TOPMOST, at.0, at.1, size.0, size.1, how) };
+        (done != 0).then_some(()).ok_or(())
+    }
+    pub fn chime() {
+        let name: Vec<u16> = "Notification.Default\0".encode_utf16().collect();
+        unsafe {
+            PlaySoundW(
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM,
+            );
+        }
+    }
+    pub fn rest() -> u32 {
+        let mut last = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        unsafe {
+            if GetLastInputInfo(&mut last) == 0 {
+                return 0;
+            }
+            GetTickCount().wrapping_sub(last.dwTime) / 1000
+        }
+    }
+}
+#[cfg(not(windows))]
+mod screen {
+    use tauri::WebviewWindow;
+    pub fn busy() -> bool {
+        false
+    }
+    pub fn place(window: &WebviewWindow, at: (i32, i32), size: (i32, i32)) -> Result<(), ()> {
+        if size.1 == 0 {
+            return window.hide().map_err(|_| ());
+        }
+        window
+            .set_size(tauri::PhysicalSize::new(size.0, size.1))
+            .and_then(|_| window.set_position(tauri::PhysicalPosition::new(at.0, at.1)))
+            .and_then(|_| window.show())
+            .map_err(|_| ())
+    }
+    pub fn chime() {}
+    pub fn rest() -> u32 {
+        0
+    }
+}
+
 pub fn subscribe() -> Value {
     json!({"@type":"setOption","name":"notification_group_count_max","value":{"@type":"optionValueInteger","value":"25"},"@extra":"notification-option"})
 }
+enum News {
+    Came {
+        chat: i64,
+        active: i64,
+        list: Vec<Value>,
+    },
+    // Read or taken away meanwhile.
+    Gone(Vec<i64>),
+}
 pub struct Listener {
-    tx: tokio::sync::mpsc::Sender<(i64, i64)>,
+    tx: tokio::sync::mpsc::Sender<News>,
     seen: VecDeque<i64>,
 }
 impl Listener {
-    pub fn event(&mut self, v: &Value, active: i64) {
+    pub fn event(&mut self, v: &Value, dialogs: &Dialogs, active: i64) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        if let Some(chat) = candidate(v, now, &mut self.seen) {
-            let _ = self.tx.try_send((chat, active));
+        let gone: Vec<_> = list(&v["removed_notification_ids"]).iter().map(num).collect();
+        if !gone.is_empty() {
+            let _ = self.tx.try_send(News::Gone(gone));
         }
+        let new = candidates(v, now, &mut self.seen);
+        if new.is_empty() {
+            return;
+        }
+        let chat = num(&v["chat_id"]);
+        // After a long time offline many come at once, the last ones are enough.
+        let list = new[new.len().saturating_sub(3)..]
+            .iter()
+            .map(|n| popup(n, chat, dialogs))
+            .collect();
+        let _ = self.tx.try_send(News::Came { chat, active, list });
     }
 }
-fn candidate(v: &Value, now: i64, seen: &mut VecDeque<i64>) -> Option<i64> {
+fn popup(n: &Value, chat: i64, dialogs: &Dialogs) -> Value {
+    let (t, d) = (&n["type"], dialogs.dialog(chat));
+    let m = &t["message"];
+    let group = d.as_ref().is_some_and(|d| d.kind == "group");
+    let text = if t["show_preview"] == false {
+        "Новое сообщение".into()
+    } else {
+        body(&m["content"])
+    };
+    json!({
+        "id":n["id"],
+        "chat":chat,
+        "title":d.as_ref().map_or("", |d| d.title.as_str()),
+        "avatar":d.as_ref().map_or(0, |d| d.avatar),
+        "sender":if group && t["show_preview"] != false { dialogs.name(&m["sender_id"]) } else { String::new() },
+        "text":text.chars().take(240).collect::<String>(),
+    })
+}
+fn candidates<'a>(v: &'a Value, now: i64, seen: &mut VecDeque<i64>) -> Vec<&'a Value> {
     if kind(v) != "updateNotificationGroup" {
-        return None;
+        return vec![];
     }
-    let mut notify = false;
+    let mut new = vec![];
     for n in list(&v["added_notifications"]) {
         let id = num(&n["id"]);
         let t = &n["type"];
@@ -117,22 +347,32 @@ fn candidate(v: &Value, now: i64, seen: &mut VecDeque<i64>) -> Option<i64> {
             seen.pop_front();
         }
         seen.push_back(id);
-        notify = true;
+        new.push(n);
     }
-    notify.then(|| num(&v["chat_id"]))
+    new
 }
 
 #[test]
 fn only_new_audible_incoming_once() {
     let mut seen = VecDeque::new();
-    let mut v = json!({"@type":"updateNotificationGroup","chat_id":42,"added_notifications":[{"id":7,"date":200,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","message":{"is_outgoing":false}}}]});
-    assert_eq!(candidate(&v, 400, &mut seen), None);
-    assert_eq!(candidate(&v, 201, &mut seen), Some(42));
-    assert_eq!(candidate(&v, 202, &mut seen), None);
+    let mut v = json!({"@type":"updateNotificationGroup","chat_id":42,"added_notifications":[{"id":7,"date":200,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","show_preview":true,"message":{"is_outgoing":false,"content":{"@type":"messageText","text":{"text":"Привет"}}}}}]});
+    assert!(candidates(&v, 400, &mut seen).is_empty());
+    assert_eq!(candidates(&v, 201, &mut seen).len(), 1);
+    assert!(candidates(&v, 202, &mut seen).is_empty());
     seen.clear();
     v["added_notifications"][0]["is_silent"] = json!(true);
-    assert_eq!(candidate(&v, 201, &mut seen), None);
+    assert!(candidates(&v, 201, &mut seen).is_empty());
     v["added_notifications"][0]["is_silent"] = json!(false);
     v["added_notifications"][0]["type"]["message"]["is_outgoing"] = json!(true);
-    assert_eq!(candidate(&v, 201, &mut seen), None);
+    assert!(candidates(&v, 201, &mut seen).is_empty());
+}
+#[test]
+fn a_popup_shows_no_more_than_is_allowed() {
+    let dialogs = Dialogs::default();
+    let mut n = json!({"id":7,"type":{"@type":"notificationTypeNewMessage","show_preview":true,"message":{"content":{"@type":"messageText","text":{"text":"я".repeat(900)}}}}});
+    let p = popup(&n, 42, &dialogs);
+    assert_eq!((num(&p["id"]), num(&p["chat"])), (7, 42));
+    assert_eq!(string(&p["text"]).chars().count(), 240);
+    n["type"]["show_preview"] = json!(false);
+    assert_eq!(popup(&n, 42, &dialogs)["text"], "Новое сообщение");
 }

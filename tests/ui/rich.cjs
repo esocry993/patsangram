@@ -361,9 +361,10 @@ const scenarios = {
       if (await p.getByLabel("Назад к настройкам").count()) await p.getByLabel("Назад к настройкам").click()
       await p.locator(".settings .row", { hasText: name }).click()
     }
-    await open("Оформление")
+    await open("Кастомизация")
     await click(p, "Светлая")
     assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "light")
+    await p.getByRole("tab", { name: "Обои" }).click()
     await click(p, "Закат")
     await p.waitForFunction(() => getComputedStyle(document.querySelector(".wall")).backgroundImage.includes("160deg"))
     await click(p, "Своя картинка")
@@ -1067,7 +1068,7 @@ const scenarios = {
     await button.waitFor()
     // At the bottom of the list, as in Telegram.
     const box = await button.boundingBox()
-    assert.ok(box.x === 0 && Math.round(box.y + box.height) === 740)
+    assert.ok(box.x === 16 && Math.round(box.y + box.height) === 724, JSON.stringify(box))
     await button.click()
     await p.getByText("Не удалось обновить").waitFor()
     await p.evaluate(() => (window.stuck = false))
@@ -1801,15 +1802,19 @@ const scenarios = {
     // The field is round in any case.
     assert.ok(await p.locator(".line-pill").evaluate((e) => parseFloat(getComputedStyle(e).borderRadius) >= 20))
     const list = "#timeline [data-virtuoso-scroller]"
-    // The name stands in the middle and has no photo, the messages go under the head.
-    assert.equal(await p.locator(".chat-head .avatar").count(), 0)
-    const [head, person] = [await box(".chat-head"), await box(".chat-head > .person")]
-    assert.ok(Math.abs(head.x + head.width / 2 - person.x - person.width / 2) < 1, JSON.stringify([head, person]))
+    // The head is a long plate with the photo and the name, the buttons have their own.
+    assert.equal(await p.locator(".chat-head > .person .avatar").count(), 1)
+    const [head, person, tools] = [await box(".chat-head"), await box(".chat-head > .person"), await box(".head-side:last-child")]
+    assert.ok(person.x - head.x < 12 && person.x + person.width < tools.x && person.width > head.width / 2, JSON.stringify([head, person, tools]))
+    // The list of chats is a plate of its own, the wallpaper goes on under it.
+    const [side, walls] = [await box("aside"), await box(".walls")]
+    assert.ok(side.x === 8 && walls.x === 0 && walls.width === 1080, JSON.stringify([side, walls]))
     assert.ok((await box(list)).y <= head.y + 1)
     await p.getByLabel("Меню").click()
     await click(p, "Настройки")
-    await p.locator(".settings .row", { hasText: "Оформление" }).click()
-    await sheet(p).getByText("Стекло, как на айфоне").click()
+    await p.locator(".settings .row", { hasText: "Кастомизация" }).click()
+    await p.getByRole("tab", { name: "Окно" }).click()
+    await sheet(p).getByRole("switch", { name: /^Стекло/ }).click()
     await p.keyboard.press("Escape")
     assert.ok((await filters()) >= 5)
     // Messages go under the head, and the last one stands above the line.
@@ -1823,6 +1828,63 @@ const scenarios = {
     assert.ok(higher.height > line.height + 50 && after.y + after.height <= higher.y + 3, JSON.stringify([after, higher]))
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/glass.png" })
   },
+  async "a channel speaks from the left, also when its owner writes"(p) {
+    const side = (id) => bubble(p, id).evaluate((e) => [e.classList.contains("out"), Math.round(e.getBoundingClientRect().left - document.querySelector(".conversation").getBoundingClientRect().left) < 40])
+    const id = await p.evaluate(() => chats[1].findLast((m) => m.out && !m.service && !m.attachment).id)
+    assert.deepEqual(await side(id), [true, false])
+    await p.evaluate(() => {
+      Object.assign(dialogs[0], { kind: "channel", channel: true, title: "Мой канал", admin: true })
+      for (const m of chats[1]) if (m.out) Object.assign(m, { sender: "Мой канал", from: 0, views: 19 })
+      bump()
+    })
+    await p.locator(".name", { hasText: "Мой канал" }).first().waitFor()
+    assert.deepEqual(await side(id), [false, true])
+    // Views instead of ticks.
+    assert.equal(await bubble(p, id).locator(".meta .views").count(), 1)
+    assert.equal(await bubble(p, id).locator(".meta > .icon").count(), 0)
+    // A post that is still on its way shows that.
+    await p.evaluate((id) => ((chats[1].find((m) => m.id === id).state = "pending"), bump()), id)
+    await bubble(p, id).locator(".meta > .icon").waitFor()
+  },
+  async "a voice message is seen well"(p) {
+    const voice = p.locator(".voice").first()
+    const [plate, sign, bar, back] = await voice.evaluate((v) => {
+      const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+      const rgb = (value, under) => {
+        if (under) (c.fillStyle = under), c.fillRect(0, 0, 1, 1)
+        c.fillStyle = value
+        c.fillRect(0, 0, 1, 1)
+        return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3)
+      }
+      const b = v.querySelector(".round-button"), ground = getComputedStyle(v.closest(".bubble")).backgroundColor
+      return [rgb(getComputedStyle(b).backgroundColor), rgb(getComputedStyle(b).color), rgb(getComputedStyle(v.querySelector(".wave i:not(.past)")).backgroundColor, ground), rgb(ground)]
+    })
+    const light = ([r, g, b]) => [r, g, b].map((x) => ((x /= 255) <= 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0)
+    const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+    assert.deepEqual(sign, [255, 255, 255])
+    assert.ok(contrast(plate, back) > 3 && contrast(sign, plate) > 2.8 && contrast(bar, back) > 3, JSON.stringify([plate, bar, back]))
+  },
+  async "the folder of the looks: a sample and one part at a time"(p) {
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await p.locator(".settings .row", { hasText: "Кастомизация" }).click()
+    const sample = p.locator(".sample .bubble").first()
+    const radius = () => sample.evaluate((e) => getComputedStyle(e).borderTopLeftRadius)
+    assert.equal(await radius(), "16px")
+    await p.getByRole("tab", { name: "Сообщения" }).click()
+    await sheet(p).getByLabel("Скругление").fill("4")
+    assert.equal(await radius(), "4px")
+    await p.getByRole("tab", { name: "Обои" }).click()
+    assert.equal(await sheet(p).getByLabel("Скругление").count(), 0)
+    // Every plate fits into the window without a scroll sideways.
+    assert.equal(await p.locator(".settings .sheet-body").evaluate((e) => e.scrollWidth <= e.clientWidth), true)
+    await p.getByLabel("Назад к настройкам").click()
+    await p.locator(".settings .row", { hasText: "Уведомления" }).click()
+    await sheet(p).getByLabel("Что показывать в уведомлении").selectOption("name")
+    await click(p, "Показать пример")
+    assert.equal((await invoked(p, "sample_popup")).length, 1)
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).alertShow), "name")
+  },
   async "custom reactions are seen, put and taken away"(p) {
     const own = "5368324170671202286"
     await p.evaluate((own) => {
@@ -1833,9 +1895,11 @@ const scenarios = {
     const row = bubble(p, 7).locator(".reaction-row button")
     await row.first().locator(".custom-emoji img").waitFor()
     assert.deepEqual(await row.locator("> span:last-child").allInnerTexts(), ["3", "1", "5"])
-    // Each has a solid plate, nothing under it shows through.
-    const plates = await row.evaluateAll((l) => l.map((b) => getComputedStyle(b).backgroundColor))
-    for (const c of plates) assert.ok(/^rgb\(|^color\(srgb [\d.]+ [\d.]+ [\d.]+\)$/.test(c), c)
+    // Small and without a plate, in one line with the time.
+    const looks = await row.evaluateAll((l) => l.map((b) => [getComputedStyle(b).backgroundColor, b.offsetHeight]))
+    for (const [c, h] of looks) assert.ok(c === "rgba(0, 0, 0, 0)" && h <= 20, c + h)
+    const [chip, clock] = [await row.first().boundingBox(), await bubble(p, 7).locator(".reaction-row > .meta").boundingBox()]
+    assert.ok(Math.abs(chip.y + chip.height / 2 - clock.y - clock.height / 2) < 4 && clock.x > chip.x + chip.width, JSON.stringify([chip, clock]))
     assert.equal(await row.nth(2).isDisabled(), true)
     await row.first().click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "", custom: own, remove: true })
@@ -2377,7 +2441,7 @@ const scenarios = {
     // A scrolled window does not jump to its top while it goes away.
     await p.getByLabel("Меню").click()
     await click(p, "Настройки")
-    await click(p, "Оформление")
+    await click(p, "Конфиденциальность")
     await p.waitForTimeout(300)
     const kept = await p.evaluate(() => new Promise((done) => {
       document.querySelector(".settings .sheet-body").scrollTop = 240
@@ -2451,6 +2515,61 @@ const list = () => [
   message(8, "Голосовое сообщение", [], { out: false, deleted: 1766000000, plain: false, caption: "", attachment: file("voice", "voice.ogg", { duration: 7, waveform: wave }) }),
   message(9, "Голосовое сообщение", [], { out: false, deleted: 1766000000, plain: false, caption: "", attachment: file("voice", "voice.ogg", { duration: 7, ready: false, lost: true }) }),
 ]
+// The window in the corner of the screen.
+async function notices() {
+  const { browser, page: p, errors } = await start(list(), { viewport: { width: 372, height: 400 } }, "#popups")
+  try {
+    const come = (...news) => p.evaluate((news) => ((window.news = news), window.dispatchEvent(new Event("popups"))), news)
+    const one = (id, more) => ({ id, chat: 1, title: "Анна", avatar: 501, sender: "", text: "Ты где?", ...more })
+    const height = async () => (await invoked(p, "place_popups")).at(-1).height
+    const cards = p.locator(".popup")
+    // Nothing yet: no frame of the main window, and the window stays hidden.
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "place_popups"))
+    assert.deepEqual([await height(), await p.locator(".frame").count()], [0, 0])
+    await come(one(11))
+    await cards.first().waitFor()
+    assert.ok((await height()) > 80)
+    assert.equal((await invoked(p, "chime")).length, 1)
+    assert.match(await cards.first().innerText(), /Анна[^]*Ты где\?/)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/popup.png" })
+    // A group tells who writes, a third one brings the button for all.
+    await come(one(12, { chat: 2, title: "Поход", sender: "Иван" }), one(13, { chat: 3, title: "Новости", avatar: 0, text: "я".repeat(240) }))
+    await cards.nth(2).waitFor()
+    assert.match(await cards.nth(1).innerText(), /Поход[^]*Иван: Ты где/)
+    assert.ok((await cards.nth(2).boundingBox()).height < 90)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/popups.png" })
+    // What was read elsewhere goes away by itself.
+    await come({ gone: [12] })
+    await p.waitForFunction(() => document.querySelectorAll(".popup").length === 2)
+    // A press opens the chat in the program.
+    await cards.first().locator(".popup-main").click()
+    await p.waitForFunction(() => document.querySelectorAll(".popup").length === 1)
+    assert.equal((await invoked(p, "front")).length, 1)
+    assert.deepEqual((await invoked(p, "messaging")).at(-1).command, { kind: "open", chat: 1 })
+    await cards.first().hover()
+    await cards.first().getByLabel("Скрыть").click()
+    await p.waitForFunction(() => window.invoked.filter(([c]) => c === "place_popups").at(-1)[1].height === 0)
+    // Nobody is at the computer: it waits. Somebody is: it goes after six seconds.
+    await p.mouse.move(0, 399)
+    await p.evaluate(() => (window.away = 60))
+    await come(one(14))
+    await p.waitForTimeout(7000)
+    assert.equal(await cards.count(), 1)
+    await p.evaluate(() => (window.away = 0))
+    await p.waitForFunction(() => !document.querySelector(".popup"), null, { timeout: 9000 })
+    // Without details nothing of the message is seen.
+    await p.evaluate(() => localStorage.setItem("rustgram.settings", JSON.stringify({ animations: false, alertShow: "none", alertSound: false })))
+    await p.reload()
+    await come(one(15))
+    await cards.first().waitFor()
+    assert.doesNotMatch(await cards.first().innerText(), /Анна|Ты где/)
+    assert.equal(await cards.first().locator(".avatar").count(), 0)
+    assert.equal((await invoked(p, "chime")).length, 0)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+}
 async function viewer() {
   const rows = list()
   rows.push(message(10, "Видео", [], { plain: false, caption: "Ролик", attachment: file("video", "video.webm", { width: 480, height: 300, duration: 4 }) }))
@@ -2725,7 +2844,7 @@ async function drawing() {
     } finally {
       for (const b of [browser, ...more]) await b.close()
     }
-  }]), ["photo window with all photos of the chat", viewer], ["drawing on a photo", drawing]]
+  }]), ["the notifications of the program", notices], ["photo window with all photos of the chat", viewer], ["drawing on a photo", drawing]]
   for (const [name, run] of all) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue
     try {

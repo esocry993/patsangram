@@ -89,7 +89,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
       if (!saved.bang) sessionStorage.setItem("rustgram.bang", "1")
       // Without movement the checks do not have to wait for it.
       if (!localStorage.getItem("rustgram.settings"))
-        localStorage.setItem("rustgram.settings", JSON.stringify({ animations: false, ...saved.settings }))
+        localStorage.setItem("rustgram.settings", JSON.stringify({ animations: false, glass: false, ...saved.settings }))
       const now = Math.floor(Date.now() / 1000)
       const dialog = (id, title, more) => ({ id, title, kind: "user", peer: id, online: false, preview: "Привет", date: now - id * 4000, avatar: 0, unread: 0, pinned: false, channel: false, saved: false, read: 0, emoji: "", premium: false, verified: false, muted: false, marked: false, write: true, member: true, admin: false, contact: true, blocked: false, tick: "", thumb: 0, archived: false, ...more })
       const dialogs = saved.dialogs?.map((d) => dialog(d.id, d.title, d)) ?? [
@@ -182,6 +182,10 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (cmd === "animation") return fixtures[o.key] ?? Promise.reject()
           if (cmd === "avatar") return avatars[o.id] ?? null
           if (cmd === "alerts") return o.enabled ?? true
+          if (cmd === "popups") return (window.news ?? []).splice(0)
+          if (cmd === "close_popups") return true
+          if (cmd === "rest") return window.away ?? 0
+          if (["place_popups", "chime", "front", "sample_popup"].includes(cmd)) return
           if (cmd === "wallpaper") return true
           if (cmd === "save_picture") return true
           if (cmd === "expand_viewer") return (window.wide = !window.wide)

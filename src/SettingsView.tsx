@@ -11,12 +11,12 @@ import { Badge } from "./Badge"
 import { quietly } from "./native"
 import { Backdrop } from "./Backdrop"
 import { Business } from "./Business"
-import { Group, Slider, Switch, Text } from "./Options"
+import { Look } from "./Look"
+import { Group, Switch, Text } from "./Options"
 import { Premium } from "./Premium"
 import { Privacy } from "./Privacy"
 import { known, profile, type Card } from "./Profile"
 import { Face, quick, ReactionGrid, same, usual } from "./Reactions"
-import { doodles, wallpaper, walls } from "./walls"
 import { command } from "./inbox"
 import { day, plural, size, time } from "./when"
 
@@ -83,7 +83,7 @@ const titles: Record<Section, string> = {
   alerts: "Уведомления",
   privacy: "Конфиденциальность",
   chats: "Настройки чатов",
-  look: "Оформление",
+  look: "Кастомизация",
   devices: "Устройства",
   kept: "Удалённые сообщения",
   premium: "Telegram Premium",
@@ -153,7 +153,7 @@ export function SettingsView({
       change({ [key]: value } as Partial<Settings>)
   const pages: Record<Section, ReactNode> = {
     account: <Account me={me} logout={logout} />,
-    look: <Look s={s} set={set} />,
+    look: <Look />,
     chats: (
       <>
         <Group title="Сообщения">
@@ -326,157 +326,6 @@ function Me({ id, card, open }: { id: number; card?: Card; open: () => void }) {
 }
 
 type Set = <K extends keyof Settings>(key: K) => (value: Settings[K]) => void
-const themes = [
-  ["telegram", "Telegram", "#17212b", "#2b5278"],
-  ["violet", "Сиреневая", "#1a1b27", "#5941ab"],
-  ["black", "Чёрная", "#000000", "#2a2a2e"],
-  ["light", "Светлая", "#ffffff", "#e3f3d3"],
-] as const
-const accents = [
-  "",
-  "#5eb5f7",
-  "#8b7bff",
-  "#e667af",
-  "#f0604f",
-  "#f0a030",
-  "#4fc16d",
-  "#2ec4b6",
-]
-function Look({ s, set }: { s: Settings; set: Set }) {
-  const [error, setError] = useState(false)
-  return (
-    <>
-      <Group title="Тема">
-        <div className="swatches">
-          {themes.map(([id, name, back, bubble]) => (
-            <button
-              key={id}
-              aria-pressed={s.theme === id}
-              onClick={() => set("theme")(id)}
-            >
-              <i style={{ background: back }}>
-                <b style={{ background: bubble }} />
-              </i>
-              {name}
-            </button>
-          ))}
-        </div>
-      </Group>
-
-      <Group title="Цвет акцента">
-        <div className="accents">
-          {accents.map((c) => (
-            <button
-              key={c}
-              aria-label={c || "Как в теме"}
-              title={c || "Как в теме"}
-              aria-pressed={s.accent === c}
-              style={{ background: c || "var(--field)" }}
-              onClick={() => set("accent")(c)}
-            >
-              {!c && "A"}
-            </button>
-          ))}
-        </div>
-      </Group>
-
-      <Group title="Обои чата">
-        <Switch
-          label="Обои из Telegram"
-          note="В чатах, где вы или собеседник поставили свои обои"
-          on={s.chatWalls}
-          set={set("chatWalls")}
-        />
-        <div className="swatches walls">
-          {Object.entries(walls).map(([id, w]) => (
-            <button
-              key={id}
-              aria-pressed={s.wallpaper === id}
-              onClick={() => set("wallpaper")(id)}
-            >
-              <i style={{ background: w.css }}>
-                {s.pattern && <u style={{ backgroundImage: doodles }} />}
-              </i>
-              {w.name}
-            </button>
-          ))}
-          <button
-            aria-pressed={s.wallpaper.startsWith("own:")}
-            onClick={() => {
-              setError(false)
-              invoke<boolean>("wallpaper")
-                .then((ok) => ok && set("wallpaper")("own:" + Date.now()))
-                .catch(() => setError(true))
-            }}
-          >
-            <i
-              style={{
-                background: s.wallpaper.startsWith("own:")
-                  ? wallpaper(s)
-                  : "var(--field)",
-              }}
-            >
-              <Icon name="photo" />
-            </i>
-            Своя картинка
-          </button>
-        </div>
-        {error && (
-          <p role="alert">Подойдёт JPG, PNG или WebP размером до 15 МБ.</p>
-        )}
-        <Switch label="Узор поверх обоев" on={s.pattern} set={set("pattern")} />
-        <Slider
-          label="Затемнение"
-          value={s.dim}
-          min={0}
-          max={80}
-          unit="%"
-          set={set("dim")}
-        />
-        <Slider
-          label="Размытие"
-          value={s.blur}
-          min={0}
-          max={30}
-          unit=" px"
-          set={set("blur")}
-        />
-      </Group>
-
-      <Group title="Сообщения">
-        <Slider
-          label="Размер текста"
-          value={s.font}
-          min={12}
-          max={22}
-          unit=" px"
-          set={set("font")}
-        />
-        <Slider
-          label="Скругление"
-          value={s.radius}
-          min={0}
-          max={22}
-          unit=" px"
-          set={set("radius")}
-        />
-        <Switch label="Стекло, как на айфоне" on={s.glass} set={set("glass")} />
-        <Switch label="Хвостик у сообщений" on={s.tail} set={set("tail")} />
-        <Switch label="Широкие сообщения" on={s.wide} set={set("wide")} />
-        <Switch label="Квадратные аватары" on={s.square} set={set("square")} />
-      </Group>
-
-      <Group title="Движение">
-        <Switch
-          label="Анимации интерфейса"
-          on={s.animations}
-          set={set("animations")}
-        />
-      </Group>
-    </>
-  )
-}
-
 type Info = {
   enabled: boolean
   failed: boolean
@@ -565,6 +414,7 @@ function Kept({
 }
 
 function Alerts({ available }: { available: boolean }) {
+  const s = useSettings()
   const [on, setOn] = useState<boolean>()
   const [failed, setFailed] = useState(false)
   const ask = (enabled: boolean | null) =>
@@ -576,12 +426,41 @@ function Alerts({ available }: { available: boolean }) {
     <>
       <Group>
         <Switch
-          label="Уведомления Windows"
-          note="Без текста сообщения"
+          label="Уведомления"
+          note="Окошки самой программы в углу экрана"
           on={on ?? false}
           disabled={!available || on === undefined}
           set={(v) => void ask(v)}
         />
+        <label className="option">
+          <span>Что показывать</span>
+          <select
+            aria-label="Что показывать в уведомлении"
+            value={s.alertShow}
+            disabled={!on}
+            onChange={(e) =>
+              change({ alertShow: e.target.value as Settings["alertShow"] })
+            }
+          >
+            <option value="all">Имя и текст</option>
+            <option value="name">Только имя</option>
+            <option value="none">Без подробностей</option>
+          </select>
+        </label>
+        <Switch
+          label="Звук"
+          on={s.alertSound}
+          disabled={!on}
+          set={(alertSound) => change({ alertSound })}
+        />
+      </Group>
+      <Group>
+        <button
+          className="wide"
+          onClick={() => void invoke("sample_popup").catch(() => {})}
+        >
+          Показать пример
+        </button>
       </Group>
       {(failed || !available) && (
         <p role="alert">Telegram не включил уведомления для этой сессии.</p>

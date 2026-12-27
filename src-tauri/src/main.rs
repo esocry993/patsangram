@@ -89,11 +89,9 @@ fn main() {
     }
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("rgmedia", downloads::stream)
-        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             desktop::main_window(app.handle())?;
             let dir = app.path().app_local_data_dir()?;
-            desktop::introduce(&dir);
             desktop::listen_for_exit(app.handle().clone());
             let listener = alerts::setup(app.handle(), dir.clone());
             app.manage(Service::start(dir, Some(listener)));
@@ -113,6 +111,13 @@ fn main() {
             downloads::save_picture,
             downloads::animation,
             alerts::alerts,
+            alerts::popups,
+            alerts::place_popups,
+            alerts::close_popups,
+            alerts::sample_popup,
+            alerts::chime,
+            alerts::rest,
+            alerts::front,
             archive::archive,
             media::choose_file,
             media::avatar,

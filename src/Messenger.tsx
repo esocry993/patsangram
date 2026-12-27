@@ -8,7 +8,7 @@ import { Contacts } from "./Contacts"
 import { Badge } from "./Badge"
 import { CallView } from "./CallView"
 import { ChatMenu } from "./ChatMenu"
-import { ChatWall, WallSheet } from "./ChatWall"
+import { WallSheet } from "./ChatWall"
 import { blank, Composer, Silent, type Work } from "./Composer"
 import { Contact } from "./Contact"
 import { SendGift } from "./Gifts"
@@ -29,7 +29,7 @@ import { Splash } from "./Splash"
 import { Timeline } from "./Timeline"
 import { HANDOVER } from "./Viewer"
 import { clean, useSettings } from "./settings"
-import { doodles, wallpaper } from "./walls"
+import { Walls } from "./Wallpaper"
 import { status } from "./when"
 import { ZoomLayer } from "./Zoom"
 
@@ -152,33 +152,7 @@ export function Messenger({ network, logout, authError }: Props) {
       />
       {data && selected ? (
         <div className="conversation">
-          {wall ? (
-            <ChatWall wall={wall} />
-          ) : (
-            <>
-              <div
-                className="wall"
-                aria-hidden
-                style={{
-                  background: wallpaper(s),
-                  filter: s.blur ? `blur(${s.blur}px)` : undefined,
-                  inset: s.blur ? -s.blur * 2 : 0,
-                }}
-              />
-              <div
-                className="wall shade"
-                aria-hidden
-                style={{ backgroundColor: `rgb(0 0 0 / ${s.dim}%)` }}
-              />
-              {s.pattern && (
-                <div
-                  className="wall doodles"
-                  aria-hidden
-                  style={{ backgroundImage: doodles }}
-                />
-              )}
-            </>
-          )}
+          <Walls own={wall} />
           <header className="chat-head">
             <span className="head-side">
               <button
@@ -194,6 +168,7 @@ export function Messenger({ network, logout, authError }: Props) {
               aria-label="Открыть профиль"
               onClick={() => show({ kind: "profile", id: selected.id })}
             >
+              <Avatar chat={selected} />
               <span className="detail">
                 <b dir="auto" className="with-badge">
                   <span>{clean(selected.title) || "Без имени"}</span>
@@ -304,6 +279,7 @@ export function Messenger({ network, logout, authError }: Props) {
         </div>
       ) : (
         <div className="empty">
+          <Walls />
           <span className="pill">Выберите, кому хотели бы написать</span>
         </div>
       )}

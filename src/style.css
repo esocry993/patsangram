@@ -38,6 +38,8 @@
   --out-dim: #8fb8dc;
   --accent: #5eb5f7;
   --button: #2f6ea5;
+  /* The round button of a voice, a track or a file. */
+  --play: color-mix(in srgb, var(--accent) 82%, #06203a);
   --field: #242f3d;
   --menu: #1c2733;
   --danger: #ec6d6d;
@@ -102,6 +104,7 @@
   --out-dim: #5fa04b;
   --accent: #1f86d2;
   --button: #3390ec;
+  --play: var(--accent);
   --field: #eff2f5;
   --menu: #fff;
   --danger: #d8453b;

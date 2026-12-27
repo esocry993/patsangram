@@ -99,7 +99,7 @@ fn run(
             if deadline.is_none() {
                 if view.step == Step::Ready && event["@type"] == "updateNotificationGroup" {
                     if let Some(l) = listener.as_mut() {
-                        l.event(&event, model.active())
+                        l.event(&event, &model.dialogs, model.active())
                     }
                 }
                 if event["@type"] == "updateOption" && event["name"] == "my_id" {
