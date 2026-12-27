@@ -6,6 +6,12 @@ on:
     tags: ["v*"]
   # Without a tag the programs are only built, they stay in the run as artifacts.
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Mac, на котором собирается версия для iPhone
+        type: choice
+        default: macos-26-intel
+        options: [macos-26-intel, macos-26, macos-15-intel, macos-15]
 permissions:
   contents: read
 
@@ -49,7 +55,7 @@ jobs:
     name: iPhone
     needs: check
     # The machines with Apple processors are often all taken, then a job waits for nothing.
-    runs-on: ${{ vars.MAC || 'macos-26-intel' }}
+    runs-on: ${{ inputs.mac || 'macos-26-intel' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
