@@ -137,6 +137,7 @@ export function Media({
   fallback,
   overlay,
   pack,
+  once,
 }: {
   file: Attachment
   chat: number
@@ -145,6 +146,8 @@ export function Media({
   overlay?: ReactNode
   // Shows the set of a sticker.
   pack?: (key: string) => void
+  // A sticker that moves one time, like the picture of a gift.
+  once?: boolean
 }) {
   const aside = useContext(Aside)
   const [mine, setMine] = useState<"wait" | "ready" | "failed">()
@@ -302,9 +305,9 @@ export function Media({
         {busy !== undefined ? <Ring value={busy} /> : <Icon name="sticker" />}
       </button>
     ) : a.kind === "tgs" ? (
-      <Animation file={a.key} fail={() => setBroken(true)} />
+      <Animation file={a.key} once={once} fail={() => setBroken(true)} />
     ) : a.kind === "clip" ? (
-      <Clip className="sticker-art" muted autoPlay loop src={src} />
+      <Clip className="sticker-art" muted autoPlay loop={!once} src={src} />
     ) : (
       <img className="sticker-art" alt="Стикер" src={src} />
     )

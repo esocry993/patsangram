@@ -1633,6 +1633,70 @@ const scenarios = {
     await p.getByTitle("Флаги").click()
     await p.waitForFunction(() => document.querySelector('.reel [aria-current="true"]')?.title === "Флаги")
   },
+  async "choosing a set of emoji scrolls only the list"(p) {
+    // Blurred wallpaper is larger than the chat around it.
+    await p.evaluate(() => ((state.wall = { kind: "image", key: "wallpaper", ready: true, colors: [], angle: 0, blur: true, dim: 30, intensity: 0, inverted: false }), bump()))
+    await p.locator(".own-wall").waitFor()
+    await click(p, "Эмодзи и стикеры")
+    await p.locator(".ribbon button").first().waitFor()
+    // Nothing around the list may move, even what hides a part of itself.
+    const moved = () => p.evaluate(() => [...document.querySelectorAll("*")].filter((e) => e.scrollTop > 0 && !e.matches(".panel-list, [data-virtuoso-scroller]")).map((e) => e.className || e.tagName))
+    const top = () => p.locator(".chat-head").evaluate((e) => e.getBoundingClientRect().top)
+    const head = await top()
+    for (const title of ["Котики", "Мои эмодзи", "Флаги", "Котики"]) {
+      await p.getByTitle(title, { exact: true }).first().click()
+      await p.waitForTimeout(80)
+      assert.deepEqual([await moved(), await top()], [[], head], title)
+    }
+    assert.ok(await p.locator('[data-pack="92"]').evaluate((e) => Math.abs(e.getBoundingClientRect().top - e.closest(".panel-list").getBoundingClientRect().top) < 400))
+    await click(p, "Стикеры")
+    await p.getByTitle("Пёсели").click()
+    await p.waitForTimeout(80)
+    assert.deepEqual([await moved(), await top()], [[], head])
+  },
+  async "a gift in a profile tells about itself and moves once"(p) {
+    await p.locator(".chat-head .person").click()
+    await p.locator("dialog .row", { hasText: "Подар" }).first().click()
+    const cards = p.locator("dialog .gifts > button")
+    const canvas = cards.nth(1).locator(".gift-art canvas")
+    await canvas.waitFor()
+    assert.equal(await moves(canvas), true)
+    await p.waitForTimeout(2500)
+    assert.equal(await moves(canvas), false)
+    await cards.first().click()
+    let facts = await sheet(p).locator(".traits").innerText()
+    for (const x of ["Владелец", "Тест", "От кого", "Аня", "Подарен", "Цена", "50", "3 из 1"]) assert.ok(facts.includes(x), x + "\n" + facts)
+    assert.ok((await sheet(p).innerText()).includes("видны только вам"))
+    await p.keyboard.press("Escape")
+    await cards.nth(1).click()
+    await sheet(p).getByText("Оценка").waitFor()
+    facts = await sheet(p).innerText()
+    for (const x of ["Космос", "1,5%", "Выпущено", "Куплен", "Перепродан", "Впервые подарен", "Держи"]) assert.ok(facts.includes(x), x + "\n" + facts)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/gift.png" })
+    // The giver opens like any other person.
+    await sheet(p).getByRole("button", { name: "Иван" }).click()
+    await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()
+  },
+  async "saved messages: only the deleted ones, and each can be removed"(p) {
+    await p.getByLabel("Действия с чатом").click()
+    await pick(p, "Удалённые сообщения")
+    const texts = () => p.locator(".records article > p").allInnerTexts()
+    await p.locator(".records article").waitFor()
+    assert.deepEqual(await texts(), ["Это я удалил"])
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/records.png" })
+    await sheet(p).getByRole("button", { name: "Изменённые" }).click()
+    await p.waitForFunction(() => document.querySelector(".records article > p")?.innerText === "Встретимся в восемь")
+    await sheet(p).getByRole("button", { name: "Все", exact: true }).click()
+    await p.waitForFunction(() => document.querySelectorAll(".records article").length === 3)
+    await sheet(p).getByRole("button", { name: "Удалённые", exact: true }).click()
+    await p.waitForFunction(() => document.querySelectorAll(".records article").length === 1)
+    // One press only asks.
+    await sheet(p).getByRole("button", { name: "Убрать" }).click()
+    assert.deepEqual(await texts(), ["Это я удалил"])
+    await sheet(p).getByRole("button", { name: "Точно убрать?" }).click()
+    await sheet(p).getByText("Удалённых сообщений нет").waitFor()
+    assert.deepEqual((await invoked(p, "archive")).at(-1), { request: { kind: "forget", chat: 1, id: 5 } })
+  },
   async "the long list stays light"(_p, open) {
     const dialogs = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, title: "Чат " + (i + 1), avatar: i % 2 ? 501 : 502, emoji: i % 3 ? "" : "77", unread: i === 2 ? 3 : 0, tick: i === 1 ? "check" : "" }))
     const { page: p, errors } = await open([], { dialogs, chats: Object.fromEntries(dialogs.map((d) => [d.id, []])), settings: { animations: true } })

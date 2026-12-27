@@ -501,7 +501,7 @@ export function Profile({
         ) : place === "common" ? (
           <Common id={card.id} open={go} />
         ) : place === "gifts" ? (
-          <ReceivedGifts id={card.id} />
+          <ReceivedGifts id={card.id} name={card.title} person={open} />
         ) : place !== "main" ? (
           <Shared
             key={place}

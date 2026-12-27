@@ -62,11 +62,16 @@ export function StickerArt({
   src: raw,
   alt,
   still,
+  once,
+  played,
   ready,
   onError,
 }: {
   src: string
   alt: string
+  // Moves one time, when it is first seen, and then stands.
+  once?: boolean
+  played?: () => void
   // Only the first frame, for long lists.
   still?: boolean
   // The first picture is on the screen.
@@ -109,11 +114,16 @@ export function StickerArt({
           container: box.current,
           renderer: "canvas",
           animationData: data,
-          loop: true,
+          loop: !once,
           autoplay:
             !still && !matchMedia("(prefers-reduced-motion: reduce)").matches,
         })
         if (ready) animation.addEventListener("DOMLoaded", ready)
+        if (once)
+          animation.addEventListener("complete", () => {
+            watcher?.disconnect()
+            played?.()
+          })
         // As many frames as there are in the file, not as many as the screen can show.
         animation.setSubframe(false)
         // Rows wait above and below the visible part, nobody sees them move there.
@@ -151,10 +161,11 @@ export function StickerArt({
         src={video}
         muted
         autoPlay={!still}
-        loop
+        loop={!once}
         playsInline
         aria-label={alt}
         onLoadedData={ready}
+        onEnded={played}
         onError={() => setBroken(true)}
       />
     ) : null
@@ -164,7 +175,15 @@ export function StickerArt({
   return tint ? <span className="tint">{picture}</span> : picture
 }
 
-export function Animation({ file, fail }: { file: string; fail: () => void }) {
+export function Animation({
+  file,
+  once,
+  fail,
+}: {
+  file: string
+  once?: boolean
+  fail: () => void
+}) {
   const [src, setSrc] = useState("")
   useEffect(() => {
     let live = true
@@ -182,7 +201,12 @@ export function Animation({ file, fail }: { file: string; fail: () => void }) {
   return (
     <div className="sticker-art">
       {src && (
-        <StickerArt src={src} alt="Анимированный стикер" onError={fail} />
+        <StickerArt
+          src={src}
+          alt="Анимированный стикер"
+          once={once}
+          onError={fail}
+        />
       )}
     </div>
   )

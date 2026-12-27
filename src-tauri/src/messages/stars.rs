@@ -15,6 +15,59 @@ pub struct Present {
     days: i64,
     paint: Option<Paint>,
     refunded: bool,
+    // Of a gift that can be looked at closer.
+    facts: Value,
+    giver: Value,
+    owner: Value,
+}
+// Somebody who has a profile here. Without a name there is nobody to show.
+pub fn someone(sender: &Value, dialogs: &Dialogs) -> Value {
+    let name = dialogs.name(sender);
+    if name.is_empty() {
+        return Value::Null;
+    }
+    json!({"id":num(&sender["user_id"]) + num(&sender["chat_id"]),"name":name})
+}
+// What is known about a gift itself, wherever it was met.
+pub fn facts(g: &Value, unique: bool, dialogs: &Dialogs) -> Value {
+    if !unique {
+        let limits = &g["overall_limits"];
+        return json!({"total":num(&limits["total_count"]),"left":num(&limits["remaining_count"])});
+    }
+    let traits: Vec<_> = [("Модель", "model"), ("Фон", "backdrop"), ("Узор", "symbol")]
+        .iter()
+        .filter(|(_, key)| !string(&g[key]["name"]).is_empty())
+        .map(|(label, key)| {
+            let rarity = &g[key]["rarity"];
+            let rare = match kind(rarity) {
+                "upgradedGiftAttributeRarityUncommon" => "необычный".into(),
+                "upgradedGiftAttributeRarityRare" => "редкий".into(),
+                "upgradedGiftAttributeRarityEpic" => "эпический".into(),
+                "upgradedGiftAttributeRarityLegendary" => "легендарный".into(),
+                _ if num(&rarity["per_mille"]) > 0 => {
+                    let n = num(&rarity["per_mille"]);
+                    let tenth = if n % 10 > 0 {
+                        format!(",{}", n % 10)
+                    } else {
+                        String::new()
+                    };
+                    format!("{}{tenth}%", n / 10)
+                }
+                _ => String::new(),
+            };
+            json!({"label":label,"name":g[key]["name"],"rare":rare})
+        })
+        .collect();
+    let first = &g["original_details"];
+    let mut owner = someone(&g["owner_id"], dialogs);
+    if owner.is_null() && !string(&g["owner_name"]).is_empty() {
+        owner = json!({"id":0,"name":g["owner_name"]});
+    }
+    json!({"owner":owner,"address":g["owner_address"],"traits":traits,"name":g["name"],
+        "issued":num(&g["total_upgraded_count"]),"total":num(&g["max_upgraded_count"]),
+        "sale":num(&g["resale_parameters"]["star_count"]),"burned":g["is_burned"] == true,
+        "first":first.is_object().then(||json!({"from":someone(&first["sender_id"],dialogs),"to":someone(&first["receiver_id"],dialogs),
+            "date":first["date"],"text":first["text"]["text"]}))})
 }
 impl Present {
     pub fn parse(c: &Value, out: bool, dialogs: &Dialogs) -> Option<Self> {
@@ -57,6 +110,13 @@ impl Present {
             } else {
                 Paint::gift(&g["background"], &Value::Null)
             },
+            facts: match super::kind(c) {
+                "messageGift" => facts(g, false, dialogs),
+                "messageUpgradedGift" => facts(g, true, dialogs),
+                _ => Value::Null,
+            },
+            giver: someone(&c["sender_id"], dialogs),
+            owner: someone(&c["receiver_id"], dialogs),
             refunded: c["was_refunded"] == true || super::kind(c) == "messageRefundedUpgradedGift",
         })
     }

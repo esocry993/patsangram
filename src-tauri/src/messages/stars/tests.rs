@@ -332,3 +332,61 @@ fn the_gift_button_belongs_to_both_sides() {
     );
     assert!(shown(&m).is_null());
 }
+
+#[test]
+fn a_received_gift_tells_its_story() {
+    let mut m = Model::default();
+    for (id, name) in [(5, "Анна"), (9, "Пётр")] {
+        m.event(
+            &json!({"@type":"updateUser","user":{"id":id,"first_name":name,"type":{"@type":"userTypeRegular"}}}),
+            |_| {},
+        );
+    }
+    let user = |id: i64| json!({"@type":"messageSenderUser","user_id":id});
+    let sticker = json!({"sticker":{"id":3}});
+    let mille = |n: i64| json!({"@type":"upgradedGiftAttributeRarityPerMille","per_mille":n});
+    let unique = json!({"name":"Bear-42","title":"Мишка","number":42,"owner_id":user(9),"total_upgraded_count":7,"max_upgraded_count":100,
+        "model":{"name":"Космос","sticker":sticker,"rarity":mille(15)},"symbol":{"name":"Звезда","sticker":{"id":"9"},"rarity":mille(20)},
+        "backdrop":{"name":"Чёрный","colors":{"center_color":1,"edge_color":2},"rarity":{"@type":"upgradedGiftAttributeRarityEpic"}},
+        "original_details":{"sender_id":user(5),"receiver_id":user(9),"date":70,"text":{"text":"Держи"}}});
+    let (sent, rx) = inspect(&mut m, json!({"kind":"received","id":9,"offset":""}));
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"receivedGifts","total_count":2,"next_offset":"","gifts":[
+            {"date":80,"sender_id":user(5),"text":{"text":"Ура"},"is_private":true,"gift":{"@type":"sentGiftUpgraded","gift":unique}},
+            {"date":90,"text":{"text":""},"gift":{"@type":"sentGiftRegular","gift":{"id":"1","star_count":50,"sticker":sticker,
+                "overall_limits":{"total_count":1000,"remaining_count":3}}}}]}),
+    );
+    let list = answer(rx)["items"].clone();
+    assert_eq!(list[0]["from"], json!({"id":5,"name":"Анна"}));
+    assert_eq!(list[0]["private"], true);
+    let facts = &list[0]["facts"];
+    assert_eq!(facts["owner"]["name"], "Пётр");
+    let rare: Vec<_> = list_of(&facts["traits"], "rare");
+    assert_eq!(rare, ["1,5%", "эпический", "2%"]);
+    assert_eq!(
+        (&facts["issued"], &facts["total"]),
+        (&json!(7), &json!(100))
+    );
+    assert_eq!(
+        facts["first"],
+        json!({"from":{"id":5,"name":"Анна"},"to":{"id":9,"name":"Пётр"},"date":70,"text":"Держи"})
+    );
+    // The giver may stay unknown.
+    assert!(list[1]["from"].is_null());
+    assert_eq!(list[1]["facts"], json!({"total":1000,"left":3}));
+
+    let (sent, rx) = inspect(&mut m, json!({"kind":"worth","name":"Bear-42"}));
+    assert_eq!(sent[0]["@type"], "getUpgradedGiftValueInfo");
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"upgradedGiftValueInfo","currency":"USD","value":1250,"is_value_average":true,"initial_sale_date":60,
+            "initial_sale_star_count":500,"last_sale_date":0,"last_sale_price":0}),
+    );
+    assert_eq!(answer(rx)["stars"], 500);
+}
+fn list_of<'a>(v: &'a Value, key: &str) -> Vec<&'a str> {
+    list(v).iter().map(|x| string(&x[key])).collect()
+}

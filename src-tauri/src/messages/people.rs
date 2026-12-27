@@ -361,6 +361,10 @@ impl Model {
                     "collection_id":0,"exclude_unsaved":true,"offset":offset,"limit":60}),
                 Step::Received,
             ),
+            Inspect::Worth { name } if !name.is_empty() && name.len() <= 128 => ask(
+                json!({"@type":"getUpgradedGiftValueInfo","name":name}),
+                Step::Worth,
+            ),
             Inspect::Username { name } => ask(
                 json!({"@type":"checkChatUsername","chat_id":self.dialogs.me(),"username":name}),
                 Step::Username,
@@ -513,7 +517,8 @@ impl Model {
                 let g = &r["gift"]["gift"];
                 let unique = kind(&r["gift"]) == "sentGiftUpgraded";
                 let art = if unique { &g["model"]["sticker"] } else { &g["sticker"] };
-                Some(json!({"sticker":self.sticker(art)?,"date":r["date"],"from":self.dialogs.name(&r["sender_id"]),
+                Some(json!({"sticker":self.sticker(art)?,"date":r["date"],"from":stars::someone(&r["sender_id"],&self.dialogs),"private":r["is_private"],"refunded":r["was_refunded"],
+                    "facts":stars::facts(g,unique,&self.dialogs),
                     "text":r["text"]["text"],"stars":g["star_count"],"title":if unique {json!(format!("{} #{}",string(&g["title"]),num(&g["number"])))}else{Value::Null},
                     "paint":unique.then(||Paint::unique(g))}))
             })
@@ -549,6 +554,8 @@ impl Model {
             Step::Cover => ready(self.cover(v)?),
             Step::Gifts => ready(self.gifts(v).into()),
             Step::Received => ready(self.received(v)),
+            Step::Worth => ready(json!({"currency":v["currency"],"value":v["value"],"average":v["is_value_average"],
+                "first":v["initial_sale_date"],"stars":v["initial_sale_star_count"],"last":v["last_sale_date"],"price":v["last_sale_price"]})),
             Step::Username => ready(json!(match kind(v) {
                 "checkChatUsernameResultOk" => "ok",
                 "checkChatUsernameResultUsernameInvalid" => "invalid",

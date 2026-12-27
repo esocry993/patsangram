@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Backdrop, type Paint } from "./Backdrop"
+import { GiftCard, type Facts, type Someone } from "./GiftCard"
 import { command, explain, type Message } from "./inbox"
 import { Icon } from "./icons"
 import { Media } from "./Media"
@@ -27,7 +28,19 @@ type Gift = {
   total: number
   left: number
 }
-export function Art({ file, still }: { file: number; still?: boolean }) {
+// Gifts that have already moved in front of the user, by the file of the picture.
+const seen = new Set<string>()
+export function Art({
+  file,
+  still,
+  mark,
+}: {
+  file: number
+  still?: boolean
+  // Moves only when it is seen for the first time under this name.
+  mark?: string
+}) {
+  const [quiet] = useState(() => !!mark && seen.has(mark))
   const [ref, near] = useNear<HTMLSpanElement>("80px")
   const [src, setSrc] = useState("")
   useEffect(() => {
@@ -42,7 +55,15 @@ export function Art({ file, still }: { file: number; still?: boolean }) {
   }, [near])
   return (
     <span className="gift-art" ref={ref}>
-      {near && src && <StickerArt src={src} alt="" still={still} />}
+      {near && src && (
+        <StickerArt
+          src={src}
+          alt=""
+          still={still || quiet || (!!mark && seen.has(mark))}
+          once={!!mark}
+          played={mark ? () => seen.add(mark) : undefined}
+        />
+      )}
     </span>
   )
 }
@@ -61,6 +82,7 @@ export function Present({
   person: (id: number) => void
 }) {
   const g = m.gift!
+  const [open, setOpen] = useState(false)
   const from = g.from || (m.out ? "" : m.sender)
   const time = g.months
     ? plural(g.months, "месяц", "месяца", "месяцев")
@@ -69,8 +91,13 @@ export function Present({
       : ""
   return (
     <div
-      className="present"
+      className={"present" + (g.facts ? " known" : "")}
       style={g.paint ? { color: g.paint.ink } : undefined}
+      onClick={(e) => {
+        // Links and names in the wish work by themselves.
+        const own = (e.target as Element).closest("button, a, dialog")
+        if (g.facts && !own) setOpen(true)
+      }}
     >
       {g.paint && <Backdrop paint={g.paint} unit={62} middle={80} />}
       {m.attachment && !m.attachment.lost ? (
@@ -79,6 +106,7 @@ export function Present({
           chat={chat}
           id={m.id}
           file={m.attachment}
+          once
         />
       ) : (
         <span className="present-icon">
@@ -115,6 +143,27 @@ export function Present({
         </div>
       )}
       {g.refunded && <small>Возвращён</small>}
+      {open && g.facts && (
+        <GiftCard
+          title={g.title || null}
+          art={
+            m.attachment &&
+            !m.attachment.lost && (
+              <Media chat={chat} id={m.id} file={m.attachment} once />
+            )
+          }
+          paint={g.paint}
+          stars={g.kind === "gift" ? g.stars : 0}
+          date={m.date}
+          from={g.giver}
+          owner={g.owner}
+          text={g.note}
+          refunded={g.refunded}
+          facts={g.facts}
+          person={person}
+          close={() => setOpen(false)}
+        />
+      )}
     </div>
   )
 }
@@ -510,13 +559,25 @@ function Market({
 type Received = {
   sticker: Sticker
   date: number
-  from: string
+  from: Someone
   text: string
   stars: number
   title: string | null
   paint: Paint | null
+  private: boolean
+  refunded: boolean
+  facts: Facts
 }
-export function ReceivedGifts({ id }: { id: number }) {
+export function ReceivedGifts({
+  id,
+  name,
+  person,
+}: {
+  id: number
+  name: string
+  person: (id: number) => void
+}) {
+  const [open, setOpen] = useState<Received>()
   const [list, setList] = useState<Received[]>([])
   const [next, setNext] = useState("")
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
@@ -539,17 +600,18 @@ export function ReceivedGifts({ id }: { id: number }) {
     <>
       <div className="gifts">
         {list.map((g, i) => (
-          <span
+          <button
             key={i}
-            title={[g.title, g.from && "От: " + g.from, g.text, day(g.date)]
+            title={[g.title, g.from && "От: " + g.from.name, day(g.date)]
               .filter(Boolean)
               .join("\n")}
             className={g.paint ? "unique" : undefined}
+            onClick={() => setOpen(g)}
           >
             {g.paint && <Backdrop paint={g.paint} unit={36} middle={56} />}
-            <Art file={g.sticker.file} still />
+            <Art file={g.sticker.file} mark={`${id}/${i}/${g.sticker.file}`} />
             {g.title ? <small>{g.title}</small> : stars(g.stars)}
-          </span>
+          </button>
         ))}
       </div>
       {state === "loading" && <p>Загрузка…</p>}
@@ -560,6 +622,23 @@ export function ReceivedGifts({ id }: { id: number }) {
         </button>
       )}
       {state === "ready" && !list.length && <p>Подарков нет</p>}
+      {open && (
+        <GiftCard
+          title={open.title}
+          art={<Art file={open.sticker.file} />}
+          paint={open.paint}
+          stars={open.stars}
+          date={open.date}
+          from={open.from}
+          owner={{ id: 0, name }}
+          hidden={open.private}
+          text={open.text}
+          refunded={open.refunded}
+          facts={open.facts}
+          person={person}
+          close={() => setOpen(undefined)}
+        />
+      )}
     </>
   )
 }

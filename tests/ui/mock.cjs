@@ -200,7 +200,12 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "media") base.limit = r.limit
             const row = (seq, text, more) => ({ chat: 1, id: 5, seq, sent: now - 900, received: now - 900, deleted: null, captured: now - 60 * seq, count: 2, content: { title: "Тест", sender: "Тест", text }, ...more })
             if (r.kind === "history") return { ...base, rows: [row(1, "Встретимся в восемь"), row(9, "Встретимся в семь")] }
-            if (r.kind === "list") return { ...base, rows: [row(1, "Это я удалил", { deleted: now - 40 })] }
+            if (r.kind === "forget") (window.forgotten ??= []).push(r.id)
+            if (r.kind === "list") {
+              const all = [row(1, "Это я удалил", { deleted: now - 40, count: 1 }), row(2, "Встретимся в восемь", { id: 6 }), row(3, "Просто сообщение", { id: 7, count: 1 })]
+              const fits = { deleted: (x) => x.deleted, edited: (x) => !x.deleted && x.count > 1, all: () => true }[r.view]
+              return { ...base, rows: all.filter((x) => fits(x) && !window.forgotten?.includes(x.id)) }
+            }
             return { ...base }
           }
           if (cmd === "card_token") return '{"type":"card","token":"t1"}'
@@ -250,7 +255,10 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
               const paints = [["#7a5cc9", "#3a2a70"], ["#d8a13c", "#7a4a12"], ["#4fa07a", "#1d4a38"], ["#c65b6e", "#5a1f2e"]]
               return { total: 40, next: from ? "" : "20", items: r.query ? [] : Array.from({ length: 20 }, (_, i) => i + from).map((i) => ({ name: "Bear-" + i, title: "Мишка", number: 100 + i, stars: 90 + i, sticker: { file: 900 + i, emoji: "🎁" }, model: "Космос", backdrop: "Чёрный", symbol: "Звезда", paint: { center: paints[i % 4][0], edge: paints[i % 4][1], linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } })) }
             }
-            if (r.kind === "received") return { items: [{ sticker: { file: 700, emoji: "🎁" }, date: now, from: "Аня", text: "С днём рождения", stars: 50, title: null, paint: null }, { sticker: { file: 701, emoji: "🎁" }, date: now, from: "", text: "", stars: 0, title: "Котик #42", paint: { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } }], next: "", total: 2 }
+            if (r.kind === "worth") return { currency: "USD", value: 1250, average: true, first: 1.76e9, stars: 500, last: 1.78e9, price: 990 }
+            if (r.kind === "received") return { items: [{ sticker: { file: 700, emoji: "🎁" }, date: now, from: { id: 2, name: "Аня" }, text: "С днём рождения", stars: 50, title: null, private: true, refunded: false, facts: { total: 1000, left: 3 }, paint: null }, { sticker: { file: 701, emoji: "🎁" }, date: now, from: null, text: "", stars: 0, title: "Котик #42", private: false, refunded: false,
+              facts: { owner: { id: 1, name: "Тест" }, address: "", name: "Cat-42", issued: 7000, total: 10000, sale: 0, burned: false, first: { from: { id: 2, name: "Иван" }, to: { id: 1, name: "Тест" }, date: 1.765e9, text: "Держи" },
+                traits: [{ label: "Модель", name: "Космос", rare: "1,5%" }, { label: "Фон", name: "Сирень", rare: "2%" }, { label: "Узор", name: "Звезда", rare: "редкий" }] }, paint: { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } }], next: "", total: 2 }
             if (r.kind === "shared") {
               const row = (i, more) => ({ id: 100 - i, date: now - i * 700000, out: i % 2 === 0, sender: "Тест", file: null, thumb: null, text: "", links: [], ...more })
               const voice = (i) => row(i, { file: { ...saved.shots[0], key: String(i).padStart(32, "0") + "-voice.ogg", kind: "voice", duration: 7, waveform: "", name: "voice.ogg" } })
@@ -271,7 +279,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "profile") {
               const d = dialogs.find((x) => x.id === r.id)
               const kind = d?.kind ?? "user"
-              return { kind, id: r.id, title: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), username: "name" + Math.abs(r.id), phone: kind === "user" ? "79001234567" : "", contact: true, premium: r.id === 1 || r.id === 7, verified: false, status: kind === "user" ? { kind: "online", at: 0, members: 0, online: 0 } : state.presence, avatar: d?.avatar ?? 0, big: d?.avatar ?? 0, me: r.id === 7, first: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), last: "", emoji: d?.emoji ?? "", paint: window.paint ?? null, call: true, video: true, blocked: !!d?.blocked, gifts: 2, member: true, note: "",  about: "Люблю горы и кофе ☕️", birthdate: kind === "user" ? { day: 5, month: 6, year: 0 } : null, common: 2, personal: window.personal ?? null, business: window.business ?? null, members: kind === "group" ? [{ id: 31, title: "Аня", avatar: 501, status: { kind: "online", at: 0 } }, { id: 32, title: "Пётр", avatar: 0, status: { kind: "recently", at: 0 } }] : [] }
+              return { kind, id: r.id, title: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), username: "name" + Math.abs(r.id), phone: kind === "user" ? "79000000000" : "", contact: true, premium: r.id === 1 || r.id === 7, verified: false, status: kind === "user" ? { kind: "online", at: 0, members: 0, online: 0 } : state.presence, avatar: d?.avatar ?? 0, big: d?.avatar ?? 0, me: r.id === 7, first: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), last: "", emoji: d?.emoji ?? "", paint: window.paint ?? null, call: true, video: true, blocked: !!d?.blocked, gifts: 2, member: true, note: "",  about: "Люблю горы и кофе ☕️", birthdate: kind === "user" ? { day: 5, month: 6, year: 0 } : null, common: 2, personal: window.personal ?? null, business: window.business ?? null, members: kind === "group" ? [{ id: 31, title: "Аня", avatar: 501, status: { kind: "online", at: 0 } }, { id: 32, title: "Пётр", avatar: 0, status: { kind: "recently", at: 0 } }] : [] }
             }
           }
           if (cmd === "messaging") {

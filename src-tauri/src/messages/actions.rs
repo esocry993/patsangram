@@ -113,6 +113,10 @@ pub enum Inspect {
         ids: Vec<String>,
     },
     Gifts,
+    // What a unique gift cost and when it was sold.
+    Worth {
+        name: String,
+    },
     Received {
         id: i64,
         offset: String,
@@ -188,6 +192,7 @@ pub(super) enum Step {
     Packs,
     Gifts,
     Received,
+    Worth,
     Username,
     Shelf(String),
     Market,

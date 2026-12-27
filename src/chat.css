@@ -3815,6 +3815,23 @@ mark {
 }
 .traits dt {
   color: var(--dim);
+  white-space: nowrap;
+}
+.traits dd {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.traits .rare {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: rgb(128 140 152 / 18%);
+  color: var(--accent);
 }
 
 /* Buying stars */
@@ -3954,6 +3971,26 @@ mark {
 .gift-view .gift-art {
   width: 130px;
   height: 130px;
+}
+.gift-view .sticker-art {
+  width: 130px;
+  height: 130px;
+}
+.gift-words,
+.gift-first {
+  width: 100%;
+  text-align: center;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.gift-first {
+  color: var(--dim);
+}
+.gift-first > span {
+  display: block;
+}
+.present.known {
+  cursor: pointer;
 }
 .sheet textarea {
   width: 100%;

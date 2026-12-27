@@ -90,6 +90,10 @@ export type Present = {
   days: number
   paint: Paint | null
   refunded: boolean
+  // Only of a gift that can be looked at closer.
+  facts: import("./GiftCard").Facts | null
+  giver: import("./GiftCard").Someone
+  owner: import("./GiftCard").Someone
 }
 export type Past = {
   video: boolean
