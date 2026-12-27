@@ -96,11 +96,11 @@ export const wash = (
   p: Paint,
   middle?: number,
   left?: number,
-  whole?: boolean,
+  deep?: boolean,
 ): CSSProperties => ({
   background: p.linear
     ? `linear-gradient(${p.center}, ${p.edge})`
-    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${whole ? full(p) : p.center}, ${p.edge} ${whole ? 90 : 75}%)`,
+    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${deep ? full(p) : p.center}, ${p.edge} ${deep ? 90 : 75}%)`,
 })
 
 // Lies behind the content of a positioned box.
@@ -110,6 +110,7 @@ export function Backdrop({
   middle,
   left,
   whole,
+  deep = whole,
 }: {
   paint: Paint
   // Half of the picture in the middle and its distance from the top, in pixels.
@@ -119,6 +120,8 @@ export function Backdrop({
   left?: number
   // The symbols go on to the very edges.
   whole?: boolean
+  // Black stays black, without a light middle.
+  deep?: boolean
 }) {
   const [ref, near] = useNear<HTMLSpanElement>("200px")
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -146,7 +149,7 @@ export function Backdrop({
       className="backdrop"
       aria-hidden
       ref={ref}
-      style={wash(paint, middle, left, whole)}
+      style={wash(paint, middle, left, deep)}
     >
       {paint.pattern && <canvas ref={canvas} />}
     </span>

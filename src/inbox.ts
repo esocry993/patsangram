@@ -66,6 +66,8 @@ export interface Message {
   call: Past | null
   gift: Present | null
   poll: Poll | null
+  // What a bot offers to press under its message.
+  buttons?: Button[][]
   text: string
   out: boolean
   edited: boolean
@@ -166,6 +168,25 @@ export interface Inbox {
   stowed: boolean
   // Pinned messages of the open chat, the newest first.
   pins: Pin[]
+  // The keyboard of a bot under the message line.
+  keyboard: Keyboard | null
+}
+// See bots.rs. The icon is a custom emoji.
+type Look = { text: string; icon: string; style: string }
+export type Key = Look & { act: "text" | "phone" | "poll" | "other" }
+export type Keyboard = {
+  id: number
+  rows: Key[][]
+  // It goes away after the first press.
+  once: boolean
+  // The next message has to be an answer to this one.
+  force: boolean
+  hint: string
+}
+export type Button = Look & {
+  act: "call" | "url" | "copy" | "user" | "other"
+  value?: string
+  user?: number
 }
 export type NewPoll = {
   question: string
@@ -214,6 +235,9 @@ type Command =
       answer?: number
     }
   | { kind: "dialog"; chat: number; action: DialogAction }
+  | { kind: "press"; chat: number; row: number; column: number }
+  | { kind: "unkey"; chat: number }
+  | { kind: "song"; key: string; on: boolean }
   | {
       kind: "contact"
       user: number

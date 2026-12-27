@@ -5,11 +5,13 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { StoryArchive } from "./Channel"
-import { ChannelBox } from "./ChannelBox"
 import { Backdrop, type Paint } from "./Backdrop"
 import { Sheet, type Point } from "./Picker"
 import { Icon } from "./icons"
+import { Code } from "./Code"
+import { Shot as Preview } from "./Sidebar"
+import { Songs } from "./Songs"
+import { live, showLive, Stories, type Live } from "./Stories"
 import { OwnActions, OwnBadge } from "./Account"
 import { Menu, type Item } from "./Menu"
 import { Shape } from "./Shapes"
@@ -21,9 +23,9 @@ import { Confirm, type Ask } from "./ChatMenu"
 import { showGallery, type Shot } from "./gallery"
 import { ReceivedGifts } from "./Gifts"
 import type { Attachment } from "./Media"
-import { inspect, quietly } from "./native"
+import { get, inspect, quietly } from "./native"
 import { Common, Shared, type Kind } from "./Shared"
-import { useSettings } from "./settings"
+import { clean, useSettings } from "./settings"
 import { plural, stamp, status, type Presence } from "./when"
 
 type Person = {
@@ -59,11 +61,19 @@ export type Card = Person & {
   paint?: Paint | null
   // Hours, address and automatic answers of a business account.
   business?: BusinessInfo | null
+  // The name of the gift worn beside the name, the level of the account.
+  tag?: string
+  level?: number | null
+  // The first track of the profile.
+  song?: { title: string; artist: string } | null
+  // Whether it shows stories to everybody.
+  stories?: boolean
   personal?: {
     id: number
     title: string
     avatar: number
     preview: string
+    thumb?: number
     date: number
     status: Presence
   } | null
@@ -111,11 +121,40 @@ export const born = (b: NonNullable<Card["birthdate"]>) => {
   )
 }
 
+// "+41 76 000 00 00": how a number is written in its country.
+const numbers = new Map<string, string>()
+function usePhone(phone?: string) {
+  const [, seen] = useState("")
+  useEffect(() => {
+    if (!phone || numbers.has(phone)) return
+    let live = true
+    get<{ country_calling_code: string; formatted_phone_number: string }>(
+      "getPhoneNumberInfo",
+      { phone_number_prefix: phone },
+    )
+      .then((n) => {
+        if (!n.formatted_phone_number) return
+        numbers.set(
+          phone,
+          `+${n.country_calling_code} ${n.formatted_phone_number}`,
+        )
+        if (live) seen(phone)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [phone])
+  return phone && (numbers.get(phone) ?? "+" + phone)
+}
+
 export function Facts({ card }: { card: Card }) {
   const { ids } = useSettings()
   const [copied, setCopied] = useState("")
+  const [code, setCode] = useState(false)
+  const phone = usePhone(card.phone)
   const rows: [string, string][] = []
-  if (card.phone) rows.push(["+" + card.phone, "Телефон"])
+  if (phone) rows.push([phone, "Телефон"])
   if (card.about)
     rows.push([card.about, card.kind === "user" ? "О себе" : "Описание"])
   if (card.username) rows.push(["@" + card.username, "Имя пользователя"])
@@ -146,18 +185,53 @@ export function Facts({ card }: { card: Card }) {
           <small>{copied === label ? "Скопировано" : label}</small>
         </button>
       ))}
+      {card.username && (
+        <button
+          className="flat code-button"
+          title="QR-код"
+          aria-label="QR-код"
+          style={{
+            top: `${(100 * (rows.findIndex((r) => r[1] === "Имя пользователя") + 0.5)) / rows.length}%`,
+          }}
+          onClick={() => setCode(true)}
+        >
+          <Icon name="qr" />
+        </button>
+      )}
+      {code && <Code card={card} close={() => setCode(false)} />}
     </div>
   )
 }
+
+// The level that Telegram gives for gifts and stars.
+const Level = ({ value }: { value: number }) => (
+  <svg
+    className="level"
+    viewBox="0 0 20 20"
+    width="19"
+    height="19"
+    role="img"
+    aria-label={"Уровень " + value}
+  >
+    <title>{"Уровень " + value}</title>
+    <path d="M10 1.300c2.200 1.300 4.700 1.900 7.300 1.900.6 0 1 .4 1 1v4.600c0 4.700-3.300 8.300-7.800 9.900a1.500 1.500 0 0 1-1 0C5 17.100 1.700 13.500 1.700 8.800V4.200c0-.6.4-1 1-1 2.600 0 5.100-.6 7.300-1.900Z" />
+    <text x="10" y="13.400" textAnchor="middle" fontSize={value > 99 ? 7 : 10}>
+      {value}
+    </text>
+  </svg>
+)
 
 export function Portrait({
   card,
   report,
   reload,
+  stories,
 }: {
   card: Card
   reload: () => void
   report?: (text: string) => void
+  // What was published in the last day.
+  stories?: Live
 }) {
   const picture = (
     <Avatar
@@ -165,46 +239,47 @@ export function Portrait({
       chat={{ id: card.id, title: card.title, avatar: card.big || card.avatar }}
     />
   )
+  const fresh = stories?.items.some((m) => m.id > stories.read)
+  const missing = () => report?.("Сейчас это не открывается.")
   return (
     <div className="portrait">
-      {card.big || card.avatar ? (
-        <button
-          className="portrait-photo"
-          title="Посмотреть фото"
-          aria-label="Посмотреть фото профиля"
-          onClick={() =>
-            void showPhotos(card).catch(() =>
-              report?.("Фото профиля сейчас недоступны."),
-            )
-          }
-        >
-          {picture}
-        </button>
-      ) : (
-        picture
-      )}
-      <h2 dir="auto">
-        {card.title}
-        {card.me ? (
-          <OwnBadge card={card} size={22} reload={reload} />
+      <div className="portrait-face">
+        {stories?.items.length ? (
+          <button
+            className="portrait-photo ring"
+            data-seen={!fresh || undefined}
+            title="Смотреть историю"
+            aria-label="Смотреть историю"
+            onClick={() =>
+              void showLive(card.id, card.title, stories).catch(missing)
+            }
+          >
+            {picture}
+          </button>
+        ) : card.big || card.avatar ? (
+          <button
+            className="portrait-photo"
+            title="Посмотреть фото"
+            aria-label="Посмотреть фото профиля"
+            onClick={() => void showPhotos(card).catch(missing)}
+          >
+            {picture}
+          </button>
         ) : (
-          <Badge who={card} size={22} />
+          picture
+        )}
+        {card.tag && <span className="gift-tag">{card.tag}</span>}
+      </div>
+      <h2 dir="auto">
+        <span>{card.title}</span>
+        {card.me ? (
+          <OwnBadge card={card} size={20} reload={reload} />
+        ) : (
+          <Badge who={card} size={20} />
         )}
       </h2>
-      {card.username && (
-        <button
-          className="handle"
-          title="Скопировать"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText("@" + card.username)
-              .then(() => report?.("Имя пользователя скопировано."))
-          }
-        >
-          @{card.username}
-        </button>
-      )}
       <small className={card.me ? "online" : card.status.kind}>
+        {card.level != null && card.level !== 0 && <Level value={card.level} />}
         {card.me ? "в сети" : status(card.status)}
         {card.scam && <b className="scam">МОШЕННИК</b>}
       </small>
@@ -228,13 +303,13 @@ export function Hero({
       className={"hero" + (paint ? " painted" : "")}
       style={paint ? { color: paint.ink } : undefined}
     >
-      {paint && <Backdrop paint={paint} unit={58} middle={middle} />}
+      {paint && <Backdrop paint={paint} unit={40} middle={middle} deep />}
       {children}
     </div>
   )
 }
 
-type Place = Kind | "common" | "gifts" | "main"
+type Place = Kind | "common" | "gifts" | "songs" | "archive" | "main"
 const names: [Kind, string][] = [
   ["photos", "photo"],
   ["videos", "video"],
@@ -255,6 +330,8 @@ const titles: Record<Place, string> = {
   gifs: "GIF",
   common: "Общие группы",
   gifts: "Подарки",
+  songs: "Музыка",
+  archive: "Архив историй",
 }
 
 export function Profile({
@@ -302,9 +379,9 @@ export function Profile({
   const [place, setPlace] = useState<Place>("main")
   const [ask, setAsk] = useState<Ask>()
   const [menu, setMenu] = useState<Point>()
-  // The channel of the own profile.
-  const [choosing, setChoosing] = useState(false)
-  const [stories, setStories] = useState(false)
+  const [stories, setStories] = useState<Live>()
+  // How many own stories lie in the archive.
+  const [stored, setStored] = useState(0)
   const body = useRef<HTMLDivElement>(null)
   const left = useRef(0)
   // A list opens from its top, and the way back leads to the same row.
@@ -343,6 +420,34 @@ export function Profile({
       live = false
     }
   }, [id])
+  // Groups, bots and the service chat have no stories.
+  const alive =
+    !!card &&
+    card.id === id &&
+    card.kind !== "group" &&
+    !card.bot &&
+    !card.service
+  const mine = !!card?.me
+  useEffect(() => {
+    let here = true
+    setStories(undefined)
+    if (!alive) return
+    live(id)
+      .then((l) => here && setStories(l))
+      .catch(() => {})
+    if (mine)
+      quietly<{ total: number }>({
+        kind: "stories",
+        chat: id,
+        from: 0,
+        limit: 1,
+      })
+        .then((r) => here && setStored(r.total))
+        .catch(() => {})
+    return () => {
+      here = false
+    }
+  }, [id, alive, mine])
   const person = card?.kind === "user" && !card.me && !card.service
   const act = (action: Parameters<typeof command>[0]) =>
     void command(action)
@@ -372,7 +477,7 @@ export function Profile({
           run: () => call(false),
         },
         chat && {
-          icon: muted ? "belloff" : "bell",
+          icon: muted ? "mute" : "bell",
           label: muted ? "Без звука" : "Звук",
           run: () =>
             act({
@@ -499,6 +604,16 @@ export function Profile({
           <p>Загрузка…</p>
         ) : place === "common" ? (
           <Common id={card.id} open={go} />
+        ) : place === "songs" ? (
+          <Songs id={card.id} own={card.me} report={report} changed={load} />
+        ) : place === "archive" ? (
+          <Shared
+            id={card.id}
+            kind="stories"
+            title="История"
+            jump={() => {}}
+            report={report}
+          />
         ) : place === "gifts" ? (
           <ReceivedGifts
             id={card.id}
@@ -517,8 +632,13 @@ export function Profile({
           />
         ) : (
           <>
-            <Hero paint={card.paint} middle={82}>
-              <Portrait card={card} report={report} reload={load} />
+            <Hero paint={card.paint} middle={64}>
+              <Portrait
+                card={card}
+                report={report}
+                reload={load}
+                stories={stories}
+              />
               {card.me ? (
                 <OwnActions
                   card={card}
@@ -538,12 +658,27 @@ export function Profile({
                           aria-haspopup={a.label === "Ещё" ? "menu" : undefined}
                           onClick={a.run}
                         >
-                          <Icon name={a.icon} size={24} />
+                          <Shape name={a.icon} size={22} />
                           {a.label}
                         </button>
                       ),
                   )}
                 </div>
+              )}
+              {card.song && (
+                <button
+                  className="song-pill"
+                  title="Музыка профиля"
+                  onClick={() => enter("songs")}
+                >
+                  <Icon name="notes" size={14} />
+                  <span dir="auto">
+                    {card.song.artist && <b>{card.song.artist}</b>}
+                    {card.song.artist && " – "}
+                    {card.song.title}
+                  </span>
+                  <Icon name="right" size={12} />
+                </button>
               )}
             </Hero>
             {card.personal && (
@@ -559,7 +694,17 @@ export function Profile({
                       <time>{stamp(card.personal.date)}</time>
                     </span>
                     <span className="row-line">
-                      <span dir="auto">{card.personal.preview}</span>
+                      <span dir="auto">
+                        {!!card.personal.thumb && (
+                          <Preview
+                            chat={{
+                              id: card.personal.id,
+                              thumb: card.personal.thumb,
+                            }}
+                          />
+                        )}
+                        {clean(card.personal.preview)}
+                      </span>
                     </span>
                     <small>
                       {card.personal.status.members
@@ -568,40 +713,26 @@ export function Profile({
                     </small>
                   </span>
                 </button>
-                {card.me && (
-                  <button className="row" onClick={() => setChoosing(true)}>
-                    <Icon name="edit" size={24} />
-                    <span>Сменить канал</span>
-                  </button>
-                )}
-              </div>
-            )}
-            {card.me && !card.personal && (
-              <div className="part">
-                <button className="row" onClick={() => setChoosing(true)}>
-                  <Icon name="horn" size={24} />
-                  <span>Добавить канал</span>
-                </button>
               </div>
             )}
             <Facts card={card} />
-            {card.me && (
-              <div className="part">
-                <button className="row" onClick={() => setStories(true)}>
-                  <Icon name="stories" size={24} />
-                  <span>Мои истории</span>
-                  <Icon name="right" size={17} />
-                </button>
-              </div>
-            )}
-            {(lists.length > 0 || !!card.common || !!card.gifts) && (
+            {(lists.length > 0 ||
+              !!card.common ||
+              !!card.gifts ||
+              stored > 0) && (
               <div className="part">
                 {!!card.gifts && card.kind === "user" && (
                   <button className="row" onClick={() => enter("gifts")}>
                     <Icon name="gift" size={24} />
                     <span>Подарки</span>
                     <em>{card.gifts.toLocaleString("ru")}</em>
-                    <Icon name="right" size={17} />
+                  </button>
+                )}
+                {stored > 0 && (
+                  <button className="row" onClick={() => enter("archive")}>
+                    <Icon name="replay" size={24} />
+                    <span>{titles.archive}</span>
+                    <em>{stored.toLocaleString("ru")}</em>
                   </button>
                 )}
                 {lists.map(([kind, icon, n]) => (
@@ -613,7 +744,6 @@ export function Profile({
                     <Icon name={icon} size={24} />
                     <span>{titles[kind]}</span>
                     <em>{n.toLocaleString("ru")}</em>
-                    <Icon name="right" size={17} />
                   </button>
                 ))}
                 {!!card.common && (
@@ -621,7 +751,6 @@ export function Profile({
                     <Icon name="users" size={24} />
                     <span>{titles.common}</span>
                     <em>{card.common}</em>
-                    <Icon name="right" size={17} />
                   </button>
                 )}
               </div>
@@ -646,18 +775,12 @@ export function Profile({
                 ))}
               </div>
             )}
-            {stories && (
-              <StoryArchive
-                chat={{ id: card.id, kind: "user", title: card.title }}
+            {alive && (card.me || card.stories) && (
+              <Stories
+                chat={card.id}
+                own={card.me}
+                title="История"
                 report={report}
-                close={() => setStories(false)}
-              />
-            )}
-            {choosing && (
-              <ChannelBox
-                card={card}
-                close={() => setChoosing(false)}
-                done={() => void load()}
               />
             )}
             {menu && (

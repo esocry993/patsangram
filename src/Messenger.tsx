@@ -190,19 +190,31 @@ export function Messenger({ network, logout, authError }: Props) {
             </>
           )}
           <header className="chat-head">
-            <button
-              className="flat back"
-              onClick={() => leave(layer.current, back)}
-              aria-label="К списку чатов"
-            >
-              <Icon name="back" />
-            </button>
+            <span className="head-side">
+              <button
+                className="flat back"
+                onClick={() => leave(layer.current, back)}
+                aria-label="К списку чатов"
+              >
+                <Icon name="back" />
+              </button>
+              {/* On glass the photo stands apart from the name, as on an iPhone. */}
+              {s.glass && (
+                <button
+                  className="head-face"
+                  aria-label="Фото профиля"
+                  onClick={() => show({ kind: "profile", id: selected.id })}
+                >
+                  <Avatar chat={selected} />
+                </button>
+              )}
+            </span>
             <button
               className="person"
               aria-label="Открыть профиль"
               onClick={() => show({ kind: "profile", id: selected.id })}
             >
-              <Avatar chat={selected} />
+              {!s.glass && <Avatar chat={selected} />}
               <span className="detail">
                 <b dir="auto" className="with-badge">
                   <span>{clean(selected.title) || "Без имени"}</span>
@@ -216,42 +228,44 @@ export function Messenger({ network, logout, authError }: Props) {
                 />
               </span>
             </button>
-            {selected.kind === "user" &&
-              !selected.saved &&
-              data.presence.kind !== "bot" &&
-              data.presence.kind !== "service" && (
-                <button
-                  className="flat"
-                  title="Позвонить"
-                  aria-label="Позвонить"
-                  onClick={() => call(selected.peer, false)}
-                >
-                  <Icon name="phone" />
-                </button>
-              )}
-            <button
-              className="flat"
-              title="Поиск в чате (Ctrl+F)"
-              aria-label="Поиск в чате"
-              onClick={() => show({ kind: "search", text: "", here: true })}
-            >
-              <Icon name="search" />
-            </button>
-            <button
-              className="flat"
-              title="Действия с чатом"
-              aria-label="Действия с чатом"
-              aria-haspopup="menu"
-              onClick={(e) => {
-                const box = e.currentTarget.getBoundingClientRect()
-                show({
-                  kind: "head",
-                  at: { x: box.right - 250, y: box.bottom + 4 },
-                })
-              }}
-            >
-              <Icon name="dots3" />
-            </button>
+            <span className="head-side">
+              {selected.kind === "user" &&
+                !selected.saved &&
+                data.presence.kind !== "bot" &&
+                data.presence.kind !== "service" && (
+                  <button
+                    className="flat"
+                    title="Позвонить"
+                    aria-label="Позвонить"
+                    onClick={() => call(selected.peer, false)}
+                  >
+                    <Icon name="phone" />
+                  </button>
+                )}
+              <button
+                className="flat"
+                title="Поиск в чате (Ctrl+F)"
+                aria-label="Поиск в чате"
+                onClick={() => show({ kind: "search", text: "", here: true })}
+              >
+                <Icon name="search" />
+              </button>
+              <button
+                className="flat"
+                title="Действия с чатом"
+                aria-label="Действия с чатом"
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect()
+                  show({
+                    kind: "head",
+                    at: { x: box.right - 250, y: box.bottom + 4 },
+                  })
+                }}
+              >
+                <Icon name="dots3" />
+              </button>
+            </span>
           </header>
           {data.pins.length > 0 && (
             <Pinned
@@ -290,6 +304,9 @@ export function Messenger({ network, logout, authError }: Props) {
               work={work[chat] ?? blank}
               change={change(chat)}
               messages={data.messages}
+              bot={selected.kind === "user" && data.presence.kind === "bot"}
+              keyboard={data.keyboard}
+              report={setNotice}
               sent={() => {
                 if (data.newer) act({ kind: "jump", chat, id: 0 })
               }}

@@ -22,7 +22,7 @@ import { change, clean, settings } from "./settings"
 
 // Tiny pictures come with the messages, so they are at hand at once.
 const shots = new Map<string, string>()
-function Shot({ chat }: { chat: Dialog }) {
+export function Shot({ chat }: { chat: { id: number; thumb: number } }) {
   const key = chat.id + "/" + chat.thumb
   const [, seen] = useState("")
   useEffect(() => {

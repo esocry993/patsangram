@@ -467,6 +467,7 @@ function Look({ s, set }: { s: Settings; set: Set }) {
           unit=" px"
           set={set("radius")}
         />
+        <Switch label="Стекло, как на айфоне" on={s.glass} set={set("glass")} />
         <Switch label="Хвостик у сообщений" on={s.tail} set={set("tail")} />
         <Switch label="Широкие сообщения" on={s.wide} set={set("wide")} />
         <Switch label="Квадратные аватары" on={s.square} set={set("square")} />

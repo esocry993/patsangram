@@ -42,6 +42,9 @@ pub struct Attachment {
     // The copy was not saved before the message had been deleted.
     lost: bool,
     spoiler: bool,
+    // It may be seen, but not taken away.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
     pub progress: Option<u8>,
     pub ready: bool,
     pub failed: bool,
@@ -156,6 +159,15 @@ impl Attachment {
     pub fn is_song(&self) -> bool {
         self.song.is_some() && !self.lost
     }
+    // The same track, to be put into the own profile.
+    pub fn as_audio(&self) -> Option<Value> {
+        let s = self.song.as_ref()?;
+        let short = |s: &str| s.chars().take(64).collect::<String>();
+        Some(
+            json!({"@type":"inputAudio","audio":{"@type":"inputFileId","id":self.file},"album_cover_thumbnail":null,
+            "duration":self.duration,"title":short(&s.title),"performer":short(&s.artist)}),
+        )
+    }
     // The same sticker as Telegram describes it, for one that belongs to no set.
     pub fn as_sticker(&self) -> Value {
         let format = match self.kind {
@@ -269,6 +281,7 @@ impl Attachment {
             pack: String::new(),
             lost: false,
             spoiler: false,
+            locked: false,
             progress: None,
             ready: false,
             failed: false,
@@ -369,7 +382,7 @@ pub async fn save_attachment(app: tauri::AppHandle, key: String) -> Result<bool,
         #[cfg(mobile)]
         {
             // A copy with the right name, the sheet of the system saves it where the user wants.
-            let (a, source) = resolve(&app, &key).ok_or(())?;
+            let (a, source) = resolve(&app, &key).filter(|(a, _)| !a.locked).ok_or(())?;
             let target = share_box()?.join(filename(&a.name, "file"));
             copy_to(&source, &target).map_err(|_| ())?;
             crate::desktop::share(&app, target)?;
@@ -383,7 +396,7 @@ pub async fn save_attachment(app: tauri::AppHandle, key: String) -> Result<bool,
 }
 #[cfg(desktop)]
 fn save_as(app: &tauri::AppHandle, key: &str) -> Result<bool, ()> {
-    let (a, _) = resolve(app, key).ok_or(())?;
+    let (a, _) = resolve(app, key).filter(|(a, _)| !a.locked).ok_or(())?;
     let Some(target) = rfd::FileDialog::new().set_file_name(a.name).save_file() else {
         return Ok(false);
     };

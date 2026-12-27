@@ -88,6 +88,18 @@ impl Model {
                 };
                 json!({"@type":name,"sticker":{"@type":"inputFileId","id":file}})
             }
+            Command::Song { key, on } => {
+                let mut rows = self.thread.rows.values();
+                let a = rows
+                    .find_map(|m| m.attachment.as_ref().filter(|a| a.key == key))
+                    .or_else(|| self.shelf.items.get(&key))
+                    .filter(|a| a.is_song())?;
+                if on {
+                    json!({"@type":"addProfileAudio","audio":a.as_audio()?})
+                } else {
+                    json!({"@type":"removeProfileAudio","file_id":a.file})
+                }
+            }
             Command::Dialog { chat, action } => {
                 let d = self.dialogs.dialog(chat)?;
                 match action {
@@ -397,10 +409,56 @@ impl Model {
             Inspect::Tools { chat } => self.tools(chat),
             Inspect::Names { ids } if ids.len() <= 500 => Some(Query::Ready(self.names(&ids))),
             Inspect::Replies => ask(json!({"@type":"loadQuickReplyShortcuts"}), Step::Replies),
-            Inspect::Stories { chat, from } if self.dialogs.rights(chat).stories => ask(
-                json!({"@type":"getChatArchivedStories","chat_id":chat,"from_story_id":from,"limit":60}),
-                Step::Stories,
+            Inspect::Stories {
+                chat,
+                from,
+                page,
+                album,
+                limit,
+            } if from >= 0 && (0..=60).contains(&limit) => {
+                let limit = if limit == 0 { 60 } else { limit };
+                if album != 0 {
+                    return self.in_chat(
+                        chat,
+                        json!({"@type":"getStoryAlbumStories","chat_id":chat,"story_album_id":album,"offset":from,"limit":limit}),
+                        Step::Stories(Some(from)),
+                    );
+                }
+                if !page && !self.dialogs.rights(chat).stories {
+                    return None;
+                }
+                let method = if page {
+                    "getChatPostedToChatPageStories"
+                } else {
+                    "getChatArchivedStories"
+                };
+                self.in_chat(
+                    chat,
+                    json!({"@type":method,"chat_id":chat,"from_story_id":from,"limit":limit}),
+                    Step::Stories(None),
+                )
+            }
+            Inspect::Albums { chat } => self.in_chat(
+                chat,
+                json!({"@type":"getChatStoryAlbums","chat_id":chat}),
+                Step::Albums,
             ),
+            Inspect::Live { chat } => self.in_chat(
+                chat,
+                json!({"@type":"getChatActiveStories","chat_id":chat}),
+                Step::Live {
+                    chat,
+                    rest: vec![],
+                    items: vec![],
+                    read: 0,
+                },
+            ),
+            Inspect::Songs { id, from } if from >= 0 && self.dialogs.users.contains_key(&id) => {
+                ask(
+                    json!({"@type":"getUserProfileAudios","user_id":id,"offset":from,"limit":50}),
+                    Step::Songs(from),
+                )
+            }
             Inspect::Line { call } => Some(Query::Ready(self.line(call)?)),
             _ => None,
         }
@@ -550,6 +608,20 @@ impl Model {
             Step::Counts => ready(v["counts"].clone()),
             Step::Shared(chat) => ready(self.shared(chat, v)),
             Step::Place => ready(v["count"].clone()),
+            Step::Songs(from) => {
+                let all = list(&v["audios"]);
+                let items: Vec<_> = all
+                    .iter()
+                    .filter_map(|a| Attachment::parse(&json!({"@type":"messageAudio","audio":a})))
+                    .map(|a| self.shelf.put(a))
+                    .collect();
+                let next = if all.is_empty() {
+                    0
+                } else {
+                    from + all.len() as i64
+                };
+                ready(json!({"items":items,"total":v["total_count"],"next":next}))
+            }
             Step::Chats => ready(
                 list(&v["chat_ids"])
                     .iter()

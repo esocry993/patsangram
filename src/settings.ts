@@ -11,6 +11,8 @@ export type Settings = {
   font: number
   radius: number
   tail: boolean
+  // The head of a chat, the message line and the menus let the background through.
+  glass: boolean
   wide: boolean
   square: boolean
   side: number
@@ -27,6 +29,8 @@ export type Settings = {
   confirmSticker: boolean
   confirmVoice: boolean
   animations: boolean
+  // Photos open over the whole screen, as the last one was left.
+  viewerFull: boolean
   recent: string[]
   recentCustom: string[]
   // Backgrounds that were set for one chat in Telegram.
@@ -44,6 +48,7 @@ export const defaults: Settings = {
   font: 15,
   radius: 16,
   tail: true,
+  glass: false,
   wide: false,
   square: false,
   side: 340,
@@ -59,6 +64,7 @@ export const defaults: Settings = {
   confirmSticker: false,
   confirmVoice: false,
   animations: true,
+  viewerFull: false,
   recent: [],
   recentCustom: [],
   chatWalls: true,
@@ -111,6 +117,7 @@ export function apply() {
   root.dataset.theme = s.theme
   root.toggleAttribute("data-tail", s.tail)
   root.toggleAttribute("data-square", s.square)
+  root.toggleAttribute("data-glass", s.glass)
   root.toggleAttribute("data-wide", s.wide)
   root.toggleAttribute("data-still", !s.animations)
   root.style.setProperty("--font", s.font + "px")

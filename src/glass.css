@@ -1,0 +1,166 @@
+/* Glass, as on an iPhone: what lies over a chat lets its background through.
+   Turned on in the settings, without it nothing here works and costs nothing. */
+[data-glass] {
+  --glass: rgb(20 24 30 / 26%);
+  --glass-rim:
+    inset 0 0 0 0.5px rgb(255 255 255 / 16%),
+    inset 0 1px 0.5px rgb(255 255 255 / 38%),
+    inset 0 -1px 0.5px rgb(255 255 255 / 20%), 0 2px 10px rgb(0 0 0 / 14%);
+  --glass-blur: blur(9px) saturate(165%);
+}
+[data-glass][data-theme="light"] {
+  --glass: rgb(255 255 255 / 64%);
+  --glass-rim:
+    inset 0 0 0 0.5px rgb(255 255 255 / 60%),
+    inset 0 1px 0.5px rgb(255 255 255 / 90%), 0 1px 8px rgb(0 0 0 / 14%);
+}
+[data-glass]
+  :is(
+    .chat-head > .person,
+    .head-face,
+    .head-side:last-child,
+    .pinned,
+    .composer .line-pill,
+    .composer .round:not(.line-pill *, .send),
+    .composer > p,
+    .keys button:not(.primary, .danger, .success),
+    .read-only,
+    .jump,
+    .day
+  ) {
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim);
+}
+[data-glass] .composer .round:not(.line-pill *, .send):hover:enabled,
+[data-glass] .keys button:not(.primary, .danger, .success):hover:enabled,
+[data-glass] .read-only:is(button):hover {
+  background: color-mix(in srgb, var(--text) 14%, var(--glass));
+}
+/* The head falls apart into a photo, a name and the buttons. */
+[data-glass] .conversation {
+  --over-list: calc(var(--high, 0px) + 4px);
+}
+[data-glass] .history {
+  margin-top: calc(-1 * var(--high, 0px));
+}
+[data-glass] .history > .pill {
+  margin-top: calc(var(--high, 0px) + 8px);
+}
+[data-glass] .chat-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 10px 4px;
+  border: 0;
+  background: none;
+  pointer-events: none;
+}
+[data-glass] .chat-head > * {
+  pointer-events: auto;
+}
+[data-glass] .head-side {
+  display: flex;
+  justify-self: start;
+  align-items: center;
+  gap: 8px;
+}
+[data-glass] .head-side:last-child {
+  justify-self: end;
+  gap: 0;
+  padding: 0 3px;
+  border-radius: 22px;
+}
+[data-glass] .head-side:last-child .flat {
+  height: 44px;
+}
+[data-glass] .head-side:last-child .flat:hover:enabled {
+  background: none;
+}
+[data-glass] .head-face {
+  width: 44px;
+  height: 44px;
+  padding: 3px;
+  border-radius: 50%;
+}
+[data-glass] .head-face .avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 14px;
+}
+[data-glass] .chat-head > .person {
+  height: 44px;
+  padding: 2px 24px;
+  border-radius: 22px;
+  text-align: center;
+}
+[data-glass] .chat-head .detail {
+  min-width: 0;
+}
+[data-glass] .chat-head .with-badge {
+  display: flex;
+  justify-content: center;
+}
+[data-glass] .chat-head small {
+  line-height: 1.25;
+}
+[data-glass] :is(.chat-head, .pinned, .composer, .read-only) {
+  color: #fff;
+}
+[data-glass][data-theme="light"]
+  :is(.chat-head, .pinned, .composer, .read-only) {
+  color: var(--text);
+}
+[data-glass]:not([data-theme="light"])
+  :is(.chat-head, .pinned, .composer, .read-only)
+  :is(.flat, small:not(.online)) {
+  color: rgb(255 255 255 / 86%);
+}
+[data-glass][data-theme="light"]
+  :is(.chat-head, .pinned, .composer, .read-only)
+  :is(small:not(.online), .pin-text > :last-child, textarea::placeholder) {
+  color: rgb(20 30 40 / 66%);
+}
+[data-glass]:not([data-theme="light"])
+  .composer
+  :is(textarea::placeholder, .context-line small) {
+  color: rgb(255 255 255 / 62%);
+}
+[data-glass] .pinned {
+  margin: 4px 10px 0;
+  border: 0;
+  border-radius: 24px;
+  overflow: hidden;
+}
+[data-glass] .pin-main:hover {
+  background: rgb(255 255 255 / 8%);
+}
+/* Menus are read, so their glass is thicker. */
+[data-glass] :is(.context.sheet, .emoji-panel) {
+  background: color-mix(in srgb, var(--menu) 62%, transparent);
+  backdrop-filter: blur(24px) saturate(170%);
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 18%),
+    inset 0 1px 0.5px rgb(255 255 255 / 26%),
+    0 8px 34px rgb(0 0 0 / 38%);
+}
+[data-glass] .context.sheet {
+  border-radius: 18px;
+}
+[data-glass] .context.sheet .row {
+  border-radius: 13px;
+}
+[data-glass] .emoji-panel {
+  border-radius: 24px;
+}
+/* The list of chats has nothing behind it: only the same round shapes with a rim. */
+[data-glass] aside > header :is(input, .flat) {
+  box-shadow: var(--glass-rim);
+}
+[data-glass] aside > header .flat {
+  background: var(--field);
+}
+[data-glass] aside > header input {
+  height: 40px;
+  border-radius: 20px;
+}

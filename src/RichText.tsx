@@ -225,6 +225,7 @@ export function Editor({
   handle,
   label = "Сообщение",
   touched,
+  hint,
 }: {
   value: Draft
   change: (d: Draft) => void
@@ -238,6 +239,8 @@ export function Editor({
   handle: React.RefObject<EditorHandle | null>
   label?: string
   touched?: () => void
+  // Seen in the empty field instead of the label.
+  hint?: string
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
@@ -418,7 +421,7 @@ export function Editor({
         rows={1}
         dir="auto"
         aria-label={label}
-        placeholder={label}
+        placeholder={hint || label}
         readOnly={disabled}
         value={value.text}
         onFocus={touched}

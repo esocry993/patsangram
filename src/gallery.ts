@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Attachment } from "./Media"
 import { phone } from "./phone"
+import { settings } from "./settings"
 
 export type Shot = {
   file: Attachment
@@ -9,6 +10,8 @@ export type Shot = {
   // The message, when it is one. Without it these are photos of a profile.
   id?: number
   caption?: string | null
+  // Telegram counts who has seen a story.
+  story?: { chat: number; id: number }
 }
 // With a chat the window finds the other photos and videos of this chat itself.
 export type Album = { shots: Shot[]; chat: number }
@@ -22,9 +25,15 @@ export function showGallery(shots: Shot[], index: number, chat = 0) {
   } catch {}
   const file = shots[index].file.key
   // On the phone the photo lies over the chat, see Messenger.tsx.
-  if (!phone) return invoke("viewer", { key: file })
-  window.dispatchEvent(new CustomEvent("look", { detail: file }))
-  return Promise.resolve()
+  if (phone) {
+    window.dispatchEvent(new CustomEvent("look", { detail: file }))
+    return Promise.resolve()
+  }
+  return invoke("viewer", {
+    key: file,
+    full: settings().viewerFull,
+    secret: shots.some((s) => s.file.locked),
+  })
 }
 export function gallery(): Album {
   try {

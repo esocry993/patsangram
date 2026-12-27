@@ -39,7 +39,7 @@ export function App() {
     if (step !== "phone") form.reset()
   }
   return (
-    <main className="login min-h-screen flex flex-col">
+    <main className="login flex flex-col">
       <header className="flex items-center gap-3 p-6">
         <img src="/mark.svg" alt="" width="34" height="34" />
         <strong className="text-lg">{NAME}</strong>

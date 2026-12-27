@@ -158,6 +158,8 @@ pub struct User {
     last: String,
     // The custom emoji beside the name.
     pub emoji: String,
+    // The name of the gift that is worn there.
+    tag: String,
     look: Look,
     pub photo: i64,
     pub big: i64,
@@ -253,6 +255,15 @@ fn status_emoji(v: &Value) -> String {
         _ => &t["custom_emoji_id"],
     })
 }
+// "Restless Jar #21544"
+fn tag(status: &Value) -> String {
+    let t = &status["type"];
+    let title = string(&t["gift_title"]);
+    match string(&t["gift_name"]).rsplit_once('-') {
+        Some((_, n)) if !title.is_empty() => format!("{title} #{n}"),
+        _ => title.into(),
+    }
+}
 fn presence(v: &Value) -> Presence {
     Presence {
         kind: match kind(v) {
@@ -266,6 +277,16 @@ fn presence(v: &Value) -> Presence {
         at: num(&v["was_online"]),
         ..Default::default()
     }
+}
+// The track that a profile shows first.
+fn song(a: &Value) -> Option<Value> {
+    let (title, artist) = (string(&a["title"]), string(&a["performer"]));
+    let title = if title.is_empty() {
+        string(&a["file_name"])
+    } else {
+        title
+    };
+    (!title.is_empty()).then(|| json!({"title":title,"artist":artist}))
 }
 fn username(v: &Value) -> String {
     list(&v["usernames"]["active_usernames"])
@@ -331,6 +352,9 @@ pub struct Dialog {
     pub emoji: String,
     #[serde(skip)]
     look: Look,
+    // The message whose keyboard is shown under the message line.
+    #[serde(skip)]
+    pub keys: i64,
     pub premium: bool,
     pub verified: bool,
     pub muted: bool,
@@ -596,6 +620,13 @@ impl Dialogs {
             d.contact = u.contact;
         }
     }
+    // The own number and name, as a contact for a bot that has asked for them.
+    pub fn contact(&self, id: i64) -> Option<Value> {
+        let u = self.users.get(&id).filter(|u| !u.phone.is_empty())?;
+        Some(
+            json!({"phone_number":u.phone,"first_name":u.first,"last_name":u.last,"vcard":"","user_id":id}),
+        )
+    }
     pub fn rights(&self, id: i64) -> Rights {
         // Everybody has stories of their own.
         if id != 0 && id == self.me() {
@@ -729,18 +760,21 @@ impl Dialogs {
             .and_then(|id| Some((id, self.users.get(&id)?)))
         {
             let channel = num(&full["personal_chat_id"]);
-            return Some(
-                json!({"kind":"user","id":id,"title":u.name,"first":u.first,"last":u.last,"username":u.username,
+            let mut card = json!({"kind":"user","id":id,"title":u.name,"first":u.first,"last":u.last,"username":u.username,
                 "phone":u.phone,"contact":u.contact,"mutual":u.mutual,"premium":u.premium,"verified":u.verified,"scam":u.scam,
-                "emoji":u.emoji,"paint":self.paint(&u.look),"bot":u.presence.kind=="bot","service":id==777000||u.gone,
+                "emoji":u.emoji,"tag":u.tag,"paint":self.paint(&u.look),"bot":u.presence.kind=="bot","service":id==777000||u.gone,
                 "status":u.presence,"avatar":u.photo,"big":u.big,"me":id==self.me,
                 "about":full["bio"]["text"].as_str().or(full["bot_info"]["short_description"].as_str()).unwrap_or_default(),
                 "birthdate":full["birthdate"],"common":num(&full["group_in_common_count"]),"members":[],
                 "call":full["can_be_called"]==true,"video":full["supports_video_calls"]==true,
                 "blocked":kind(&full["block_list"])=="blockListMain","gifts":num(&full["gift_count"]),
-                "note":string(&full["note"]["text"]),
-                "business":full["business_info"],"personal":self.items.get(&channel).map(|d|json!({"id":d.id,"title":d.title,"avatar":d.avatar,"preview":d.preview,"date":d.date,"status":self.status(d.id)}))}),
-            );
+                "note":string(&full["note"]["text"]),"business":full["business_info"]});
+            card["level"] = full["rating"]["level"].clone();
+            card["song"] = json!(song(&full["first_profile_audio"]));
+            card["stories"] = json!(full["has_posted_to_profile_stories"] == true);
+            card["personal"] = json!(self.items.get(&channel).map(|d| json!({"id":d.id,"title":d.title,"avatar":d.avatar,
+                "preview":d.preview,"thumb":d.thumb,"date":d.date,"status":self.status(d.id)})));
+            return Some(card);
         }
         let d = self.items.get(&id)?;
         let members: Vec<Value> = list(&full["members"])
@@ -787,6 +821,7 @@ impl Dialogs {
                     first: string(&u["first_name"]).into(),
                     last: string(&u["last_name"]).into(),
                     emoji: status_emoji(&u["emoji_status"]),
+                    tag: tag(&u["emoji_status"]),
                     look: Look::of(u),
                     mutual: u["is_mutual_contact"] == true,
                     scam: u["verification_status"]["is_scam"] == true
@@ -906,6 +941,11 @@ impl Dialogs {
                     .collect();
                 return true;
             }
+            "updateChatReplyMarkup" => {
+                if let Some(d) = self.items.get_mut(&num(&v["chat_id"])) {
+                    d.keys = num(&v["reply_markup_message"]["id"]);
+                }
+            }
             "updateChatOnlineMemberCount" => {
                 let chat = num(&v["chat_id"]);
                 self.online.insert(chat, num(&v["online_member_count"]));
@@ -950,6 +990,7 @@ impl Dialogs {
                     theme: string(&c["theme"]["name"]).into(),
                     emoji: status_emoji(&c["emoji_status"]),
                     look: Look::of(c),
+                    keys: num(&c["reply_markup_message_id"]),
                     ..Default::default()
                 };
                 if id == self.me && id != 0 {

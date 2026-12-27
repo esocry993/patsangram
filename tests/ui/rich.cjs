@@ -226,7 +226,7 @@ const scenarios = {
     await p.keyboard.type("черновик")
     await p.keyboard.press("Control+a")
     await p.keyboard.press("Control+b")
-    const buttons = () => p.locator(".composer form > button").evaluateAll((l) => l.map((x) => x.ariaLabel))
+    const buttons = () => p.locator(".composer form button").evaluateAll((l) => l.map((x) => x.ariaLabel))
     for (const name of ["Иван", "Тест", "Избранное", "Иван"]) {
       await p.locator(".dialog-row", { hasText: name }).click()
       await p.locator(".chat-head", { hasText: name }).waitFor()
@@ -345,7 +345,7 @@ const scenarios = {
     await p.getByLabel("Открыть профиль").click()
     await p.locator(".facts").waitFor()
     const card = await sheet(p).innerText()
-    for (const part of ["Тест", "+79000000000", "@name1", "Люблю горы", "5 июня", "Общие группы\n2", "Фотографии\n23"]) assert.ok(card.includes(part), part)
+    for (const part of ["Тест", "+7 900 000 00 00", "@name1", "Люблю горы", "5 июня", "Общие группы\n2", "Фотографии\n23"]) assert.ok(card.includes(part), part)
     assert.equal(await p.locator(".conversation").getByText("Архив").count(), 0)
   },
   async "main menu, account and settings"(p) {
@@ -634,6 +634,7 @@ const scenarios = {
     const middle = async (l) => l.boundingBox().then((b) => b.x + b.width / 2)
     const reaction = row(902).locator(".reaction-row button")
     await reaction.waitFor()
+    await reaction.scrollIntoViewIfNeeded()
     assert.ok(Math.abs((await middle(reaction)) - (await middle(row(902).locator(".present")))) < 1)
     await p.evaluate(() => ((window.chats[1].find((m) => m.id === 903).deleted = 5), bump()))
     await row(903).locator(".meta .deleted").waitFor()
@@ -898,7 +899,7 @@ const scenarios = {
     await p.reload()
     await p.locator(".splash.shown img").waitFor()
     await p.waitForFunction(() => window.go)
-    assert.equal((await p.locator("body").innerText()).trim(), "")
+    assert.equal((await p.locator("body").innerText()).trim(), "Поцанграм")
     await p.evaluate(() => window.go("ready"))
     await p.locator(".dialog-row").first().waitFor()
     assert.equal(await p.locator(".splash").count(), 0)
@@ -1546,11 +1547,6 @@ const scenarios = {
     await click(p, "Мой профиль")
     await sheet(p).getByText("@name7").first().waitFor()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/own.png" })
-    await click(p, "Добавить канал")
-    await sheet(p).getByRole("button", { name: "Аня" }).click()
-    await p.waitForFunction(() => window.calls.at(-1)?.name === "setPersonalChat")
-    assert.deepEqual((await last(p)).args, { chat_id: 31 })
-    await sheet(p).getByText("@name7").first().waitFor()
     await click(p, "Изменить")
     await p.locator(".own-photo.painted").waitFor()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/account.png" })
@@ -1558,6 +1554,180 @@ const scenarios = {
     await sheet(p).getByRole("button", { name: "Пётр" }).click()
     await p.waitForFunction(() => window.calls.at(-1)?.args?.chat_id === 32)
     assert.equal((await last(p)).name, "setPersonalChat")
+    assert.deepEqual((await last(p)).args, { chat_id: 32 })
+  },
+  async "the bar of the window works, under an open window too"(p) {
+    const acts = () => invoked(p, "frame").then((l) => l.map((o) => o.act))
+    const light = (name) => p.locator(`.frame [name="${name}"]`).boundingBox().then((b) => [b.x + 6, b.y + 6])
+    for (const name of ["close", "hide", "size"]) await p.mouse.click(...(await light(name)))
+    await p.mouse.move(500, 12)
+    await p.mouse.down()
+    await p.mouse.up()
+    assert.deepEqual(await acts(), ["close", "hide", "size", "drag"])
+    // A light that was pressed by mistake is left by moving away from it.
+    await p.mouse.move(...(await light("close")))
+    await p.locator(".frame[data-over]").waitFor()
+    await p.mouse.down()
+    await p.mouse.move(400, 300)
+    await p.mouse.up()
+    assert.equal((await acts()).length, 4)
+    await p.getByLabel("Меню").click()
+    await click(p, "Мой профиль")
+    await sheet(p).getByText("@name7").first().waitFor()
+    await p.mouse.click(...(await light("hide")))
+    await p.mouse.dblclick(600, 14)
+    assert.deepEqual((await acts()).slice(4), ["hide", "drag", "size"])
+    assert.equal(await sheet(p).getByText("@name7").count(), 1)
+    // Nothing of the program lies under the bar.
+    const top = await p.evaluate(() => Math.min(...[...document.querySelectorAll(".messenger, dialog[open]")].map((e) => e.getBoundingClientRect().top)))
+    assert.ok(top >= 30)
+  },
+  async "the keyboard of a bot is pressed"(p) {
+    const end = () => p.evaluate(() => { const e = document.querySelector("#timeline [data-virtuoso-scroller]"); return e.scrollHeight - e.scrollTop - e.clientHeight })
+    assert.ok((await end()) < 5)
+    await p.evaluate(() => {
+      const row = (...l) => l.map(([text, act]) => ({ text, act: act ?? "text", style: "", icon: "" }))
+      state.presence = { kind: "bot", at: 0, members: 0, online: 0 }
+      window.commands = { commands: [{ name: "start", about: "Начать сначала" }, { name: "myprofile", about: "Моя анкета" }], button: "" }
+      state.keyboard = { id: 8, once: false, force: false, hint: "Выбери ответ", rows: [row(["❤️"], ["💌"], ["👎"]), row(["Мой номер", "phone"], ["Играть", "other"])] }
+      bump()
+    })
+    const key = (text) => p.locator(".keys button", { hasText: text })
+    await key("👎").waitFor()
+    // The last message is still seen above the keyboard.
+    await p.waitForTimeout(150)
+    assert.ok((await end()) < 5)
+    const [low, line] = [await p.locator(".bubble").last().boundingBox(), await p.locator(".composer").boundingBox()]
+    assert.ok(low.y + low.height <= line.y + 3, JSON.stringify([low, line]))
+    assert.equal(await p.locator(".composer textarea").getAttribute("placeholder"), "Выбери ответ")
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/keys.png" })
+    await key("👎").click()
+    assert.deepEqual(await last(p), { kind: "press", chat: 1, row: 0, column: 2 })
+    assert.equal(await key("Играть").isDisabled(), true)
+    // The own number is given only after a question.
+    const calls = () => p.evaluate(() => window.calls.length)
+    const before = await calls()
+    await key("Мой номер").click()
+    await click(p, "Отмена")
+    assert.equal(await calls(), before)
+    await key("Мой номер").click()
+    await click(p, "Отправить")
+    assert.deepEqual(await last(p), { kind: "press", chat: 1, row: 1, column: 0 })
+    await p.getByLabel("Кнопки бота").click()
+    assert.equal(await p.locator(".keys").count(), 0)
+    await p.getByLabel("Кнопки бота").click()
+    await key("💌").waitFor()
+    await p.locator(".bot-menu").click()
+    await sheet(p).getByText("Моя анкета").click()
+    const sent = await last(p)
+    assert.deepEqual([sent.kind, sent.text], ["send", "/myprofile"])
+    // A bot can ask for an answer to its message.
+    await p.evaluate(() => ((state.keyboard = { id: 8, once: true, force: true, hint: "", rows: [] }), bump()))
+    await p.locator(".context-line", { hasText: "Ответ" }).waitFor()
+    assert.equal(await p.locator(".keys").count(), 0)
+    await composer(p).fill("Двадцать")
+    await p.keyboard.press("Enter")
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "unkey"))
+    assert.equal(await p.evaluate(() => window.calls.findLast((c) => c.kind === "send").answer), 8)
+  },
+  async "buttons under a message of a bot"(p) {
+    await p.evaluate(() => {
+      const b = (text, act, more) => ({ text, act, style: "", icon: "", ...more })
+      window.answered = (r) => (window.asked = r, new Promise((f) => (window.reply = f)))
+      chats[1].find((m) => m.id === 7).buttons = [[b("Лайк", "call"), b("Сайт", "url", { value: "https://example.org/" })], [b("Код", "copy", { value: "PROMO" }), b("Игра", "other")]]
+      bump()
+    })
+    const row = p.locator(".with-buttons")
+    await row.getByText("Лайк").click()
+    await row.locator("[data-busy]").waitFor()
+    assert.deepEqual(await p.evaluate(() => window.asked), { kind: "press", chat: 1, id: 7, row: 0, column: 0 })
+    await p.evaluate(() => window.reply({ text: "Вы понравились!", alert: false, url: "" }))
+    await p.locator(".notice", { hasText: "Вы понравились!" }).waitFor()
+    assert.equal(await row.locator("[data-busy]").count(), 0)
+    await row.getByText("Лайк").click()
+    await p.evaluate(() => window.reply({ text: "Лимит на сегодня", alert: true, url: "" }))
+    await sheet(p).getByText("Лимит на сегодня").waitFor()
+    await click(p, "Закрыть")
+    assert.equal(await row.locator("a").getAttribute("href"), "https://example.org/")
+    await row.getByText("Код").click()
+    assert.equal(await p.evaluate(() => navigator.clipboard.readText()), "PROMO")
+    assert.equal(await row.getByText("Игра").isDisabled(), true)
+    // They are as wide as the message.
+    const [a, b] = [await row.locator(".bubble").boundingBox(), await row.locator(".bot-buttons").boundingBox()]
+    assert.ok(Math.abs(a.width - b.width) < 1)
+  },
+  async "a profile: music, stories, their archive and a QR code"(p) {
+    await p.evaluate(() => {
+      window.paint = { center: "#363738", edge: "#0e0f0f", linear: false, ink: "#ffffff", symbol: "#5b5c5d", pattern: "77" }
+      window.card = { tag: "Restless Jar #21544", level: 3, song: { title: "Утренняя дорога", artist: "Никто" } }
+      window.live = true
+      window.albums = [{ id: 5, name: "Горы" }]
+    })
+    await p.getByLabel("Меню").click()
+    await click(p, "Мой профиль")
+    const card = sheet(p)
+    await card.getByText("Restless Jar #21544").waitFor()
+    await card.getByLabel("Уровень 3").waitFor()
+    // Black is black: the middle is almost as dark as the edge.
+    const middle = await p.locator(".hero > .backdrop").evaluate((e) => {
+      const c = document.createElement("canvas").getContext("2d")
+      const first = getComputedStyle(e).backgroundImage.match(/color\(srgb ([\d.]+)|rgb\((\d+)/)
+      return first[1] ? first[1] * 255 : Number(first[2])
+    })
+    assert.ok(middle < 30, String(middle))
+    await card.getByText("Утренняя дорога").click()
+    const tracks = card.locator(".songs .song")
+    assert.equal(await tracks.count(), 2)
+    await tracks.first().click({ button: "right" })
+    await pick(p, "Убрать из профиля")
+    assert.deepEqual(await last(p), { kind: "song", key: "0".repeat(32) + "-voice.ogg", on: false })
+    await p.waitForFunction(() => document.querySelectorAll(".songs .song").length === 1)
+    await p.getByLabel("Назад к профилю").click()
+    // The stories that everybody sees are below, an album has its own.
+    await card.locator(".stories .shots button").nth(2).waitFor()
+    await card.locator(".stories .shots button").first().click({ button: "right" })
+    await pick(p, "В альбом «Горы»")
+    assert.deepEqual(await last(p), { kind: "set", name: "addStoryAlbumStories", args: { chat_id: 7, story_album_id: 5, story_ids: [40] } })
+    await card.getByRole("button", { name: "Горы", exact: true }).click()
+    await card.getByText("В альбоме пока пусто").waitFor()
+    await click(p, "+ Добавить альбом")
+    await sheet(p).locator("input").fill("Море")
+    await click(p, "Создать")
+    assert.deepEqual((await last(p)).args, { story_poster_chat_id: 7, name: "Море", story_ids: [] })
+    await card.locator(".row", { hasText: "Архив историй" }).locator("em", { hasText: "100" }).waitFor()
+    await card.getByLabel("QR-код").first().click()
+    assert.ok((await sheet(p).locator("canvas").evaluate((c) => c.width)) > 150)
+    await click(p, "Готово")
+    // The ring around the photo opens the stories of the day.
+    await card.getByLabel("Смотреть историю").click()
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "viewer"))
+    const album = await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.gallery")))
+    assert.deepEqual(album.shots.map((s) => s.story), [{ chat: 7, id: 70 }, { chat: 7, id: 71 }])
+  },
+  async "glass lets the chat through and can be turned on and off"(p) {
+    const filters = () => p.evaluate(() => [...document.querySelectorAll(".chat-head, .chat-head *, .composer, .composer *")].filter((e) => getComputedStyle(e).backdropFilter !== "none").length)
+    assert.equal(await filters(), 0)
+    const box = (sel) => p.locator(sel).boundingBox()
+    // The field is round in any case.
+    assert.ok(await p.locator(".line-pill").evaluate((e) => parseFloat(getComputedStyle(e).borderRadius) >= 20))
+    const list = "#timeline [data-virtuoso-scroller]"
+    assert.ok((await box(list)).y >= (await box(".chat-head")).y + (await box(".chat-head")).height - 1)
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await p.locator(".settings .row", { hasText: "Оформление" }).click()
+    await sheet(p).getByText("Стекло, как на айфоне").click()
+    await p.keyboard.press("Escape")
+    assert.ok((await filters()) >= 5)
+    // Messages go under the head, and the last one stands above the line.
+    await p.waitForFunction((sel) => document.querySelector(sel).getBoundingClientRect().top <= document.querySelector(".chat-head").getBoundingClientRect().top + 1, list)
+    const [low, line] = [await p.locator(".bubble").last().boundingBox(), await box(".composer")]
+    assert.ok(low.y + low.height <= line.y + 3)
+    // A long text makes the line higher, the end of the chat stays in sight.
+    await composer(p).fill("1\n2\n3\n4\n5")
+    await p.waitForTimeout(150)
+    const [after, higher] = [await p.locator(".bubble").last().boundingBox(), await box(".composer")]
+    assert.ok(higher.height > line.height + 50 && after.y + after.height <= higher.y + 3, JSON.stringify([after, higher]))
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/glass.png" })
   },
   async "custom reactions are seen, put and taken away"(p) {
     const own = "5368324170671202286"
@@ -1569,6 +1739,9 @@ const scenarios = {
     const row = bubble(p, 7).locator(".reaction-row button")
     await row.first().locator(".custom-emoji img").waitFor()
     assert.deepEqual(await row.locator("> span:last-child").allInnerTexts(), ["3", "1", "5"])
+    // Each has a solid plate, nothing under it shows through.
+    const plates = await row.evaluateAll((l) => l.map((b) => getComputedStyle(b).backgroundColor))
+    for (const c of plates) assert.ok(/^rgb\(|^color\(srgb [\d.]+ [\d.]+ [\d.]+\)$/.test(c), c)
     assert.equal(await row.nth(2).isDisabled(), true)
     await row.first().click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "", custom: own, remove: true })
@@ -1671,6 +1844,9 @@ const scenarios = {
     await song.getByRole("slider").click()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/song2.png" })
     await song.getByLabel("Пауза").click()
+    await song.locator("b").click({ button: "right" })
+    await pick(p, "Добавить в профиль")
+    assert.deepEqual(await last(p), { kind: "song", key: await p.evaluate(() => chats[1].at(-1).attachment.key), on: true })
   },
   async "a download can be stopped"(p) {
     await p.evaluate(([v, f, a]) => {
@@ -1790,7 +1966,7 @@ const scenarios = {
     await click(p, "Ещё")
     assert.ok(!(await rows(p)).includes("Добавить в контакты"))
     await p.keyboard.press("Escape")
-    assert.equal(await p.locator(".portrait .handle").innerText(), "@name31")
+    await p.locator(".facts .handle", { hasText: "@name31" }).waitFor()
     // Closing the profile leads back to the list.
     await p.keyboard.press("Escape")
     await sheet(p).getByText("@anya").waitFor()
@@ -1809,8 +1985,8 @@ const scenarios = {
     assert.deepEqual([sent.chat, sent.who, sent.hours], [7, "close", 24])
     await p.getByLabel("Меню").click()
     await click(p, "Мой профиль")
-    await click(p, "Мои истории")
-    await p.waitForFunction(() => document.querySelectorAll("dialog .grid img, dialog .shared img").length > 2)
+    await sheet(p).locator(".row", { hasText: "Архив историй" }).click()
+    await p.waitForFunction(() => document.querySelectorAll("dialog .shared img").length > 2)
     await sheet(p).locator("button:has(img)").first().click({ button: "right" })
     await pick(p, "Удалить историю")
     assert.deepEqual(await last(p), { kind: "set", name: "deleteStory", args: { story_poster_chat_id: 7, story_id: 40 } })
@@ -2254,14 +2430,38 @@ async function viewer() {
     assert.deepEqual(await alpha(), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "rgba(6, 8, 11, 0.68)"])
     assert.equal(await p.getByLabel("Закрыть").count(), 1)
     assert.equal(await p.getByText("Просмотр").count(), 0)
-    // The whole screen is a button at the bottom right, Escape first leaves it.
+    // The whole screen is a button at the bottom right, and the next photo opens the same way.
     const corner = await p.getByLabel("На весь экран").boundingBox()
     assert.ok(corner.x > 930 && corner.y > 630)
     await p.getByLabel("На весь экран").click()
     await p.locator(".viewer[data-full]").waitFor()
+    const kept = () => p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).viewerFull)
+    assert.equal(await kept(), true)
     await p.keyboard.press("Escape")
-    await p.locator(".viewer:not([data-full])").waitFor()
-    assert.equal((await invoked(p, "close_viewer")).length, 0)
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
+    await p.waitForTimeout(200)
+    await show(239, 5)
+    await p.locator(".viewer:not(.leaving-view)[data-full]").waitFor()
+    // A long caption: the wheel scrolls it and not the photos, and it never lies on the picture.
+    const long = Array.from({ length: 14 }, (_, i) => "Строка " + i).join("\n")
+    for (const full of [true, false]) {
+      await show(239, 5, { caption: long })
+      const text = p.locator(".viewer footer > p")
+      await p.waitForFunction(() => document.querySelector(".viewer footer > p")?.innerText.includes("Строка 13"))
+      await settled()
+      const [line, photo] = [await text.boundingBox(), await p.locator(".stage img").boundingBox()]
+      assert.ok(photo.y + photo.height <= line.y + 1, JSON.stringify([full, photo, line]))
+      await p.mouse.move(line.x + 40, line.y + 20)
+      await p.mouse.wheel(0, 90)
+      await p.waitForFunction(() => document.querySelector(".viewer footer > p").scrollTop > 40)
+      assert.match(await which(), /^Фото 39/)
+      if (full) {
+        await p.getByLabel("Обычный размер").click()
+        await p.locator(".viewer:not([data-full])").waitFor()
+        assert.equal(await kept(), false)
+      }
+    }
+    await show(239, 5)
     // The window is pulled by the place around the picture.
     await p.mouse.move(40, 150)
     await p.mouse.down()

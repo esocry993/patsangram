@@ -104,7 +104,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
       window.calls = []
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
-      const inbox = () => structuredClone({ me: 7, presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: false, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars ?? 120, giving: state.giving ?? null, stowed: !!state.stowed, pins: state.pins?.[state.active] ?? [] })
+      const inbox = () => structuredClone({ me: 7, presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: false, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars ?? 120, giving: state.giving ?? null, stowed: !!state.stowed, pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
       window.bump = () => {
         state.revision++
         state.waiting.splice(0).forEach((f) => f(inbox()))
@@ -158,6 +158,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             },
           }
         })(),
+        getPhoneNumberInfo: { country_calling_code: "7", formatted_phone_number: "900 000 00 00" },
         canPostStory: { "@type": "canPostStoryResultOk", story_count: 3 },
         getChatBoostStatus: { boost_url: "https://t.me/boost/x", applied_slot_ids: [], level: 2, boost_count: 14, current_level_boost_count: 10, next_level_boost_count: 20 },
         getAvailableChatBoostSlots: { slots: [{ slot_id: 5, currently_boosted_chat_id: 0, cooldown_until_date: 0 }] },
@@ -220,7 +221,16 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "names") return r.ids.map((id) => ({ id, title: { 31: "Аня", 32: "Пётр" }[id] ?? "Кто-то", username: id === 31 ? "anya" : "", avatar: id === 31 ? 501 : 0 }))
             if (r.kind === "replies") return window.replies
             if (r.kind === "tools") return { info: false, story: false, stories: false, owner: false, boost: false, poll: false, export: true, protected: false, sign: false, clear: true, revoke: false, group: null, discussion: 0, direct: 0, title: dialogs.find((d) => d.id === r.chat).title, avatar: 501, username: "", about: "", link: "", admins: 0, members: 0, ...window.may }
-            if (r.kind === "stories") return { items: r.from ? [] : saved.shots.map((f, i) => ({ id: 40 + i, date: now - 86400 * i, file: f, text: "", url: "", title: "" })), next: 0, total: 3 }
+            if (r.kind === "stories") {
+              const kept = window.kept ?? 3
+              const list = saved.shots.slice(0, r.limit || 9).map((f, i) => ({ id: 40 + i, date: now - 86400 * i, file: { ...f, ...window.lock }, thumb: null, text: "", caption: "", links: [], out: true, sender: "", kept: !!r.page, album: true, albums: [], toggle: true, erase: true }))
+              return { items: r.from || r.page && !kept || r.album ? [] : list, next: 0, total: r.page ? kept : 100 }
+            }
+            if (r.kind === "albums") return window.albums ?? []
+            if (r.kind === "live") return window.live ? { read: 0, items: saved.shots.slice(0, 2).map((f, i) => ({ id: 70 + i, date: now - 3600 * (2 - i), file: { ...f, ready: true }, thumb: null, text: "", caption: i ? "Второй день в горах" : "", links: [], out: false, sender: "" })) } : { read: 0, items: [] }
+            if (r.kind === "songs") return { total: 2, next: 2, items: r.from ? [] : [["Утренняя дорога", "Никто", "0"], ["Два берега", "Соседи", "1"]].map(([title, artist, k]) => ({ ...saved.shots[0], key: k.repeat(32) + "-voice.ogg", kind: "audio", name: title + ".mp3", duration: 7, size: 5e6, ready: false, song: { title, artist, cover: false } })) }
+            if (r.kind === "commands") return window.commands ?? { commands: [], button: "" }
+            if (r.kind === "press") return window.answered?.(r) ?? Promise.reject()
             if (r.kind === "offers") return window.offers ?? [[50, 99], [100, 199], [250, 499], [500, 999], [1000, 1999], [2500, 4999, true], [10000, 19999, true]].map(([stars, amount, more]) => ({ stars, amount, currency: "EUR", more: !!more }))
             if (r.kind === "checkout") return { id: "77", currency: r.currency, total: r.amount, provider: { kind: "smart", token: "pub", url: "", test: false }, seller: "Smart Glocal", pages: [], cards: [], save: true, terms: "https://telegram.org/tos", test: false, ...window.checkout }
             if (r.kind === "pay") return window.paid?.shift() ?? { done: true }
@@ -304,7 +314,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "profile") {
               const d = dialogs.find((x) => x.id === r.id)
               const kind = d?.kind ?? "user"
-              return { kind, id: r.id, title: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), username: "name" + Math.abs(r.id), phone: kind === "user" ? "79000000000" : "", contact: r.id !== window.stranger, premium: r.id === 1 || r.id === 7, verified: false, status: kind === "user" ? { kind: "online", at: 0, members: 0, online: 0 } : state.presence, avatar: d?.avatar ?? 0, big: d?.avatar ?? 0, me: r.id === 7, first: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), last: "", emoji: d?.emoji ?? "", paint: window.paint ?? null, call: true, video: true, blocked: !!d?.blocked, gifts: 2, member: true, note: "",  about: "Люблю горы и кофе ☕️", birthdate: kind === "user" ? { day: 5, month: 6, year: 0 } : null, common: 2, personal: window.personal ?? null, business: window.business ?? null, members: kind === "group" ? [{ id: 31, title: "Аня", avatar: 501, status: { kind: "online", at: 0 } }, { id: 32, title: "Пётр", avatar: 0, status: { kind: "recently", at: 0 } }] : [] }
+              return { kind, id: r.id, title: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), username: "name" + Math.abs(r.id), phone: kind === "user" ? "79000000000" : "", contact: r.id !== window.stranger, premium: r.id === 1 || r.id === 7, verified: false, status: kind === "user" ? { kind: "online", at: 0, members: 0, online: 0 } : state.presence, avatar: d?.avatar ?? 0, big: d?.avatar ?? 0, me: r.id === 7, first: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), last: "", emoji: d?.emoji ?? "", paint: window.paint ?? null, call: true, video: true, blocked: !!d?.blocked, gifts: 2, member: true, note: "",  about: "Люблю горы и кофе ☕️", birthdate: kind === "user" ? { day: 5, month: 6, year: 0 } : null, common: 2, personal: window.personal ?? null, ...window.card, business: window.business ?? null, members: kind === "group" ? [{ id: 31, title: "Аня", avatar: 501, status: { kind: "online", at: 0 } }, { id: 32, title: "Пётр", avatar: 0, status: { kind: "recently", at: 0 } }] : [] }
             }
           }
           if (cmd === "messaging") {

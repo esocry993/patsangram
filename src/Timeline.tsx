@@ -2,6 +2,7 @@ import {
   memo,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +21,7 @@ import { Face, quick, react, same } from "./Reactions"
 import { Aside, arrived, isSticker, Media } from "./Media"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
+import { Buttons } from "./BotKeys"
 import { Present } from "./Gifts"
 import { PackSheet } from "./PackSheet"
 import { PollView } from "./Polls"
@@ -33,7 +35,61 @@ import { day, daysAgo, full, spell, time } from "./when"
 
 // The last wish that was fulfilled: the list that is opened for it must not repeat it.
 let sought = 0
-const ends = { Footer: () => <div className="entry end" /> }
+// The list goes on under the message line, and on glass under the head of the chat.
+const ends = {
+  Header: () => <div className="entry start" />,
+  Footer: () => <div className="entry end" />,
+}
+// Tells the styles how high the parts above and below the list are.
+function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
+  useLayoutEffect(() => {
+    const list = ref.current!
+    const chat = list.parentElement!
+    const measure = () => {
+      let high = 0
+      let low = 0
+      for (const part of chat.children) {
+        if (part === list || part.classList.contains("wall")) continue
+        const { offsetHeight } = part as HTMLElement
+        if (part.compareDocumentPosition(list) & 4) high += offsetHeight
+        else low += offsetHeight
+      }
+      chat.style.setProperty("--high", high + "px")
+      chat.style.setProperty("--low", low + "px")
+      // The last message stays above a line that has grown.
+      if (down) down.scrollTop = down.scrollHeight
+    }
+    // The list, while its end is seen. A line that grows makes it shorter without a scroll.
+    let down: HTMLElement | undefined
+    const scrolled = (e: Event) => {
+      const box = e.target as HTMLElement
+      if (box.dataset.virtuosoScroller)
+        down =
+          box.scrollHeight - box.scrollTop - box.clientHeight < 4
+            ? box
+            : undefined
+    }
+    list.addEventListener("scroll", scrolled, { capture: true, passive: true })
+    const sizes = new ResizeObserver(measure)
+    const follow = () => {
+      sizes.disconnect()
+      // The list itself: a smaller window, or the keyboard of a phone.
+      sizes.observe(list)
+      for (const part of chat.children)
+        if (part !== list && !part.classList.contains("wall"))
+          sizes.observe(part)
+      measure()
+    }
+    const parts = new MutationObserver(follow)
+    parts.observe(chat, { childList: true })
+    follow()
+    return () => {
+      list.removeEventListener("scroll", scrolled, true)
+      sizes.disconnect()
+      parts.disconnect()
+    }
+  }, [])
+}
 const short = (n: number) =>
   n < 1000
     ? String(n)
@@ -81,6 +137,7 @@ type Calls = {
   jump: (id: number) => void
   call: (video: boolean) => void
   pack: (key: string) => void
+  report: (text: string) => void
 }
 // One line of a chat. It is drawn again only when it or its neighbours change,
 // not with every step of scrolling and not when somebody else goes online.
@@ -135,6 +192,7 @@ const Entry = memo(function Entry({
         jump={calls.jump}
         call={calls.call}
         pack={calls.pack}
+        report={calls.report}
         reactions={reactions}
         quoted={quoted}
       />
@@ -232,6 +290,7 @@ export function Timeline({
     jump: show,
     menu: (id: number, spot: Spot) => setAction({ id, spot }),
     pack: (key: string) => setPack({ key }),
+    report,
   }
   const now = useRef(latest)
   now.current = latest
@@ -244,29 +303,16 @@ export function Timeline({
       jump: (id) => now.current.jump(id),
       menu: (id, spot) => now.current.menu(id, spot),
       pack: (key) => now.current.pack(key),
+      report: (text) => now.current.report(text),
     }),
     [],
   )
   const area = useRef<HTMLDivElement>(null)
+  useEdges(area)
   useAnswerPull(area, (id) => {
     const m = byId.get(id)
     return m && answerable(chat, m) ? () => reply(id) : undefined
   })
-  // The keyboard takes a half of the screen, the last message stays above it.
-  const low = useRef(true)
-  low.current = bottom && !data.newer
-  useEffect(() => {
-    if (!phone || !area.current) return
-    let height = area.current.offsetHeight
-    const watch = new ResizeObserver(() => {
-      const now = area.current?.offsetHeight ?? height
-      if (now !== height && low.current)
-        ref.current?.scrollToIndex({ index: "LAST", align: "end" })
-      height = now
-    })
-    watch.observe(area.current)
-    return () => watch.disconnect()
-  }, [])
   const today = new Date().toDateString()
   const onward = () => {
     if (data.newer && !data.leading && !data.fetching) newer()
@@ -442,6 +488,7 @@ export function Bubble({
   reactions,
   quoted,
   pack,
+  report,
 }: {
   message: Message
   chat: Dialog
@@ -456,6 +503,7 @@ export function Bubble({
   quoted?: Message
   // Opens the set of a sticker.
   pack?: (key: string) => void
+  report?: (text: string) => void
 }) {
   const { dimDeleted, seconds } = useSettings()
   const aside = useContext(Aside)
@@ -586,7 +634,7 @@ export function Bubble({
           ))}
       </>
     )
-  return (
+  const bubble = (
     <article
       className={
         "bubble" +
@@ -666,7 +714,7 @@ export function Bubble({
                 void react(chat.id, m.id, r, r.chosen).catch(() => {})
               }
             >
-              {r.paid ? <StarIcon size={17} /> : <Face of={r} />}{" "}
+              {r.paid ? <StarIcon size={20} /> : <Face of={r} />}{" "}
               <span>{r.count}</span>
             </button>
           ))}
@@ -683,5 +731,18 @@ export function Bubble({
         </button>
       )}
     </article>
+  )
+  if (!m.buttons?.length || m.deleted) return bubble
+  // The buttons are as wide as the message above them.
+  return (
+    <div className={"with-buttons" + (m.out ? " out" : "")}>
+      {bubble}
+      <Buttons
+        chat={chat.id}
+        message={m}
+        person={person}
+        report={report ?? (() => {})}
+      />
+    </div>
   )
 }

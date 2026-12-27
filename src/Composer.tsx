@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { command, explain, type Dialog, type Message } from "./inbox"
+import {
+  command,
+  explain,
+  type Dialog,
+  type Keyboard,
+  type Message,
+} from "./inbox"
+import { BotMenu, Keys } from "./BotKeys"
 import { sameStyles, type Draft } from "./format"
 import { Editor, type EditorHandle } from "./RichText"
 import { EmojiPanel } from "./EmojiPanel"
@@ -143,6 +150,9 @@ export function Composer({
   messages,
   sent,
   gift,
+  bot,
+  keyboard,
+  report,
 }: {
   chat: Dialog
   work: Work
@@ -151,6 +161,10 @@ export function Composer({
   sent: () => void
   // Set when one of the two has turned the gift button on.
   gift?: () => void
+  // The other side is a bot, it may have commands and a keyboard.
+  bot: boolean
+  keyboard: Keyboard | null
+  report: (text: string) => void
 }) {
   const s = useSettings()
   const editor = useRef<EditorHandle>(null)
@@ -163,6 +177,8 @@ export function Composer({
   const [recording, setRecording] = useState<{ held?: Point }>()
   const [over, setOver] = useState(false)
   const [sticker, setSticker] = useState<number>()
+  // The keyboard that was folded by hand.
+  const [folded, setFolded] = useState(0)
   const { file, editing } = work
   const answer = messages.find((m) => m.id === work.answer)
   const edited = messages.find((m) => m.id === editing?.id)
@@ -199,6 +215,11 @@ export function Composer({
   useEffect(() => {
     if (!phone || work.answer || editing) editor.current?.focus()
   }, [work.answer, editing?.id])
+  // A bot may ask for an answer to its message.
+  useEffect(() => {
+    if (keyboard?.force && messages.some((m) => m.id === keyboard.id))
+      patch({ answer: keyboard.id })
+  }, [keyboard?.id, keyboard?.force])
   // The caption takes the focus when the window with the file is there.
   useEffect(() => {
     if (file) setTimeout(() => caption.current?.focus())
@@ -234,6 +255,8 @@ export function Composer({
           answer: answer?.id,
           attachment: file?.token,
         })
+        if (keyboard?.force && answer?.id === keyboard.id)
+          command({ kind: "unkey", chat: chat.id }).catch(() => {})
         change(() => blank)
         if (file) command({ kind: "discard", chat: chat.id }).catch(() => {})
         sent()
@@ -355,6 +378,31 @@ export function Composer({
     }
   }, [])
   const empty = !editing && !file && !text.trim()
+  // What is answered or edited lies inside the same rounded field.
+  const context = (editing || work.answer) && (
+    <div className="context-line">
+      <Icon name={editing ? "edit" : "reply"} />
+      <span>
+        <b>
+          {editing
+            ? "Редактирование"
+            : "Ответ" + (answer && !answer.out ? " · " + answer.sender : "")}
+        </b>
+        <small dir="auto">
+          {(editing ? edited : answer)?.text ?? "Сообщение больше недоступно"}
+        </small>
+      </span>
+      <button
+        className="flat"
+        aria-label={editing ? "Отменить правку" : "Отменить ответ"}
+        disabled={busy}
+        onClick={leave}
+      >
+        <Icon name="close" size={20} />
+      </button>
+    </div>
+  )
+  const keys = keyboard && keyboard.rows.length > 0 ? keyboard : undefined
   return (
     <div className="composer">
       {over && (
@@ -371,31 +419,6 @@ export function Composer({
             <Icon name="close" size={16} />
           </button>
         </p>
-      )}
-      {(editing || work.answer) && (
-        <div className="context-line">
-          <Icon name={editing ? "edit" : "reply"} />
-          <span>
-            <b>
-              {editing
-                ? "Редактирование"
-                : "Ответ" +
-                  (answer && !answer.out ? " · " + answer.sender : "")}
-            </b>
-            <small dir="auto">
-              {(editing ? edited : answer)?.text ??
-                "Сообщение больше недоступно"}
-            </small>
-          </span>
-          <button
-            className="flat"
-            aria-label={editing ? "Отменить правку" : "Отменить ответ"}
-            disabled={busy}
-            onClick={leave}
-          >
-            <Icon name="close" size={20} />
-          </button>
-        </div>
       )}
       {file && !editing && (
         <Attached
@@ -422,16 +445,19 @@ export function Composer({
         </Attached>
       )}
       {recording ? (
-        <Recorder
-          mode={s.round ? "round" : "voice"}
-          held={recording.held}
-          confirm={s.confirmVoice}
-          cancel={() => setRecording(undefined)}
-          send={async (data) => {
-            await extra(data)
-            setRecording(undefined)
-          }}
-        />
+        <div className="line-pill">
+          {context}
+          <Recorder
+            mode={s.round ? "round" : "voice"}
+            held={recording.held}
+            confirm={s.confirmVoice}
+            cancel={() => setRecording(undefined)}
+            send={async (data) => {
+              await extra(data)
+              setRecording(undefined)
+            }}
+          />
+        </div>
       ) : (
         <form
           onSubmit={(e) => {
@@ -439,9 +465,10 @@ export function Composer({
             void send()
           }}
         >
+          {bot && <BotMenu chat={chat} sent={sent} report={report} />}
           <button
             type="button"
-            className="flat"
+            className="flat round"
             disabled={picking || busy || !!editing}
             title="Прикрепить"
             aria-label="Прикрепить"
@@ -452,67 +479,86 @@ export function Composer({
           >
             <Icon name="clip" size={25} />
           </button>
-          <Editor
-            handle={editor}
-            touched={() => phone && setPanel(false)}
-            value={draft}
-            change={write}
-            limit={limit}
-            disabled={busy}
-            send={() => void send()}
-            ctrlEnter={s.ctrlEnter || phone}
-            escape={
-              editing || work.answer || panel
-                ? () => (panel ? setPanel(false) : void leave())
-                : undefined
-            }
-            previous={() => {
-              const mine = messages.findLast(
-                (m) =>
-                  m.out &&
-                  !m.deleted &&
-                  m.state === "sent" &&
-                  (m.plain || m.caption),
-              )
-              if (mine && !file)
-                patch({
-                  editing: {
-                    id: mine.id,
-                    draft: {
-                      text: mine.caption ?? mine.text,
-                      entities: mine.entities ?? [],
-                    },
-                  },
-                })
-            }}
-          />
-          {gift && empty && (
-            <button
-              type="button"
-              className="flat"
-              aria-label="Отправить подарок"
-              title="Отправить подарок"
-              onClick={gift}
-            >
-              <Icon name="gift" size={24} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="flat"
-            aria-label="Эмодзи и стикеры"
-            title="Эмодзи и стикеры"
-            aria-expanded={panel}
-            disabled={busy}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              // Emoji take the place of the keyboard.
-              if (phone) (document.activeElement as HTMLElement | null)?.blur()
-              setPanel(!panel)
-            }}
-          >
-            <Icon name="smile" size={25} />
-          </button>
+          <div className="line-pill">
+            {context}
+            <div className="line-field">
+              <Editor
+                handle={editor}
+                touched={() => phone && setPanel(false)}
+                hint={keys && folded !== keys.id ? keys.hint : undefined}
+                value={draft}
+                change={write}
+                limit={limit}
+                disabled={busy}
+                send={() => void send()}
+                ctrlEnter={s.ctrlEnter || phone}
+                escape={
+                  editing || work.answer || panel
+                    ? () => (panel ? setPanel(false) : void leave())
+                    : undefined
+                }
+                previous={() => {
+                  const mine = messages.findLast(
+                    (m) =>
+                      m.out &&
+                      !m.deleted &&
+                      m.state === "sent" &&
+                      (m.plain || m.caption),
+                  )
+                  if (mine && !file)
+                    patch({
+                      editing: {
+                        id: mine.id,
+                        draft: {
+                          text: mine.caption ?? mine.text,
+                          entities: mine.entities ?? [],
+                        },
+                      },
+                    })
+                }}
+              />
+              {gift && empty && (
+                <button
+                  type="button"
+                  className="flat"
+                  aria-label="Отправить подарок"
+                  title="Отправить подарок"
+                  onClick={gift}
+                >
+                  <Icon name="gift" size={24} />
+                </button>
+              )}
+              {keys && (
+                <button
+                  type="button"
+                  className="flat"
+                  aria-label="Кнопки бота"
+                  title="Кнопки бота"
+                  aria-expanded={folded !== keys.id}
+                  onClick={() => setFolded(folded === keys.id ? 0 : keys.id)}
+                >
+                  <Icon name="keys" size={25} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="flat"
+                aria-label="Эмодзи и стикеры"
+                title="Эмодзи и стикеры"
+                aria-expanded={panel}
+                disabled={busy}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  // Emoji take the place of the keyboard.
+                  if (phone)
+                    (document.activeElement as HTMLElement | null)?.blur()
+                  setPanel(!panel)
+                }}
+              >
+                <Icon name="smile" size={25} />
+              </button>
+            </div>
+          </div>
           {empty ? (
             <RecordButton
               round={s.round}
@@ -525,7 +571,7 @@ export function Composer({
             />
           ) : (
             <button
-              className="flat send"
+              className="flat round send"
               disabled={blocked}
               aria-label={editing ? "Сохранить" : "Отправить"}
               title={editing ? "Сохранить" : "Отправить"}
@@ -538,6 +584,9 @@ export function Composer({
             </button>
           )}
         </form>
+      )}
+      {keys && folded !== keys.id && !recording && (
+        <Keys chat={chat} keyboard={keys} sent={sent} report={report} />
       )}
       {text.length > limit - 100 && (
         <small className="counter">

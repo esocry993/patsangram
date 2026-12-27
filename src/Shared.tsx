@@ -1,6 +1,7 @@
 import { phone } from "./phone"
 import { useEffect, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
+import type { Album } from "./Stories"
 import { showGallery } from "./gallery"
 import { Icon } from "./icons"
 import { command, explain, set } from "./inbox"
@@ -24,6 +25,12 @@ export type Item = {
   text: string
   caption?: string | null
   links: { url: string; title: string }[]
+  // Only of a story: whether a profile shows it, its albums, and what may be done with it.
+  kept?: boolean
+  album?: boolean
+  albums?: number[]
+  toggle?: boolean
+  erase?: boolean
 }
 export type Page = { items: Item[]; total: number; next: number }
 export const fetchFile = (key: string) => quietly({ kind: "fetch", key })
@@ -63,12 +70,15 @@ export function Shared({
   id,
   kind,
   title,
+  page,
   jump,
   report,
 }: {
   id: number
   // Old stories of a channel look like photos and videos too.
   kind: Kind | "stories"
+  // The stories that everybody sees, all of them or one album.
+  page?: { album: number; albums: Album[]; own: boolean }
   title: string
   jump: (message: number) => void
   report: (text: string) => void
@@ -84,7 +94,7 @@ export function Shared({
     setState("loading")
     quietly<Page>(
       kind === "stories"
-        ? { kind, chat: id, from }
+        ? { kind, chat: id, from, page: !!page, album: page?.album ?? 0 }
         : { kind: "shared", id, filter: kind, from },
     )
       .then((p) => {
@@ -124,6 +134,7 @@ export function Shared({
         date: m.date,
         id: m.id,
         caption: m.caption,
+        story: kind === "stories" ? { chat: id, id: m.id } : undefined,
       }))
     const at = shots.findIndex((s) => s.file.key === item.file!.key)
     // Old stories are not messages, they have no neighbours to ask for.
@@ -148,6 +159,15 @@ export function Shared({
       if (alive.current) setBusy("")
     }
   }
+  const drop = (item: Item) => setItems((old) => old.filter((x) => x !== item))
+  // A change of the own stories.
+  const tell = (name: string, args: object) =>
+    set(name, args)
+      .then(() => true)
+      .catch((e) => {
+        report(explain(e))
+        return false
+      })
   const context = (item: Item) => ({
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault()
@@ -160,14 +180,15 @@ export function Shared({
     const name = date.toLocaleDateString("ru", { month: "long" })
     return name[0].toUpperCase() + name.slice(1) + " " + date.getFullYear()
   }
-  const months = [...new Set(shown.map((m) => month(m.date)))]
+  // A profile shows its stories without months.
+  const months = page ? [""] : [...new Set(shown.map((m) => month(m.date)))]
   return (
     <div className="shared">
       {months.map((name) => {
-        const part = shown.filter((m) => month(m.date) === name)
+        const part = page ? shown : shown.filter((m) => month(m.date) === name)
         return (
           <section key={name}>
-            <h4>{name}</h4>
+            {name && <h4>{name}</h4>}
             {grid ? (
               <div className="shots">
                 {part.map((m) => (
@@ -269,7 +290,18 @@ export function Shared({
           </button>
         </p>
       ) : (
-        !shown.length && !next && <p>Здесь ничего нет</p>
+        !shown.length &&
+        !next && (
+          <p>
+            {!page
+              ? "Здесь ничего нет"
+              : page.album
+                ? "В альбоме пока пусто"
+                : page.own
+                  ? "Здесь будут ваши истории"
+                  : "Историй пока нет"}
+          </p>
+        )
       )}
       {menu && (
         <Menu
@@ -282,28 +314,70 @@ export function Shared({
               label: "Показать в чате",
               run: () => jump(menu.item.id),
             },
-            kind === "stories" && {
-              icon: "trash",
-              label: "Удалить историю",
-              danger: true,
-              run: () =>
-                void set("deleteStory", {
-                  story_poster_chat_id: id,
-                  story_id: menu.item.id,
-                })
-                  .then(() =>
-                    setItems((old) => old?.filter((x) => x !== menu.item)),
-                  )
-                  .catch((e) => report(explain(e))),
-            },
-            menu.item.file?.kind === "photo" && {
-              icon: "copy",
-              label: "Копировать изображение",
-              run: () =>
-                void fetchFile(menu.item.file!.key)
-                  .then(() => copyImage(source(menu.item.file!.key)))
-                  .catch(() => report("Не удалось скопировать.")),
-            },
+            kind === "stories" &&
+              !!menu.item.toggle && {
+                icon: "eye",
+                label: menu.item.kept
+                  ? "Убрать из профиля"
+                  : "Показать в профиле",
+                run: () =>
+                  tell("toggleStoryIsPostedToChatPage", {
+                    story_poster_chat_id: id,
+                    is_posted_to_chat_page: !menu.item.kept,
+                    story_id: menu.item.id,
+                  }).then((ok) => {
+                    if (!ok) return
+                    if (page) drop(menu.item)
+                    else menu.item.kept = !menu.item.kept
+                  }),
+              },
+            ...(page?.own && !page.album ? page.albums : [])
+              .filter((a) => !menu.item.albums?.includes(a.id))
+              .map((a) => ({
+                icon: "stories",
+                label: `В альбом «${a.name}»`,
+                run: () =>
+                  void tell("addStoryAlbumStories", {
+                    chat_id: id,
+                    story_album_id: a.id,
+                    story_ids: [menu.item.id],
+                  }).then((ok) => ok && report("История в альбоме.")),
+              })),
+            !!page?.own &&
+              page.album > 0 && {
+                icon: "close",
+                label: "Убрать из альбома",
+                run: () =>
+                  void tell("removeStoryAlbumStories", {
+                    chat_id: id,
+                    story_album_id: page.album,
+                    story_ids: [menu.item.id],
+                  }).then((ok) => ok && drop(menu.item)),
+              },
+            kind === "stories" &&
+              menu.item.erase !== false && {
+                icon: "trash",
+                label: "Удалить историю",
+                danger: true,
+                run: () =>
+                  void set("deleteStory", {
+                    story_poster_chat_id: id,
+                    story_id: menu.item.id,
+                  })
+                    .then(() =>
+                      setItems((old) => old?.filter((x) => x !== menu.item)),
+                    )
+                    .catch((e) => report(explain(e))),
+              },
+            menu.item.file?.kind === "photo" &&
+              !menu.item.file.locked && {
+                icon: "copy",
+                label: "Копировать изображение",
+                run: () =>
+                  void fetchFile(menu.item.file!.key)
+                    .then(() => copyImage(source(menu.item.file!.key)))
+                    .catch(() => report("Не удалось скопировать.")),
+              },
             kind === "links" && {
               icon: "copy",
               label: "Копировать ссылку",
@@ -312,11 +386,12 @@ export function Shared({
                   .writeText(menu.item.links[0].url)
                   .catch(() => {}),
             },
-            !!menu.item.file && {
-              icon: "save",
-              label: phone ? "Поделиться или сохранить" : "Сохранить как…",
-              run: () => void save(menu.item.file!),
-            },
+            !!menu.item.file &&
+              !menu.item.file.locked && {
+                icon: "save",
+                label: phone ? "Поделиться или сохранить" : "Сохранить как…",
+                run: () => void save(menu.item.file!),
+              },
           ]}
         />
       )}
