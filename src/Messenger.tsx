@@ -3,6 +3,7 @@ import { command, explain, useInbox, type Message } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Archive } from "./Archive"
 import { Backdrop } from "./Backdrop"
+import { Contacts } from "./Contacts"
 import { Badge } from "./Badge"
 import { CallView } from "./CallView"
 import { ChatMenu } from "./ChatMenu"
@@ -561,7 +562,7 @@ function Drawer({
         onClick={() => go({ kind: "profile", id: me })}
       >
         {card?.paint && (
-          <Backdrop paint={card.paint} unit={42} middle={59} left={56} />
+          <Backdrop paint={card.paint} unit={42} middle={59} left={56} whole />
         )}
         <Avatar
           chat={{
@@ -593,67 +594,6 @@ function Drawer({
           </button>
         ))}
       </nav>
-    </Sheet>
-  )
-}
-
-type Person = {
-  id: number
-  title: string
-  avatar: number
-  emoji: string
-  premium: boolean
-  username: string
-  status: NonNullable<Parameters<typeof status>[0]>
-}
-function Contacts({
-  pick,
-  close,
-}: {
-  pick: (id: number) => void
-  close: () => void
-}) {
-  const [list, setList] = useState<Person[]>()
-  const [query, setQuery] = useState("")
-  useEffect(() => {
-    quietly<Person[]>({ kind: "contacts" })
-      .then(setList)
-      .catch(() => setList([]))
-  }, [])
-  const shown = list?.filter((p) =>
-    p.title.toLowerCase().includes(query.trim().toLowerCase()),
-  )
-  return (
-    <Sheet title="Контакты" busy={false} close={close} kind="light card">
-      <input
-        type="search"
-        placeholder="Поиск"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
-      <div className="people">
-        {!shown ? (
-          <p>Загрузка…</p>
-        ) : !shown.length ? (
-          <p>Никого нет</p>
-        ) : (
-          shown.map((p) => (
-            <button key={p.id} onClick={() => pick(p.id)}>
-              <Avatar chat={p} />
-              <span>
-                <span className="with-badge">
-                  {p.title}
-                  <Badge who={p} still size={16} />
-                </span>
-                <small className={p.status.kind}>
-                  {p.username && <span>@{p.username} · </span>}
-                  {status(p.status)}
-                </small>
-              </span>
-            </button>
-          ))
-        )}
-      </div>
     </Sheet>
   )
 }

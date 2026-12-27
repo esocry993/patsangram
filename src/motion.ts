@@ -14,6 +14,8 @@ function farewell(node: HTMLElement | null, home: Element | null) {
     .filter((el) => el.scrollTop > 0)
     .map((el) => [el, el.scrollTop] as const)
   return () => {
+    // It has already gone its own way, see GiftCard.tsx.
+    if (node.hasAttribute("data-gone")) return
     if (!home?.isConnected || node.isConnected) return
     node.removeAttribute("open")
     node.classList.add("leaving")

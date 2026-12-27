@@ -345,7 +345,7 @@ pub struct Model {
     // Prices of the gifts that were shown to the user.
     gifts: HashMap<String, i64>,
     // Offers of stars that were shown: their number, the currency and the price.
-    offers: HashSet<(i64, String, i64)>,
+    offers: HashSet<(i64, i64, String, i64)>,
     // Prices of the unique gifts on sale that were shown.
     market: HashMap<String, i64>,
     checkout: Option<stars::Checkout>,

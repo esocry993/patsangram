@@ -263,6 +263,8 @@ const scenarios = {
     assert.notEqual(await size(), clean)
     await fits(".photo-editor")
     await shot(p, "drawing")
+    // Chromium takes a tap right after a long stroke for the end of a scroll.
+    await wait(500)
     // The picture goes into the field of the chat below.
     await p.getByRole("button", { name: "Отправить", exact: true }).tap()
     await p.locator(".viewer").waitFor({ state: "detached" })

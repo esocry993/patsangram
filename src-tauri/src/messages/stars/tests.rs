@@ -423,3 +423,26 @@ fn the_ledger_of_stars_names_people_and_gifts() {
     assert_eq!(page["items"][0]["sticker"]["file"], 3);
     assert!(page["items"][1]["who"].is_null());
 }
+
+#[test]
+fn stars_for_a_friend_are_another_purchase() {
+    let mut m = opened();
+    // The price for oneself is not a price for a friend.
+    let ask = json!({"kind":"checkout","friend":5,"stars":500,"currency":"EUR","amount":1099});
+    assert!(inspect(&mut m, ask.clone()).0.is_empty());
+    let (sent, rx) = inspect(&mut m, json!({"kind":"offers","friend":5}));
+    assert_eq!(sent[0]["@type"], "getStarGiftPaymentOptions");
+    assert_eq!(sent[0]["user_id"], 5);
+    let offer: Value = serde_json::from_str(OFFER).unwrap();
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"starPaymentOptions","options":[offer]}),
+    );
+    assert_eq!(answer(rx)[0]["stars"], 500);
+    let (sent, _rx) = inspect(&mut m, ask);
+    let purpose = &sent[0]["input_invoice"]["purpose"];
+    assert_eq!(purpose["@type"], "telegramPaymentPurposeGiftedStars");
+    assert_eq!(purpose["user_id"], 5);
+    assert_eq!(purpose["star_count"], 500);
+}

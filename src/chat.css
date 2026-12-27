@@ -2643,6 +2643,9 @@ div.read-line:hover {
   background: rgb(0 0 0 / 24%);
   color: #fff;
 }
+.hero.painted .card-actions .icon {
+  color: #fff;
+}
 .hero.painted .card-actions button:hover:enabled {
   background: rgb(0 0 0 / 30%);
 }
@@ -2652,7 +2655,20 @@ div.read-line:hover {
   inset: 0 0 auto;
   color: var(--ink);
   pointer-events: none;
-  transition: background-color 0.15s;
+}
+/* No bar: what goes under the title melts away. */
+.sheet.covered > header::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -16px;
+  opacity: var(--over, 0);
+  backdrop-filter: blur(14px);
+  background: linear-gradient(
+    color-mix(in srgb, var(--cover) 62%, transparent),
+    transparent
+  );
+  mask-image: linear-gradient(#000 52%, transparent);
 }
 .sheet.covered > header strong {
   opacity: 0;
@@ -2671,9 +2687,6 @@ div.read-line:hover {
 .sheet.covered > header .flat {
   color: inherit;
   pointer-events: auto;
-}
-.sheet.covered[data-scrolled] > header {
-  background: var(--cover);
 }
 .sheet.covered[data-scrolled] > header strong {
   opacity: 1;
@@ -2697,8 +2710,12 @@ div.read-line:hover {
   padding: 9px 4px;
   border-radius: 11px;
   background: var(--card);
-  color: var(--accent);
+  color: var(--text);
   font-size: 13px;
+  white-space: nowrap;
+}
+.card-actions .icon {
+  color: color-mix(in srgb, var(--text) 88%, transparent);
 }
 .card fieldset > .people {
   max-height: none;
@@ -4182,6 +4199,28 @@ mark {
   align-items: center;
   gap: 5px;
 }
+.stars-give {
+  width: calc(100% + 24px);
+  margin: 0 -12px 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+}
+.stars-for {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.stars-for .avatar {
+  width: 46px;
+  height: 46px;
+}
+.stars-for > span {
+  display: grid;
+  min-width: 0;
+}
+.stars-for small {
+  color: var(--dim);
+}
 .stars-tabs {
   position: sticky;
   z-index: 1;
@@ -4433,12 +4472,35 @@ mark {
   height: 24px;
   font-size: 10.5px;
 }
+/* The card always has room for everything, a bar would only come and go. */
+.gift-card > .sheet-body {
+  scrollbar-width: none;
+}
+.gift-card .gift-view {
+  gap: 10px;
+}
+.gift-card .gift-stage.unique {
+  padding: 22px 16px;
+}
+.gift-card .traits > div {
+  padding: 5px 2px;
+}
+.traits .waiting {
+  width: 92px;
+  height: 11px;
+  margin: 5px 0;
+  border-radius: 6px;
+  background: rgb(128 140 152 / 20%);
+}
+.traits .waiting + * {
+  display: none;
+}
 /* The rows that come later open the place for themselves. */
 .late {
   display: grid;
   grid-template-rows: 0fr;
   width: 100%;
-  margin-top: -14px;
+  margin-top: -10px;
   opacity: 0;
 }
 .late[data-on] {

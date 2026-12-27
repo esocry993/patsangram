@@ -153,8 +153,14 @@ pub enum Inspect {
         offset: String,
     },
     // Buying stars: what is offered, the form for one offer, the payment itself.
-    Offers,
+    // For oneself, or for a friend.
+    Offers {
+        #[serde(default)]
+        friend: i64,
+    },
     Checkout {
+        #[serde(default)]
+        friend: i64,
         stars: i64,
         currency: String,
         amount: i64,
@@ -212,7 +218,7 @@ pub(super) enum Step {
     Username,
     Shelf(String),
     Market,
-    Offers,
+    Offers(i64),
     Checkout(Value, i64),
     Unlock(Value),
     Pay,
@@ -439,7 +445,7 @@ impl Model {
                 }
             }
             request @ (Inspect::Market { .. }
-            | Inspect::Offers
+            | Inspect::Offers { .. }
             | Inspect::Ledger { .. }
             | Inspect::Checkout { .. }
             | Inspect::Pay { .. }) => return self.stars_query(request),
@@ -519,7 +525,7 @@ impl Model {
             | Step::Posts
             | Step::Forwards) => self.managed(step, v),
             step @ (Step::Market
-            | Step::Offers
+            | Step::Offers(_)
             | Step::Ledger
             | Step::Checkout(..)
             | Step::Unlock(_)

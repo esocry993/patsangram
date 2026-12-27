@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
+import { Contacts, type Person } from "./Contacts"
 import { Art } from "./Gifts"
 import type { Someone } from "./GiftCard"
 import { quietly } from "./native"
 import { Icon } from "./icons"
+import { phone } from "./phone"
 import { Sheet } from "./Picker"
 import { StarIcon } from "./Shapes"
 import { TopUp } from "./Stars"
@@ -100,6 +102,8 @@ export function StarsHome({
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [buying, setBuying] = useState(false)
+  // A gift of stars: first the friend, then the purchase.
+  const [giving, setGiving] = useState<Person | "choose">()
   const [end, near] = useNear<HTMLDivElement>("200px")
   const turn = useRef(0)
   function load(offset: string) {
@@ -127,6 +131,22 @@ export function StarsHome({
     if (near && page?.next && !busy && !failed) load(page.next)
   }, [near, page?.next, busy])
   if (buying) return <TopUp balance={balance} close={() => setBuying(false)} />
+  if (giving === "choose")
+    return (
+      <Contacts
+        title="Кому подарить звёзды"
+        pick={(_, friend) => setGiving(friend)}
+        close={() => setGiving(undefined)}
+      />
+    )
+  if (giving)
+    return (
+      <TopUp
+        balance={balance}
+        friend={giving}
+        close={() => setGiving(undefined)}
+      />
+    )
   return (
     <Sheet
       title="Звёзды"
@@ -173,6 +193,13 @@ export function StarsHome({
           <b>{told(page?.balance ?? balance)}</b>
         </span>
       </div>
+      {/* On the phone nothing is bought, see TopUp. */}
+      {!phone && (
+        <button className="row stars-give" onClick={() => setGiving("choose")}>
+          <Icon name="gift" size={24} />
+          <span>Подарить звёзды друзьям</span>
+        </button>
+      )}
       <div className="stars-tabs" role="tablist">
         {ways.map(([name, label]) => (
           <button
