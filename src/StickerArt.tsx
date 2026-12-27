@@ -128,8 +128,8 @@ export function StickerArt({
         animation.setSubframe(false)
         // Rows wait above and below the visible part, nobody sees them move there.
         if (animation.autoplay) {
-          watcher = new IntersectionObserver(([e]) =>
-            e.isIntersecting ? animation?.play() : animation?.pause(),
+          watcher = new IntersectionObserver((all) =>
+            all.at(-1)!.isIntersecting ? animation?.play() : animation?.pause(),
           )
           watcher.observe(box.current)
         }

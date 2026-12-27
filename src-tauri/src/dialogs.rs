@@ -260,7 +260,8 @@ fn tag(status: &Value) -> String {
     let t = &status["type"];
     let title = string(&t["gift_title"]);
     match string(&t["gift_name"]).rsplit_once('-') {
-        Some((_, n)) if !title.is_empty() => format!("{title} #{n}"),
+        // Telegram usually writes the number into the title itself.
+        Some((_, n)) if !title.is_empty() && !title.contains('#') => format!("{title} #{n}"),
         _ => title.into(),
     }
 }
@@ -772,7 +773,10 @@ impl Dialogs {
             card["level"] = full["rating"]["level"].clone();
             card["song"] = json!(song(&full["first_profile_audio"]));
             card["stories"] = json!(full["has_posted_to_profile_stories"] == true);
-            card["personal"] = json!(self.items.get(&channel).map(|d| json!({"id":d.id,"title":d.title,"avatar":d.avatar,
+            card["personal"] = json!(self
+                .items
+                .get(&channel)
+                .map(|d| json!({"id":d.id,"title":d.title,"avatar":d.avatar,
                 "preview":d.preview,"thumb":d.thumb,"date":d.date,"status":self.status(d.id)})));
             return Some(card);
         }
@@ -1133,8 +1137,16 @@ fn profiles_are_painted_by_the_worn_gift() {
     d.update(&user(Value::Null, 5));
     assert_eq!(paint(&d)["edge"], "#000003");
     let gift = json!({"type":{"@type":"emojiStatusTypeUpgradedGift","model_custom_emoji_id":"70","symbol_custom_emoji_id":"710",
-        "backdrop_colors":{"center_color":10,"edge_color":11,"symbol_color":12,"text_color":13}}});
-    d.update(&user(gift, 4));
+        "gift_title":"Restless Jar","gift_name":"RestlessJar-21","backdrop_colors":{"center_color":10,"edge_color":11,"symbol_color":12,"text_color":13}}});
+    let mut numbered = gift.clone();
+    numbered["type"]["gift_title"] = json!("Restless Jar #21");
+    for v in [numbered, gift] {
+        d.update(&user(v, 4));
+        assert_eq!(
+            d.profile(5, &Value::Null).unwrap()["tag"],
+            "Restless Jar #21"
+        );
+    }
     assert_eq!(
         paint(&d),
         json!({"center":"#00000a","edge":"#00000b","linear":false,"ink":"#00000d","symbol":"#00000c","pattern":"710"})
