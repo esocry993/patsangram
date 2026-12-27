@@ -666,6 +666,13 @@ impl Dialogs {
     pub fn me(&self) -> i64 {
         self.me
     }
+    // The small picture of a person or a chat.
+    pub fn face(&self, id: i64) -> i64 {
+        let person = self.users.get(&id).map(|u| u.photo);
+        person
+            .or_else(|| self.items.get(&id).map(|d| d.avatar))
+            .unwrap_or_default()
+    }
     pub fn person(&self, id: i64) -> Option<Value> {
         let u = self.users.get(&id)?;
         Some(

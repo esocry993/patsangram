@@ -381,6 +381,24 @@ pub async fn save_attachment(app: tauri::AppHandle, key: String) -> Result<bool,
     .map_err(|_| ())?
 }
 
+// A picture that was drawn on in the photo window.
+#[tauri::command]
+pub async fn save_picture(name: String, data: String) -> Result<bool, ()> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = STANDARD.decode(data).map_err(|_| ())?;
+        imagesize::blob_size(&bytes).map_err(|_| ())?;
+        let name = filename(&name, "photo.jpg");
+        let Some(target) = rfd::FileDialog::new().set_file_name(name).save_file() else {
+            return Ok(false);
+        };
+        std::fs::write(target, bytes).map_err(|_| ())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| ())?
+}
+
 const CHUNK: u64 = 2 * 1024 * 1024;
 fn bounds(header: &str, size: u64) -> Option<(u64, u64)> {
     let (a, b) = header.strip_prefix("bytes=")?.split_once('-')?;

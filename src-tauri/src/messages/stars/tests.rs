@@ -359,7 +359,7 @@ fn a_received_gift_tells_its_story() {
                 "overall_limits":{"total_count":1000,"remaining_count":3}}}}]}),
     );
     let list = answer(rx)["items"].clone();
-    assert_eq!(list[0]["from"], json!({"id":5,"name":"Анна"}));
+    assert_eq!(list[0]["from"], json!({"id":5,"name":"Анна","avatar":0}));
     assert_eq!(list[0]["private"], true);
     let facts = &list[0]["facts"];
     assert_eq!(facts["owner"]["name"], "Пётр");
@@ -371,7 +371,7 @@ fn a_received_gift_tells_its_story() {
     );
     assert_eq!(
         facts["first"],
-        json!({"from":{"id":5,"name":"Анна"},"to":{"id":9,"name":"Пётр"},"date":70,"text":"Держи"})
+        json!({"from":{"id":5,"name":"Анна","avatar":0},"to":{"id":9,"name":"Пётр","avatar":0},"date":70,"text":"Держи"})
     );
     // The giver may stay unknown.
     assert!(list[1]["from"].is_null());
@@ -389,4 +389,37 @@ fn a_received_gift_tells_its_story() {
 }
 fn list_of<'a>(v: &'a Value, key: &str) -> Vec<&'a str> {
     list(v).iter().map(|x| string(&x[key])).collect()
+}
+
+#[test]
+fn the_ledger_of_stars_names_people_and_gifts() {
+    let mut m = Model::default();
+    m.event(
+        &json!({"@type":"updateUser","user":{"id":5,"first_name":"Анна","type":{"@type":"userTypeRegular"},"profile_photo":{"small":{"id":77}}}}),
+        |_| {},
+    );
+    let (sent, rx) = inspect(&mut m, json!({"kind":"ledger","way":"out","offset":""}));
+    assert_eq!(sent[0]["@type"], "getStarTransactions");
+    assert_eq!(
+        sent[0]["direction"]["@type"],
+        "transactionDirectionOutgoing"
+    );
+    let user = json!({"@type":"messageSenderUser","user_id":5});
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"starTransactions","star_amount":{"star_count":63,"nanostar_count":600000000},"next_offset":"n","transactions":[
+            {"id":"a","star_amount":{"star_count":-100},"date":80,"is_refund":false,"type":{"@type":"starTransactionTypeGiftPurchase","owner_id":user,"gift":{"sticker":{"sticker":{"id":3}}}}},
+            {"id":"b","star_amount":{"star_count":100},"date":70,"is_refund":false,"type":{"@type":"starTransactionTypePremiumBotDeposit"}}]}),
+    );
+    let page = answer(rx);
+    assert_eq!(page["balance"], 63.6);
+    assert_eq!(
+        page["items"][0]["who"],
+        json!({"id":5,"name":"Анна","avatar":77})
+    );
+    assert_eq!(page["items"][0]["kind"], "GiftPurchase");
+    assert_eq!(page["items"][0]["stars"], -100.0);
+    assert_eq!(page["items"][0]["sticker"]["file"], 3);
+    assert!(page["items"][1]["who"].is_null());
 }
