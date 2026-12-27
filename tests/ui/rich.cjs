@@ -810,6 +810,26 @@ const scenarios = {
       return sum
     })
     assert.ok(Math.min(...parts) > Math.max(...parts) * 0.4, parts.join())
+    // A black gift is black there, and the panel ends with a line instead of a blur.
+    const seen = async (points) => {
+      const box = await p.locator(".drawer-head").boundingBox()
+      const shot = (await p.screenshot()).toString("base64")
+      return p.evaluate(async ([shot, box, points]) => {
+        const image = new Image()
+        image.src = "data:image/png;base64," + shot
+        await image.decode()
+        const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height })
+        const g = c.getContext("2d")
+        g.drawImage(image, 0, 0)
+        return points.map(([x, y]) => [...g.getImageData(box.x + box.width * x, box.y + (y < 0 ? box.height + y : y), 1, 1).data].slice(0, 3))
+      }, [shot, box, points])
+    }
+    await p.evaluate(() => document.querySelector(".drawer-head .backdrop canvas").style.setProperty("opacity", "0"))
+    const black = await seen([[0.03, 8], [0.4, 60], [0.7, 20], [0.97, 60], [0.5, -4]])
+    assert.ok(black.flat().every((v) => v < 36), JSON.stringify(black))
+    const head = p.locator(".drawer-head")
+    assert.deepEqual(await head.evaluate((e) => [getComputedStyle(e.querySelector(".backdrop")).maskImage, getComputedStyle(e).borderBottomWidth, getComputedStyle(e).marginBottom]), ["none", "1px", "0px"])
+    await p.evaluate(() => document.querySelector(".drawer-head .backdrop canvas").style.removeProperty("opacity"))
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/drawer-paint.png" })
   },
   async "the top of a profile: no bar, and the photo is whole again after the gifts"(p) {

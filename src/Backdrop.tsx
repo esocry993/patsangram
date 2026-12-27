@@ -85,6 +85,13 @@ function draw(
   }
 }
 
+// Over a whole panel the light middle of a black gift would look grey, there it stays
+// black. The other colours are as bright as Telegram gives them.
+function full({ center, edge }: Paint) {
+  const parts = [1, 3, 5].map((i) => parseInt(center.slice(i, i + 2), 16))
+  const dull = Math.max(...parts) - Math.min(...parts) < 24
+  return dull ? `color-mix(in srgb, ${center} 22%, ${edge})` : center
+}
 export const wash = (
   p: Paint,
   middle?: number,
@@ -93,7 +100,7 @@ export const wash = (
 ): CSSProperties => ({
   background: p.linear
     ? `linear-gradient(${p.center}, ${p.edge})`
-    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${p.center}, ${p.edge} ${whole ? 125 : 75}%)`,
+    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${whole ? full(p) : p.center}, ${p.edge} ${whole ? 90 : 75}%)`,
 })
 
 // Lies behind the content of a positioned box.
