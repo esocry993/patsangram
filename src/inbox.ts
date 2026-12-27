@@ -51,7 +51,13 @@ export interface Message {
   entities: Entity[]
   plain: boolean
   caption: string | null
-  reactions: (Emote & { paid: boolean; count: number; chosen: boolean })[]
+  reactions: (Emote & {
+    paid: boolean
+    count: number
+    chosen: boolean
+    // Who has put it, where only a few people can.
+    who?: { id: number; title: string; avatar: number }[]
+  })[]
   attachment: import("./Media").Attachment | null
   avatar: number
   reply: number

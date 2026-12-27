@@ -771,6 +771,22 @@ input[type="search"]::-webkit-search-cancel-button {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+/* Faces instead of a number, where it is known who has put it. */
+.reacted {
+  display: flex;
+}
+.reacted .avatar {
+  width: 17px;
+  height: 17px;
+  font-size: 8px;
+}
+.reacted .avatar + .avatar {
+  margin-left: -5px;
+  box-shadow: 0 0 0 1.5px var(--in);
+}
+.out .reacted .avatar + .avatar {
+  box-shadow: 0 0 0 1.5px var(--out);
+}
 .reaction-row button[aria-pressed="true"] > span:last-child {
   color: var(--accent);
   font-weight: 700;
@@ -1066,6 +1082,22 @@ input[type="search"]::-webkit-search-cancel-button {
 .out :is(.voice, .document) small {
   color: var(--out-dim);
 }
+/* Nobody has listened to it yet. */
+.unheard {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+.out .unheard {
+  background: #fff;
+}
+[data-theme="light"] .out .unheard {
+  background: #3f9a3d;
+}
 .seek {
   width: 230px;
   max-width: 100%;
@@ -1206,6 +1238,7 @@ input[type="search"]::-webkit-search-cancel-button {
   display: flex;
   align-items: flex-end;
   gap: 8px;
+  isolation: isolate;
 }
 .composer form {
   pointer-events: none;
@@ -1249,21 +1282,87 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--button);
   color: #fff;
 }
-.recorder {
+.recorder p {
+  flex: 1;
+}
+/* A round video is recorded inside of the field itself. */
+.line-pill > .recorder {
   align-items: center;
   gap: 10px;
   min-height: 44px;
   padding: 2px 4px;
 }
-.recorder p {
-  flex: 1;
+.recorder .line-field {
+  align-items: center;
+  gap: 12px;
+  padding-left: 14px;
 }
-.recorder .voice {
-  flex: 1;
-  padding: 0;
+.recorder .line-field > p {
+  padding: 0 4px;
 }
-.recorder .voice small {
-  display: inline;
+.live-wave {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  margin-right: 8px;
+  color: var(--accent);
+  mask-image: linear-gradient(to right, transparent, #000 60px);
+}
+/* The button breathes with the voice. */
+.recorder > .send {
+  position: relative;
+}
+.recorder[data-live] > .send::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  transform: scale(calc(1.12 + 0.5 * var(--loud, 0)));
+  transition: transform 0.12s linear;
+}
+.recorded {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  margin: 2px 0 2px -9px;
+  padding: 0 14px 0 3px;
+  border-radius: 18px;
+  background: var(--button);
+  color: #fff;
+}
+.recorded button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.recorded button:hover {
+  background: rgb(255 255 255 / 16%);
+}
+.recorded .wave {
+  flex: 1;
+  justify-content: space-between;
+  gap: 0;
+  overflow: hidden;
+}
+.recorded .wave i {
+  background: rgb(255 255 255 / 48%);
+}
+.recorded .wave i.past {
+  background: #fff;
+}
+.recorded small {
+  flex: none;
+  color: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .rec-time {
   display: flex;
@@ -1279,12 +1378,6 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 50%;
   background: var(--danger);
   animation: typing 1.2s infinite;
-}
-.wave.live {
-  flex: 1;
-  justify-content: flex-end;
-  overflow: hidden;
-  cursor: default;
 }
 .editor {
   position: relative;
@@ -1653,8 +1746,12 @@ input[type="search"]::-webkit-search-cancel-button {
   padding: 5px 12px 5px 18px;
   text-align: left;
 }
-.pin-main:hover {
-  background: var(--hover);
+/* The whole bar answers to the mouse, with the place under its button. */
+.pinned:hover {
+  background-image: linear-gradient(
+    rgb(128 140 152 / 16%),
+    rgb(128 140 152 / 16%)
+  );
 }
 .pinned > .flat {
   color: var(--dim);
@@ -2288,6 +2385,10 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 12px;
   background: var(--field);
 }
+/* The words are drawn by the mirror under the field, see RichText.tsx. */
+.sheet .editor textarea {
+  background: none;
+}
 .caption-left {
   position: absolute;
   top: -9px;
@@ -2896,12 +2997,20 @@ div.read-line:hover {
   flex: 1;
   max-width: 130px;
   min-width: 0;
-  padding: 9px 4px;
+  padding: 9px 2px;
   border-radius: 11px;
   background: var(--card);
   color: var(--text);
   font-size: 13px;
   white-space: nowrap;
+}
+/* Five in a row: a little closer, and all of the same width. */
+.card-actions.card-actions:has(> :nth-child(5)) {
+  gap: 6px;
+}
+.card-actions:has(> :nth-child(5)) button {
+  font-size: 11.5px;
+  letter-spacing: -0.01em;
 }
 .card-actions .icon {
   color: color-mix(in srgb, var(--text) 88%, transparent);
@@ -3323,6 +3432,20 @@ input[role="switch"]:disabled {
   background: #fff;
   box-shadow: 0 1px 4px rgb(0 0 0 / 42%);
 }
+.option.tune {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.option.tune > .icon {
+  color: var(--dim);
+}
+.option.tune[aria-pressed="true"] > .icon {
+  color: var(--accent);
+}
+.option.tune:hover {
+  background: rgb(128 140 152 / 10%);
+}
 .slider output {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -3704,6 +3827,40 @@ mark {
   min-height: 66px;
   padding: 8px 14px 8px 20px;
   background: rgb(20 22 25 / 90%);
+}
+.strip {
+  position: relative;
+  grid-column: 1 / -1;
+  justify-self: center;
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 4px 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.strip button {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  overflow: hidden;
+  border-radius: 10px;
+  opacity: 0.55;
+}
+.strip button:hover {
+  opacity: 0.85;
+}
+.strip button[aria-current] {
+  opacity: 1;
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+:root:not([data-still]) .strip button {
+  transition: opacity 0.18s;
+}
+.strip .thumb {
+  width: 100%;
+  height: 100%;
 }
 .viewer-who {
   min-width: 0;
@@ -4461,6 +4618,150 @@ mark {
 .level text {
   fill: var(--hole, var(--side));
   font-weight: 700;
+}
+.level-button {
+  display: flex;
+  border-radius: 6px;
+}
+.level-button:hover {
+  filter: brightness(1.25);
+}
+.sheet.box.rating {
+  width: min(380px, calc(100vw - 32px));
+}
+.rating .sheet-body {
+  gap: 14px;
+}
+.rating-scale {
+  display: grid;
+  gap: 8px;
+  padding-top: 14px;
+}
+/* The bubble stands over the end of the filled part and never leaves the window. */
+.rating-tip {
+  --at: calc(var(--share) * 100%);
+  position: relative;
+  left: var(--at);
+  display: flex;
+  justify-self: start;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  padding: 7px 14px;
+  border-radius: 18px;
+  background: var(--button);
+  color: #fff;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(calc(var(--share) * -100%)) rotate(var(--lean, 0deg));
+  transform-origin: clamp(18px, var(--at), 100% - 18px) calc(100% + 8px);
+}
+.rating-tip::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: clamp(18px, var(--at), 100% - 18px);
+  border: 8px solid transparent;
+  border-top-color: var(--button);
+  border-bottom: 0;
+  transform: translate(-50%, -1px);
+}
+.rating-tip svg {
+  margin-right: 3px;
+  fill: currentColor;
+}
+.rating-tip b {
+  font-size: 17px;
+  font-weight: 700;
+}
+.rating-tip span {
+  opacity: 0.7;
+}
+.rating-line {
+  position: relative;
+  overflow: hidden;
+  border-radius: 7px;
+  background: rgb(128 140 152 / 18%);
+  font-size: 13px;
+  font-weight: 600;
+}
+.rating-line span {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 12px;
+}
+.rating-line b {
+  font-weight: inherit;
+  white-space: nowrap;
+}
+.rating-line i {
+  position: absolute;
+  inset: 0;
+  width: calc(var(--share) * 100%);
+  overflow: hidden;
+  background: var(--button);
+  color: #fff;
+  font-style: normal;
+}
+.rating-line i span {
+  width: calc(100% / max(var(--share), 0.001));
+}
+.rating-scale > p {
+  color: var(--dim);
+  font-size: 13px;
+  text-align: center;
+}
+.rating-about {
+  text-align: center;
+}
+.rating ul {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rating li {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  align-items: center;
+}
+.rating li > .icon {
+  align-self: start;
+  margin-top: 8px;
+}
+.rating li b {
+  font-weight: 600;
+}
+.rating li p {
+  margin-top: 2px;
+  color: var(--dim);
+  line-height: 1.35;
+}
+.rating em {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgb(128 140 152 / 55%);
+  color: #fff;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+.rating em[data-adds] {
+  background: var(--button);
+}
+.rating .primary {
+  width: 100%;
+}
+.rating-soon {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .hero.painted {
   --hole: #101114;
@@ -5330,8 +5631,20 @@ mark {
   pointer-events: none;
 }
 .recorder .hold-hint {
-  text-align: center;
   color: var(--dim);
+  white-space: nowrap;
+}
+.line-field > .hold-hint {
+  flex: none;
+}
+@media (max-width: 600px) {
+  .line-field > .hold-hint {
+    flex: 1;
+    text-align: center;
+  }
+  .line-field > .hold-hint + .live-wave {
+    display: none;
+  }
 }
 .round-stage {
   position: absolute;
@@ -5719,11 +6032,11 @@ mark {
   .peek-list > .entry {
     animation: fade 0.16s ease-out;
   }
-  .entry.fresh > .bubble {
+  .entry.fresh > :is(.bubble, .with-buttons) {
     transform-origin: 0 100%;
-    animation: message-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
+    animation: message-in 0.32s cubic-bezier(0.22, 0.9, 0.28, 1);
   }
-  .entry.fresh > .bubble.out {
+  .entry.fresh > .out {
     transform-origin: 100% 100%;
   }
   .pin-text,
@@ -5894,10 +6207,14 @@ mark {
     transform: translateX(-28px);
   }
 }
+/* The list itself moves up at the same time, see useArrivals. */
 @keyframes message-in {
   from {
     opacity: 0;
-    transform: translateY(12px) scale(0.95);
+    transform: scale(0.88);
+  }
+  45% {
+    opacity: 1;
   }
 }
 @keyframes rise {

@@ -275,12 +275,11 @@ impl Model {
     pub(super) fn people_query(&mut self, request: Inspect) -> Option<Query> {
         let ask = |q: Value, step: Step| Some(Query::Ask(q, step));
         match request {
-            Inspect::Photos { id } if self.dialogs.users.contains_key(&id) => ask(
-                json!({"@type":"getUserProfilePhotos","user_id":id,"offset":0,"limit":100}),
-                Step::Photos,
-            ),
+            Inspect::Photos { id } if self.dialogs.users.contains_key(&id) => {
+                ask(self.dialogs.full_info(id)?, Step::Portrait(id))
+            }
             // A group has only its current photo.
-            Inspect::Photos { id } => ask(self.dialogs.full_info(id)?, Step::Photos),
+            Inspect::Photos { id } => ask(self.dialogs.full_info(id)?, Step::Photos(vec![])),
             Inspect::Counts { id } => {
                 let filters: Vec<_> = [
                     "Photo",
@@ -484,7 +483,14 @@ impl Model {
                     let media = json!({"width":size["width"],"height":size["height"],"minithumbnail":p["minithumbnail"]});
                     Attachment::of("photo", &size["photo"], &media, "avatar.jpg")?
                 };
+                let small = list(&p["sizes"])
+                    .iter()
+                    .filter(|s| num(&s["width"]) >= 100)
+                    .min_by_key(|s| num(&s["width"]))
+                    .and_then(|s| Attachment::of("photo", &s["photo"], s, "thumb.jpg"))
+                    .map(|a| self.shelf.put(a).key);
                 let mut item = serde_json::to_value(self.shelf.put(a)).ok()?;
+                item["thumb"] = json!(small);
                 item["id"] = p["id"].clone();
                 item["date"] = p["added_date"].clone();
                 Some(item)
@@ -599,12 +605,23 @@ impl Model {
     }
     pub(super) fn people_result(&mut self, step: Step, v: &Value) -> Option<Query> {
         let ready = |v: Value| Some(Query::Ready(v));
+        if let Step::Portrait(id) = step {
+            let mut own = self.photos(&json!({"photo":v["personal_photo"]}));
+            own.iter_mut().for_each(|p| p["personal"] = json!(true));
+            return Some(Query::Ask(
+                json!({"@type":"getUserProfilePhotos","user_id":id,"offset":0,"limit":100}),
+                Step::Photos(own),
+            ));
+        }
         if kind(v) == "error" {
             return None;
         }
         match step {
             Step::Then(query, next) => Some(Query::Ask(query, *next)),
-            Step::Photos => ready(self.photos(v).into()),
+            Step::Photos(mut all) => {
+                all.extend(self.photos(v));
+                ready(all.into())
+            }
             Step::Counts => ready(v["counts"].clone()),
             Step::Shared(chat) => ready(self.shared(chat, v)),
             Step::Place => ready(v["count"].clone()),

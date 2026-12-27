@@ -241,6 +241,23 @@ const scenarios = {
     await p.getByRole("button", { name: "Страница на GitHub" }).tap()
     assert.equal((await invoked(p, "open_link"))[1].url, "https://github.com/someone/patsangram/releases/tag/v0.7.0")
   },
+  async "a photo of a person lies over the profile, with a line of the others"(p) {
+    await p.getByLabel("Открыть профиль").tap()
+    await wait(400)
+    await p.locator("dialog.profile .portrait-photo").tap()
+    await p.locator(".viewer .stage img").waitFor()
+    // Nothing is above it.
+    assert.equal(await p.evaluate(() => !!document.elementFromPoint(innerWidth / 2, innerHeight / 2).closest(".viewer")), true)
+    const faces = p.locator(".strip button")
+    assert.equal(await faces.count(), 3)
+    await faces.nth(2).tap()
+    await p.getByText("Фото 3 из 3").waitFor()
+    assert.equal(await faces.nth(2).getAttribute("aria-current"), "true")
+    await shot(p, "faces")
+    await p.locator(".viewer-close").tap()
+    await p.locator(".viewer").waitFor({ state: "detached" })
+    assert.equal(await p.locator("dialog.profile[open]").count(), 1)
+  },
   async "drawing on a photo, the stars, a gift and the reactions fit the screen"(p, hand) {
     const fits = async (where) => {
       const out = await p.evaluate((w) => [...document.querySelectorAll(w + " button, " + w + " input")].filter((e) => {

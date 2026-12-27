@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { encode, repack, waveform } from "./opus"
 import { Icon } from "./icons"
 import { base64 } from "./native"
 import type { Point } from "./Picker"
-import { stop, Voice } from "./player"
+import { LiveWave, Recorded } from "./LiveWave"
+import { stop } from "./player"
 import { RoundRecorder, SIDE } from "./round"
 import { length } from "./when"
 
@@ -115,6 +116,7 @@ export function Recorder({
   send,
   cancel,
   confirm,
+  context,
 }: {
   mode: "voice" | "round"
   // Where the button was pressed, while it is still being held.
@@ -123,9 +125,11 @@ export function Recorder({
   cancel: () => void
   // Listen before sending, as chosen in the settings.
   confirm: boolean
+  // What is answered, inside of the same field.
+  context: ReactNode
 }) {
   const [seconds, setSeconds] = useState(0)
-  const [level, setLevel] = useState<number[]>([])
+  const box = useRef<HTMLDivElement>(null)
   const [active, setActive] = useState(false)
   const [status, setStatus] = useState(
     mode === "round" ? "Включаем камеру…" : "Включаем микрофон…",
@@ -182,7 +186,11 @@ export function Recorder({
         setActive(true)
         if (early.current) return void latest.current(!confirm)
         timer = window.setInterval(() => {
-          setLevel((old) => [...old.slice(-47), Math.min(1, t.level() * 2.5)])
+          // The button breathes with the voice.
+          box.current?.style.setProperty(
+            "--loud",
+            String(Math.min(1, Math.sqrt(t.level() * 2.2)).toFixed(2)),
+          )
           setSeconds(t.seconds())
           if (t.seconds() >= limit) {
             clearInterval(timer)
@@ -232,10 +240,87 @@ export function Recorder({
       window.removeEventListener("pointercancel", cancel)
     }
   }, [hands])
+  const drop = (
+    <button
+      className="flat round danger"
+      aria-label="Удалить запись"
+      title="Удалить запись"
+      onClick={cancel}
+    >
+      <Icon name="trash" />
+    </button>
+  )
+  const go = (
+    <button
+      className="flat round send"
+      aria-label="Отправить запись"
+      title="Отправить"
+      disabled={!!error || !(active || preview)}
+      onClick={() =>
+        preview ? void deliver(preview.data) : void finish(!confirm)
+      }
+    >
+      <Icon name="send" size={26} />
+    </button>
+  )
+  const halt = (
+    <button
+      className="flat"
+      aria-label="Остановить и посмотреть"
+      title="Остановить и проверить"
+      onClick={() => void finish(false)}
+    >
+      <Icon name="stop" />
+    </button>
+  )
+  const hint = (
+    <p className="hold-hint" style={{ opacity: 1 - away / AWAY }}>
+      ← отмена · ↑ без рук
+    </p>
+  )
+  // The same places as in the message line: what drops it on the left, the field, and the
+  // button that sends on the right.
+  if (mode === "voice")
+    return (
+      <div
+        className="recorder"
+        ref={box}
+        data-live={active || undefined}
+        data-hands={hands || undefined}
+      >
+        {drop}
+        <div className="line-pill">
+          {context}
+          <div className="line-field">
+            {error ? (
+              <p role="alert">{error}</p>
+            ) : preview?.data.kind === "voice" ? (
+              <Recorded
+                id="preview"
+                src={preview.url}
+                duration={preview.data.duration}
+                waveform={preview.data.waveform}
+              />
+            ) : active ? (
+              <>
+                <span className="rec-time">{length(seconds)}</span>
+                {hands && hint}
+                <LiveWave level={() => take.current?.level() ?? 0} />
+                {!hands && halt}
+              </>
+            ) : (
+              <p>{status}</p>
+            )}
+          </div>
+        </div>
+        {go}
+      </div>
+    )
   const around = 2 * Math.PI * 48.5
   return (
-    <div className="recorder">
-      {mode === "round" && (
+    <div className="line-pill">
+      {context}
+      <div className="recorder">
         <div className="round-stage">
           <div className="round-frame">
             {preview ? (
@@ -253,67 +338,28 @@ export function Recorder({
             </svg>
           </div>
         </div>
-      )}
-      <button
-        className="flat round danger"
-        aria-label="Удалить запись"
-        onClick={cancel}
-      >
-        <Icon name="trash" />
-      </button>
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : preview && preview.data.kind === "voice" ? (
-        <Voice
-          id="preview"
-          src={preview.url}
-          duration={preview.data.duration}
-          waveform={preview.data.waveform}
-        />
-      ) : preview ? (
-        <p>Кружок, {length(preview.data.duration)}</p>
-      ) : active ? (
-        <>
-          <span className="rec-time">{length(seconds)}</span>
-          {hands ? (
-            <p className="hold-hint" style={{ opacity: 1 - away / AWAY }}>
-              ← отмена · ↑ без рук
-            </p>
-          ) : (
-            <>
-              {mode === "voice" ? (
-                <div className="wave live" aria-hidden>
-                  {level.map((h, i) => (
-                    <i key={i} style={{ height: 3 + h * 19 }} />
-                  ))}
-                </div>
-              ) : (
+        {drop}
+        {error ? (
+          <p role="alert">{error}</p>
+        ) : preview ? (
+          <p>Кружок, {length(preview.data.duration)}</p>
+        ) : active ? (
+          <>
+            <span className="rec-time">{length(seconds)}</span>
+            {hands ? (
+              hint
+            ) : (
+              <>
                 <p />
-              )}
-              <button
-                className="flat"
-                aria-label="Остановить и посмотреть"
-                title="Остановить и проверить"
-                onClick={() => void finish(false)}
-              >
-                <Icon name="stop" />
-              </button>
-            </>
-          )}
-        </>
-      ) : (
-        <p>{status}</p>
-      )}
-      <button
-        className="flat round send"
-        aria-label="Отправить запись"
-        disabled={!!error || !(active || preview)}
-        onClick={() =>
-          preview ? void deliver(preview.data) : void finish(!confirm)
-        }
-      >
-        <Icon name="send" size={26} />
-      </button>
+                {halt}
+              </>
+            )}
+          </>
+        ) : (
+          <p>{status}</p>
+        )}
+        {go}
+      </div>
     </div>
   )
 }

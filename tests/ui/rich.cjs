@@ -411,7 +411,14 @@ const scenarios = {
     await p.mouse.move(at[0], at[1] - 90, { steps: 4 })
     await p.mouse.up()
     await p.getByLabel("Остановить и посмотреть").click()
-    await p.locator(".recorder .voice").waitFor()
+    // Listened to on a strip that lies evenly in the field, with a button on each side.
+    const strip = p.locator(".recorded")
+    await strip.waitFor()
+    const [pill, line, bin, go] = await Promise.all([p.locator(".recorder .line-pill"), strip, p.getByLabel("Удалить запись"), p.getByLabel("Отправить запись")].map((l) => l.boundingBox()))
+    assert.ok(Math.abs(line.y - pill.y - (pill.y + pill.height - line.y - line.height)) < 1.5, JSON.stringify([pill, line]))
+    assert.ok(Math.abs(line.x - pill.x - (pill.x + pill.width - line.x - line.width)) < 1.5, JSON.stringify([pill, line]))
+    assert.deepEqual([bin.y, go.y, bin.x + bin.width < pill.x, go.x > pill.x + pill.width], [pill.y, pill.y, true, true])
+    assert.match(await strip.innerText(), /^0:0\d$/)
     await click(p, "Отправить запись")
     await p.locator(".recorder").waitFor({ state: "detached" })
     assert.equal(await voices(), 2)
@@ -1132,11 +1139,16 @@ const scenarios = {
     assert.equal(await composer(p).inputValue(), "Черновик")
     await paste()
     await caption.fill("Закат")
+    // The typed words are seen: nothing lies over them.
+    assert.deepEqual(await caption.evaluate((e) => [getComputedStyle(e).backgroundColor, e.closest(".editor").querySelector(".mirror").innerText.replace(/\u200b/g, "")]), ["rgba(0, 0, 0, 0)", "Закат"])
     await p.keyboard.press("Enter")
     await p.locator(".attached-photo").waitFor({ state: "detached" })
     const sent = await p.evaluate(() => window.calls.findLast((c) => c.kind === "send"))
     assert.deepEqual([sent.text, sent.attachment], ["Закат", "t"])
     assert.equal(await composer(p).inputValue(), "")
+    // The next message can be written at once.
+    await p.keyboard.type("И ещё")
+    assert.equal(await composer(p).inputValue(), "И ещё")
   },
   async "a double click beside a message answers it"(p) {
     const side = async (n, x) => {
@@ -1159,8 +1171,11 @@ const scenarios = {
   },
   async "a double click can put the quick reaction"(p) {
     const twice = async (n) => {
+      // On a slow computer the list may still settle, and the answer needs a moment.
+      await p.waitForTimeout(150)
       const box = await p.locator(".entry", { has: bubble(p, n) }).boundingBox()
       await p.mouse.dblclick(box.x + box.width - 30, box.y + box.height - 6)
+      await p.waitForTimeout(150)
     }
     const calls = () => p.evaluate(() => window.calls.filter((c) => c.kind === "act").map((c) => [c.id, c.action]))
     await p.getByLabel("Меню").click()
@@ -1299,6 +1314,11 @@ const scenarios = {
     await bar.getByText("восемь").waitFor()
     assert.equal(await bar.getByText("#").count(), 0)
     assert.equal(await bar.locator("u").count(), 3)
+    // Under the mouse the whole bar lights up, not only its words.
+    const lit = () => bar.evaluate((e) => getComputedStyle(e).backgroundImage !== "none")
+    assert.equal(await lit(), false)
+    await next.hover()
+    assert.equal(await lit(), true)
     // A press leads to the shown message, and the line goes on to the one pinned before it.
     await next.click()
     await p.locator(".entry.matched", { has: bubble(p, 7) }).waitFor()
@@ -1725,7 +1745,7 @@ const scenarios = {
   async "a profile: music, stories, their archive and a QR code"(p) {
     await p.evaluate(() => {
       window.paint = { center: "#363738", edge: "#0e0f0f", linear: false, ink: "#ffffff", symbol: "#5b5c5d", pattern: "77" }
-      window.card = { tag: "Restless Jar #21544", level: 3, song: { title: "Утренняя дорога", artist: "Никто" } }
+      window.card = { tag: "Restless Jar #21544", rating: { level: 3, last: false, points: 780, from: 500, to: 1000 }, soon: { level: 4, last: false, points: 1100, from: 1000, to: 2500 }, soon_at: 1893456000, song: { title: "Утренняя дорога", artist: "Никто" } }
       window.live = true
       window.albums = [{ id: 5, name: "Горы" }]
     })
@@ -1845,6 +1865,75 @@ const scenarios = {
     // A post that is still on its way shows that.
     await p.evaluate((id) => ((chats[1].find((m) => m.id === id).state = "pending"), bump()), id)
     await bubble(p, id).locator(".meta > .icon").waitFor()
+  },
+  async "a voice keeps its dot until it is heard"(p) {
+    const put = (heard) => p.evaluate((heard) => ((chats[1].find((m) => m.attachment?.kind === "voice").attachment.heard = heard), bump()), heard)
+    assert.equal(await p.locator(".unheard").count(), 0)
+    await put(false)
+    await p.locator(".voice .unheard").waitFor()
+    await put(true)
+    await p.locator(".unheard").waitFor({ state: "detached" })
+  },
+  async "a reaction has the face of the one who put it"(p) {
+    const put = (id, reactions) => p.evaluate(([id, reactions]) => (Object.assign(chats[1].find((m) => m.id === id), { reactions }), bump()), [id, reactions])
+    const who = [{ id: 1, title: "Анна", avatar: 501 }]
+    await put(7, [{ emoji: "👍", count: 1, chosen: false, who }, { emoji: "🔥", count: 4, chosen: false, who }])
+    const all = bubble(p, 7).locator("xpath=ancestor::*[contains(@class, 'entry')]").locator(".reaction-row button")
+    await all.nth(1).waitFor()
+    // One is known and shown, for four there is a number.
+    assert.deepEqual(await all.evaluateAll((l) => l.map((b) => [!!b.querySelector(".reacted"), b.innerText.replace(/\D/g, "")])), [[true, ""], [false, "4"]])
+    assert.match(await all.first().getAttribute("title"), /Анна/)
+  },
+  async "how far the next level is"(p) {
+    await p.evaluate(() => (window.card = { rating: { level: 3, last: false, points: 17240, from: 9000, to: 19500 } }))
+    await p.getByLabel("Открыть профиль").click()
+    await p.getByTitle(/Сколько до следующего/).click()
+    const box = p.locator(".rating")
+    await box.getByText("До уровня 4 ещё 2 260 очков").waitFor()
+    assert.equal((await box.locator(".rating-tip").innerText()).replace(/\s/g, ""), "17K/19K")
+    const part = await box.locator(".rating-line").evaluate((l) => l.querySelector("i").offsetWidth / l.offsetWidth)
+    assert.ok(Math.abs(part - (17240 - 9000) / 10500) < 0.01, String(part))
+    await click(p, "Понятно")
+    await box.waitFor({ state: "detached" })
+    await p.keyboard.press("Escape")
+    // With movement the line runs to its place and the points are counted on the way.
+    await p.evaluate(() => document.documentElement.removeAttribute("data-still"))
+    await p.getByLabel("Открыть профиль").click()
+    await p.getByTitle(/Сколько до следующего/).click()
+    const way = await box.locator(".rating-scale").evaluate(async (e) => {
+      const seen = []
+      for (let i = 0; i < 160; i++) {
+        seen.push([Number(e.style.getPropertyValue("--share")), e.querySelector(".rating-tip b").innerText])
+        await new Promise(requestAnimationFrame)
+      }
+      return seen
+    })
+    assert.ok(way[0][0] < 0.1 && way.some(([s]) => s > 0.2 && s < 0.6), JSON.stringify(way.slice(0, 5)))
+    assert.ok(way.every(([s], i) => !i || s >= way[i - 1][0]))
+    assert.equal(way.at(-1)[1], "17K")
+  },
+  async "an own sound of the notifications"(p) {
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await p.locator(".settings .row", { hasText: "Уведомления" }).click()
+    const usual = p.getByRole("button", { name: "Стандартный" })
+    assert.equal(await usual.getAttribute("aria-pressed"), "true")
+    const [chooser] = await Promise.all([p.waitForEvent("filechooser"), p.getByText("Свой звук…").click()])
+    await chooser.setFiles(__dirname + "/media/voice.ogg")
+    await p.getByRole("button", { name: "voice", exact: true }).waitFor()
+    const [put] = await invoked(p, "own_chime")
+    const wav = Buffer.from(put.data, "base64")
+    assert.deepEqual([wav.toString("latin1", 0, 4), wav.toString("latin1", 8, 12), wav.length - 44], ["RIFF", "WAVE", wav.readUInt32LE(40)])
+    assert.ok(wav.readUInt32LE(40) > 44100, String(wav.length))
+    assert.equal((await invoked(p, "chime")).length, 1)
+    await usual.click()
+    await p.waitForFunction(() => window.invoked.findLast(([c]) => c === "own_chime")[1].data === null)
+    await p.getByText("Свой звук…").waitFor()
+    // What is no sound is said so and changes nothing.
+    const [again] = await Promise.all([p.waitForEvent("filechooser"), p.getByText("Свой звук…").click()])
+    await again.setFiles(__dirname + "/mock.cjs")
+    await p.getByText("Этот звук не открылся").waitFor()
+    assert.equal(await usual.getAttribute("aria-pressed"), "true")
   },
   async "a voice message is seen well"(p) {
     const voice = p.locator(".voice").first()
@@ -2120,6 +2209,7 @@ const scenarios = {
     // The chat and the contact are at hand, not behind the dots.
     const buttons = sheet(p).locator(".card-actions button")
     assert.deepEqual(await buttons.allInnerTexts(), ["Чат", "Звонок", "В контакты", "Ещё"])
+    assert.deepEqual(await buttons.evaluateAll((l) => l.map((b) => b.scrollWidth <= b.clientWidth)), [true, true, true, true])
     if (process.env.SHOTS) await p.waitForTimeout(250), await p.screenshot({ path: process.env.SHOTS + "/blocked3.png" })
     await click(p, "Ещё")
     assert.ok(!(await rows(p)).includes("Добавить в контакты"))
@@ -2452,6 +2542,21 @@ const scenarios = {
       document.querySelector("dialog.settings").dispatchEvent(new Event("cancel", { cancelable: true }))
     }))
     assert.equal(kept, 240)
+    // And no window moves to another place when it is closed.
+    await p.waitForTimeout(400)
+    await p.getByLabel("Открыть профиль").click()
+    await p.waitForTimeout(400)
+    const [stood, left] = await p.evaluate(() => new Promise((done) => {
+      const box = document.querySelector("dialog.profile")
+      const place = (e) => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]
+      const was = place(box)
+      new MutationObserver((_, o) => {
+        const g = document.querySelector(".leaving.profile")
+        if (g) o.disconnect(), done([was, place(g)])
+      }).observe(document.body, { childList: true })
+      box.dispatchEvent(new Event("cancel", { cancelable: true }))
+    }))
+    assert.deepEqual(left, stood)
     // A new message moves in, the older ones stay as they are.
     await p.waitForTimeout(400)
     await p.locator(".jump").click()
@@ -2616,6 +2721,26 @@ async function viewer() {
     await p.mouse.wheel(0, -120)
     await settled()
     assert.equal(await which(), "Фото 1 из 39")
+    assert.equal(await p.locator(".strip").count(), 0)
+    // The photos of a person are in a line below: the wheel and a press go along it.
+    const faces = await p.evaluate(() => Array.from({ length: 4 }, (_, i) => {
+      const f = window.shots[i % 2]
+      const key = String(i).padStart(32, "f") + f.key.slice(32)
+      return { file: { ...f, ready: true, key }, thumb: key, title: "Анна", date: i ? 1700000000 - i * 1e6 : 0, caption: i ? null : "Эту аватарку поставили вы" }
+    }))
+    await show(201, 0, { shots: faces, file: { key: faces[0].file.key } })
+    await is("Фото 1 из 4")
+    const strip = p.locator(".strip button")
+    const lit = () => strip.evaluateAll((l) => l.findIndex((b) => b.ariaCurrent))
+    assert.deepEqual([await strip.count(), await lit()], [4, 0])
+    await p.getByText("Эту аватарку поставили вы").waitFor()
+    await p.mouse.wheel(0, 120)
+    await is("Фото 2 из 4")
+    assert.equal(await lit(), 1)
+    await strip.nth(3).click()
+    await is("Фото 4 из 4")
+    assert.equal(await lit(), 3)
+    await settled()
     // From the middle to the newer ones too.
     await show(215, 5)
     await is("Фото 15 из 39")

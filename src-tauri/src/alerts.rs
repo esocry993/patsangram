@@ -23,6 +23,8 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder}
 const LABEL: &str = "popups";
 #[cfg(desktop)]
 const WIDTH: f64 = 372.0;
+#[cfg(desktop)]
+const TUNE: &str = "sound.wav";
 
 #[cfg(desktop)]
 pub struct Popups {
@@ -177,11 +179,39 @@ pub async fn close_popups(
     window.destroy().map_err(|_| ())?;
     Ok(true)
 }
-// The sound of a new message, the one that is chosen in Windows.
+// The sound of a new message: the own one, or the one that is chosen in Windows.
 #[cfg(desktop)]
 #[tauri::command]
-pub fn chime() {
-    screen::chime()
+pub fn chime(state: tauri::State<'_, Popups>) {
+    let own = state.disabled.with_file_name(TUNE);
+    screen::chime(own.is_file().then_some(own.as_path()))
+}
+// The page makes a short WAV of any sound, see tune.ts. Without data the own one is dropped.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn own_chime(state: tauri::State<'_, Popups>, data: Option<String>) -> Result<(), ()> {
+    use base64::Engine;
+    let file = state.disabled.with_file_name(TUNE);
+    let Some(data) = data else {
+        return match std::fs::remove_file(file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(()),
+            _ => Ok(()),
+        };
+    };
+    if data.len() > 4 << 20 {
+        return Err(());
+    }
+    let sound = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| ())?;
+    if !is_wav(&sound) {
+        return Err(());
+    }
+    std::fs::write(file, sound).map_err(|_| ())
+}
+#[cfg(desktop)]
+fn is_wav(data: &[u8]) -> bool {
+    data.len() > 44 && data.starts_with(b"RIFF") && &data[8..12] == b"WAVE"
 }
 // How many seconds nobody has touched the mouse or the keyboard.
 #[cfg(desktop)]
@@ -208,7 +238,9 @@ pub async fn sample_popup(app: AppHandle) {
 mod screen {
     use tauri::WebviewWindow;
     use windows_sys::Win32::{
-        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT, SND_SYSTEM},
+        Media::Audio::{
+            PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM,
+        },
         System::SystemInformation::GetTickCount,
         UI::{
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
@@ -244,13 +276,23 @@ mod screen {
             unsafe { SetWindowPos(handle, HWND_TOPMOST, at.0, at.1, size.0, size.1, how) };
         (done != 0).then_some(()).ok_or(())
     }
-    pub fn chime() {
-        let name: Vec<u16> = "Notification.Default\0".encode_utf16().collect();
+    pub fn chime(own: Option<&std::path::Path>) {
+        use std::os::windows::ffi::OsStrExt;
+        let (name, from): (Vec<u16>, _) = match own {
+            Some(file) => (
+                file.as_os_str().encode_wide().chain([0]).collect(),
+                SND_FILENAME,
+            ),
+            None => (
+                "Notification.Default\0".encode_utf16().collect(),
+                SND_ALIAS,
+            ),
+        };
         unsafe {
             PlaySoundW(
                 name.as_ptr(),
                 std::ptr::null_mut(),
-                SND_ALIAS | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM,
+                from | SND_ASYNC | SND_NODEFAULT | SND_SYSTEM,
             );
         }
     }
@@ -283,7 +325,7 @@ mod screen {
             .and_then(|_| window.show())
             .map_err(|_| ())
     }
-    pub fn chime() {}
+    pub fn chime(_: Option<&std::path::Path>) {}
     pub fn rest() -> u32 {
         0
     }
@@ -374,6 +416,15 @@ fn candidates<'a>(v: &'a Value, now: i64, seen: &mut VecDeque<i64>) -> Vec<&'a V
     new
 }
 
+#[test]
+fn only_a_wav_becomes_the_sound() {
+    let mut data = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    assert!(!is_wav(&data));
+    data.resize(100, 0);
+    assert!(is_wav(&data));
+    data[0] = b'X';
+    assert!(!is_wav(&data));
+}
 #[test]
 fn only_new_audible_incoming_once() {
     let mut seen = VecDeque::new();

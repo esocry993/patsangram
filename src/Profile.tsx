@@ -1,4 +1,5 @@
 import { phone } from "./phone"
+import { RatingSheet, Shield, type Rating } from "./Rating"
 import {
   useEffect,
   useLayoutEffect,
@@ -64,7 +65,10 @@ export type Card = Person & {
   business?: BusinessInfo | null
   // The name of the gift worn beside the name, the level of the account.
   tag?: string
-  level?: number | null
+  rating?: Rating | null
+  // Only of the own account: the rating that is about to come, and when.
+  soon?: Rating | null
+  soon_at?: number
   // The first track of the profile.
   song?: { title: string; artist: string } | null
   // Whether it shows stories to everybody.
@@ -85,7 +89,13 @@ export type Card = Person & {
   common?: number
   members: Person[]
 }
-export type Photo = Attachment & { id: string; date: number }
+export type Photo = Attachment & {
+  id: string
+  date: number
+  thumb?: string | null
+  // The one that the user has set for this person himself.
+  personal?: boolean
+}
 // What was shown before is shown at once, and then replaced with the fresh answer.
 const cards = new Map<number, Card>()
 const totals = new Map<number, number[]>()
@@ -103,6 +113,8 @@ export async function showPhotos(card: Card) {
     file,
     title: card.title,
     date: file.date,
+    thumb: file.thumb,
+    caption: file.personal ? "Эту аватарку поставили вы" : null,
   }))
   await showGallery(shots, 0)
 }
@@ -204,24 +216,6 @@ export function Facts({ card }: { card: Card }) {
   )
 }
 
-// The level that Telegram gives for gifts and stars.
-const Level = ({ value }: { value: number }) => (
-  <svg
-    className="level"
-    viewBox="0 0 20 20"
-    width="19"
-    height="19"
-    role="img"
-    aria-label={"Уровень " + value}
-  >
-    <title>{"Уровень " + value}</title>
-    <path d="M10 1.300c2.200 1.300 4.700 1.900 7.300 1.900.6 0 1 .4 1 1v4.600c0 4.700-3.300 8.300-7.800 9.900a1.500 1.500 0 0 1-1 0C5 17.100 1.700 13.500 1.700 8.800V4.200c0-.6.4-1 1-1 2.600 0 5.100-.6 7.300-1.900Z" />
-    <text x="10" y="13.400" textAnchor="middle" fontSize={value > 99 ? 7 : 10}>
-      {value}
-    </text>
-  </svg>
-)
-
 export function Portrait({
   card,
   report,
@@ -247,6 +241,7 @@ export function Portrait({
     const timer = setTimeout(() => setTold(false), 1400)
     return () => clearTimeout(timer)
   }, [card.tag])
+  const [rated, setRated] = useState(false)
   const missing = () => report?.("Сейчас это не открывается.")
   return (
     <div className="portrait">
@@ -290,10 +285,27 @@ export function Portrait({
         )}
       </h2>
       <small className={card.me ? "online" : card.status.kind}>
-        {card.level != null && card.level !== 0 && <Level value={card.level} />}
+        {!!card.rating?.level && (
+          <button
+            className="level-button"
+            title={`Уровень ${card.rating.level}. Сколько до следующего?`}
+            onClick={() => setRated(true)}
+          >
+            <Shield value={card.rating.level} />
+          </button>
+        )}
         {card.me ? "в сети" : status(card.status)}
         {card.scam && <b className="scam">МОШЕННИК</b>}
       </small>
+      {rated && card.rating && (
+        <RatingSheet
+          me={!!card.me}
+          now={card.rating}
+          soon={card.soon}
+          at={card.soon_at}
+          close={() => setRated(false)}
+        />
+      )}
     </div>
   )
 }

@@ -1,4 +1,10 @@
-import { useEffect, useState, useRef } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { command, explain, useInbox, type Message } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Blast } from "./Blast"
@@ -463,7 +469,11 @@ export function Messenger({ network, logout, authError }: Props) {
         <CallView key={data.call.id} call={data.call} report={setNotice} />
       )}
       <TextMenu />
-      {look && <Viewer first={look} done={() => setLook("")} />}
+      {look && (
+        <Over close={() => setLook("")}>
+          <Viewer first={look} done={() => setLook("")} />
+        </Over>
+      )}
       <Blast />
       <ZoomLayer />
       {(notice || error || authError) && (
@@ -588,5 +598,28 @@ function Drawer({
         ))}
       </nav>
     </Sheet>
+  )
+}
+
+// A photo lies over everything, also over the open profile that it was pressed in.
+function Over({ close, children }: { close: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = box.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={box}
+      className="over"
+      onCancel={(e) => {
+        if (e.target !== box.current) return
+        e.preventDefault()
+        close()
+      }}
+    >
+      {children}
+    </dialog>
   )
 }

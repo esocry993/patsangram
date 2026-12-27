@@ -221,8 +221,14 @@ export function Composer({
       patch({ answer: keyboard.id })
   }, [keyboard?.id, keyboard?.force])
   // The caption takes the focus when the window with the file is there.
+  // Then it goes back to the message line, so that the next words can be written at once.
+  const had = useRef(false)
   useEffect(() => {
-    if (file) setTimeout(() => caption.current?.focus())
+    if (!file && !had.current) return
+    had.current = !!file
+    const next = file ? caption : editor
+    const timer = setTimeout(() => next.current?.focus())
+    return () => clearTimeout(timer)
   }, [file?.token])
   function discard() {
     patch({ file: undefined })
@@ -445,19 +451,17 @@ export function Composer({
         </Attached>
       )}
       {recording ? (
-        <div className="line-pill">
-          {context}
-          <Recorder
-            mode={s.round ? "round" : "voice"}
-            held={recording.held}
-            confirm={s.confirmVoice}
-            cancel={() => setRecording(undefined)}
-            send={async (data) => {
-              await extra(data)
-              setRecording(undefined)
-            }}
-          />
-        </div>
+        <Recorder
+          mode={s.round ? "round" : "voice"}
+          held={recording.held}
+          confirm={s.confirmVoice}
+          context={context}
+          cancel={() => setRecording(undefined)}
+          send={async (data) => {
+            await extra(data)
+            setRecording(undefined)
+          }}
+        />
       ) : (
         <form
           onSubmit={(e) => {

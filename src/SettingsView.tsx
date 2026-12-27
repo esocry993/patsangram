@@ -19,6 +19,7 @@ import { Privacy } from "./Privacy"
 import { known, profile, type Card } from "./Profile"
 import { Face, quick, ReactionGrid, same, usual } from "./Reactions"
 import { command } from "./inbox"
+import { tune } from "./tune"
 import { day, plural, size, time } from "./when"
 
 const sections: [Section, string][][] = [
@@ -419,6 +420,68 @@ function Kept({
   )
 }
 
+// The usual sound, or any of the own files.
+function Tunes({ own }: { own: string }) {
+  const [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState("")
+  const play = () => void invoke("chime").catch(() => {})
+  async function put(file?: File) {
+    setBusy(true)
+    setIssue("")
+    try {
+      await invoke("own_chime", { data: file ? await tune(file) : null })
+      change({ alertTune: file ? file.name.replace(/\.\w+$/, "") : "" })
+      play()
+    } catch {
+      setIssue("Этот звук не открылся. Подойдёт MP3, WAV, OGG или M4A.")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <button
+        className="option tune"
+        aria-pressed={!own}
+        disabled={busy}
+        onClick={() => (own ? void put() : play())}
+      >
+        <Icon name={own ? "play" : "check"} size={20} />
+        <span>Стандартный</span>
+      </button>
+      {own && (
+        <button
+          className="option tune"
+          aria-pressed
+          disabled={busy}
+          onClick={play}
+        >
+          <Icon name="check" size={20} />
+          <span dir="auto">{own}</span>
+        </button>
+      )}
+      <label className="option tune" aria-disabled={busy}>
+        <Icon name="music" size={20} />
+        <span>
+          {busy ? "Готовим звук…" : own ? "Выбрать другой файл" : "Свой звук…"}
+          <small>Любой файл, играют первые 10 секунд</small>
+        </span>
+        <input
+          type="file"
+          accept="audio/*"
+          hidden
+          disabled={busy}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ""
+            if (file) void put(file)
+          }}
+        />
+      </label>
+      {issue && <p role="alert">{issue}</p>}
+    </>
+  )
+}
 function Alerts({ available }: { available: boolean }) {
   const s = useSettings()
   const [on, setOn] = useState<boolean>()
@@ -459,6 +522,7 @@ function Alerts({ available }: { available: boolean }) {
           disabled={!on}
           set={(alertSound) => change({ alertSound })}
         />
+        {on && s.alertSound && <Tunes own={s.alertTune} />}
       </Group>
       <Group>
         <button

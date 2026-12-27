@@ -671,6 +671,15 @@ impl Dialogs {
         }
         .unwrap_or_default()
     }
+    // The name and the photo of who has written or reacted.
+    pub fn someone(&self, sender: &Value) -> Option<Value> {
+        if let Some(id) = sender["user_id"].as_i64() {
+            let u = self.users.get(&id)?;
+            return Some(json!({"id":id,"title":u.name,"avatar":u.photo}));
+        }
+        let d = self.items.get(&num(&sender["chat_id"]))?;
+        Some(json!({"id":d.id,"title":d.title,"avatar":d.avatar}))
+    }
     pub fn status(&self, chat: i64) -> Presence {
         let Some(d) = self.items.get(&chat) else {
             return Presence::default();
@@ -770,7 +779,14 @@ impl Dialogs {
                 "call":full["can_be_called"]==true,"video":full["supports_video_calls"]==true,
                 "blocked":kind(&full["block_list"])=="blockListMain","gifts":num(&full["gift_count"]),
                 "note":string(&full["note"]["text"]),"business":full["business_info"]});
-            card["level"] = full["rating"]["level"].clone();
+            let rating = |r: &Value| {
+                r["level"].is_number().then(|| json!({"level":r["level"],"last":r["is_maximum_level_reached"]==true,
+                    "points":r["rating"],"from":r["current_level_rating"],"to":r["next_level_rating"]}))
+            };
+            card["rating"] = json!(rating(&full["rating"]));
+            // Only for oneself: what the level will be when the last purchases count.
+            card["soon"] = json!(rating(&full["pending_rating"]));
+            card["soon_at"] = json!(num(&full["pending_rating_date"]));
             card["song"] = json!(song(&full["first_profile_audio"]));
             card["stories"] = json!(full["has_posted_to_profile_stories"] == true);
             card["personal"] = json!(self

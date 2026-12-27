@@ -66,7 +66,7 @@ const saved = {
   await shot("glass")
   await p.evaluate(() => {
     window.paint = { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" }
-    window.card = { tag: "Котик #42", level: 3, song: { title: "Утренняя дорога", artist: "Никто" }, stories: true }
+    window.card = { tag: "Котик #42", rating: { level: 3, last: false, points: 780, from: 500, to: 1000 }, song: { title: "Утренняя дорога", artist: "Никто" }, stories: true }
     window.live = true
   })
   await p.getByLabel("Открыть профиль").click()

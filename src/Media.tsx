@@ -38,6 +38,8 @@ export interface Attachment {
   width: number
   height: number
   waveform: string
+  // False while nobody has listened to a voice message.
+  heard?: boolean
   mini: string
   // Only for music.
   song?: { title: string; artist: string; cover: boolean }
@@ -266,6 +268,7 @@ export function Media({
         src={src}
         duration={a.duration}
         waveform={a.waveform}
+        heard={a.heard !== false}
         busy={busy}
         start={a.ready ? undefined : load}
         stop={stop}
