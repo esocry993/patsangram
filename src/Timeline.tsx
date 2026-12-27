@@ -40,7 +40,9 @@ const ends = {
   Footer: () => <div className="entry end" />,
 }
 // Tells the styles how high the parts above and below the list are.
+// Returns what brings the end of the chat back into sight, if it was there.
 function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
+  const keep = useRef(() => {})
   useLayoutEffect(() => {
     const list = ref.current!
     const chat = list.parentElement!
@@ -56,15 +58,18 @@ function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
       chat.style.setProperty("--high", high + "px")
       chat.style.setProperty("--low", low + "px")
       // The last message stays above a line that has grown.
-      if (down) down.scrollTop = down.scrollHeight
+      keep.current()
     }
     // The list, while its end is seen. A line that grows makes it shorter without a scroll.
     let down: HTMLElement | undefined
+    keep.current = () => {
+      if (down) down.scrollTop = down.scrollHeight
+    }
     const scrolled = (e: Event) => {
       const box = e.target as HTMLElement
       if (box.dataset.virtuosoScroller)
         down =
-          box.scrollHeight - box.scrollTop - box.clientHeight < 4
+          box.scrollHeight - box.scrollTop - box.clientHeight < 40
             ? box
             : undefined
     }
@@ -82,12 +87,16 @@ function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
     const parts = new MutationObserver(follow)
     parts.observe(chat, { childList: true })
     follow()
+    // Rows are measured only when they are drawn, so the first place is not exact.
+    const later = [150, 600].map((ms) => setTimeout(() => keep.current(), ms))
     return () => {
+      later.forEach(clearTimeout)
       list.removeEventListener("scroll", scrolled, true)
       sizes.disconnect()
       parts.disconnect()
     }
   }, [])
+  return keep
 }
 const short = (n: number) =>
   n < 1000
@@ -230,7 +239,7 @@ export function Timeline({
   useReadReceipts(chat.id)
   const ref = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
-  useEdges(box)
+  const keep = useEdges(box)
   const { reactions } = useSettings()
   const [bottom, setBottom] = useState(true)
   const [action, setAction] = useState<{ id: number; spot: Spot }>()
@@ -386,6 +395,8 @@ export function Timeline({
               if (at) onward()
             }}
             atBottomThreshold={40}
+            // A picture or an answer that has just come makes the last rows higher.
+            totalListHeightChanged={() => keep.current()}
             components={ends}
             itemContent={(index, m) => {
               const at = index - data.first

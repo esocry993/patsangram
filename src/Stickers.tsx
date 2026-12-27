@@ -47,7 +47,8 @@ export function useNear<T extends Element>(margin = "300px") {
   const [near, setNear] = useState(false)
   useEffect(() => {
     const watcher = new IntersectionObserver(
-      ([e]) => setNear(e.isIntersecting),
+      // Several changes can come at once, only the last one is true now.
+      (all) => setNear(all.at(-1)!.isIntersecting),
       { rootMargin: margin },
     )
     watcher.observe(ref.current!)
