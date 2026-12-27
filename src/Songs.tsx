@@ -1,3 +1,4 @@
+import { whenNear } from "./near"
 import { useEffect, useRef, useState } from "react"
 import { command, explain } from "./inbox"
 import { saveAs, source, type Attachment } from "./Media"
@@ -49,12 +50,7 @@ export function Songs({
   }, [])
   useEffect(() => {
     if (state !== "ready" || !next) return
-    const watcher = new IntersectionObserver(
-      ([e]) => e.isIntersecting && more(next),
-      { rootMargin: "400px" },
-    )
-    watcher.observe(end.current!)
-    return () => watcher.disconnect()
+    return whenNear(end.current!, 400, () => more(next))
   }, [state, next])
   return (
     <div className="shared songs">

@@ -4421,6 +4421,12 @@ mark {
   aspect-ratio: 92 / 140;
   border-radius: 0;
 }
+.story-wall .shots .length {
+  right: auto;
+  left: 3px;
+  background: none;
+  text-shadow: 0 0 4px rgb(0 0 0 / 80%);
+}
 .unseen {
   position: absolute;
   inset: 0;
