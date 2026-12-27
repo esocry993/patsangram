@@ -55,7 +55,15 @@ node scripts/licenses.mjs $target "$app/THIRD-PARTY-LICENSES.txt"
 node scripts/privacy.mjs --files "$app"
 [ $sdk = iphoneos ] || { echo "$app"; exit 0; }
 
-xcrun vtool -show-build "$app/Patsangram" | grep "minos 18.4" > /dev/null
+# It has to start on every iPhone that Info.plist promises.
+xcrun vtool -show-build "$app/Patsangram" > "$root/release/build.txt"
+cat "$root/release/build.txt"
+needs=$(awk '$1 == "minos" || $1 == "version" { print $2; exit }' "$root/release/build.txt")
+rm "$root/release/build.txt"
+[ -n "$needs" ] && [ "$(printf '%s\n' "$needs" 18.4 | sort -V | tail -1)" = 18.4 ] || {
+  echo "The program asks for iOS ${needs:-?}, but 18.4 is promised" >&2
+  exit 1
+}
 ipa=$root/release/Patsangram-$version.ipa
 rm -f "$ipa"
 (cd "$root/release/$sdk" && zip -q -9 -r -X "$ipa" Payload)
