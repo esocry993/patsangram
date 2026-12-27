@@ -1,0 +1,8 @@
+#!/bin/sh
+# The whole history is looked through before it leaves the computer.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+PATH="$PWD/.tools/node:$PATH"
+while read -r ref _; do
+  case "$ref" in refs/heads/private*) echo "The branch private stays on this computer." >&2; exit 1 ;; esac
+done
+exec node scripts/privacy.mjs --history
