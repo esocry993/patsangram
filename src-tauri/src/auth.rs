@@ -65,7 +65,7 @@ pub fn parameters(s: &Session, dir: &Path) -> Value {
         "database_encryption_key":s.key,"database_directory":dir.join("td"),
         "files_directory":dir.join("files"),"use_test_dc":false,"use_secret_chats":false,
         "use_file_database":false,"use_chat_info_database":false,"use_message_database":false,
-        "system_language_code":"ru","device_model":"Rustgram Desktop",
+        "system_language_code":"ru","device_model":"Patsangram Desktop",
         "system_version":std::env::consts::OS,"application_version":env!("CARGO_PKG_VERSION")})
 }
 pub fn request(

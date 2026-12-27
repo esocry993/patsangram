@@ -1,9 +1,9 @@
 @import "tailwindcss";
-/* Apple pictures in one font: they work in messages, names and text fields alike.
+/* Pictures of Noto Emoji in one font: they work in messages, names and text fields alike.
    Letters, digits and signs such as © stay with the main font. */
 @font-face {
   font-family: "Rustgram Emoji";
-  src: url("./assets/emoji.ttf");
+  src: url("@emoji");
   font-display: swap;
   unicode-range:
     U+200D, U+203C, U+2049, U+20E3, U+2139, U+2194-2199, U+21A9-21AA,
@@ -13,7 +13,7 @@
 /* Only for keycaps, where the digit belongs to the picture. */
 @font-face {
   font-family: "Rustgram Keycaps";
-  src: url("./assets/emoji.ttf");
+  src: url("@emoji");
   font-display: swap;
 }
 /* The input draws its italics by slanting this face: a real italic has other widths. */

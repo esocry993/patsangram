@@ -1,9 +1,10 @@
-"""Builds src/assets/emoji.ttf, a colour font (CBDT) from the pictures of emoji-datasource-apple.
+"""Builds src/assets/emoji.ttf, a colour font (CBDT) from the pictures of Noto Emoji.
 
 Needed only to update the emoji. In an empty folder:
-  npm pack emoji-datasource-apple, unpack img/apple/64 into the folder q (pngquant is optional),
+  npm pack emoji-datasource-google, unpack img/google/64 into the folder q (pngquant is optional),
   pip install fonttools, python emoji_font.py emoji.ttf
-The pictures belong to Apple.
+Another set of pictures of the same size works too. For a build of your own put the font
+into local/emoji.ttf, that folder never gets into Git.
 """
 import glob, os, struct, sys
 from fontTools.fontBuilder import FontBuilder
@@ -45,7 +46,7 @@ for c in parts:
 fb.setupGlyf(glyphs)
 fb.setupHorizontalMetrics({g: (widths[g], getattr(glyphs[g], "xMin", 0) or 0) for g in order})
 fb.setupHorizontalHeader(ascent=950, descent=-250)
-fb.setupNameTable({"familyName": "Rustgram Emoji", "styleName": "Regular"})
+fb.setupNameTable({"familyName": "Patsangram Emoji", "styleName": "Regular"})
 fb.setupOS2(sTypoAscender=950, sTypoDescender=-250, usWinAscent=950, usWinDescent=250)
 fb.setupPost()
 font = fb.font

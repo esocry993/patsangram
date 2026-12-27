@@ -11,6 +11,7 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
     WebviewWindowBuilder::from_config(app, &config)?
+        .title(NAME)
         .enable_clipboard_access()
         .build()?;
     Ok(())
@@ -218,7 +219,8 @@ pub async fn summon(app: AppHandle) -> Result<(), ()> {
     w.set_focus().map_err(|_| ())
 }
 
-pub const NAME: &str = "Поцанский Телеграм";
+// "Поцанграм", or the name in local/name.txt, see build.rs.
+pub const NAME: &str = env!("APP_NAME");
 
 pub fn show(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {

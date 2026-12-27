@@ -2,6 +2,7 @@ import type { FormEvent } from "react"
 import { screens, errors, useAuth } from "./auth"
 import { Messenger } from "./Messenger"
 import { Splash } from "./Splash"
+import { NAME } from "./brand"
 
 export function App() {
   const { view, submit } = useAuth()
@@ -40,7 +41,7 @@ export function App() {
     <main className="login min-h-screen flex flex-col">
       <header className="flex items-center gap-3 p-6">
         <img src="/mark.svg" alt="" width="34" height="34" />
-        <strong className="text-lg">Поцанский Телеграм</strong>
+        <strong className="text-lg">{NAME}</strong>
         {step !== "setup" && step !== "closed" && step !== "failed" && (
           <small className="ml-auto">
             {

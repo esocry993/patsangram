@@ -2,6 +2,7 @@ import { version } from "../package.json"
 import { useEffect, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Sheet } from "./Picker"
+import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { change, defaults, useSettings, type Settings } from "./settings"
 import { Account } from "./Account"
@@ -161,9 +162,8 @@ export function SettingsView({
       <>
         <Group>
           <p>
-            Поцанский Телеграм {version}, неофициальный клиент Telegram. Сессия
-            защищена Windows DPAPI. Все настройки вида хранятся на этом
-            компьютере.
+            {NAME} {version}, неофициальный клиент Telegram. Сессия защищена
+            Windows DPAPI. Все настройки вида хранятся на этом компьютере.
           </p>
           <button
             className="wide"
