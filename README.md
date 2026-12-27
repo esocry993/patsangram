@@ -6,7 +6,7 @@
 
 **Неофициальный клиент Telegram, в котором удалённые сообщения остаются на месте**
 
-[Скачать для Windows](../../releases/latest) · [Как пользоваться](docs/GUIDE.md) · [Где лежат данные](docs/PRIVACY.md) · [Участие](CONTRIBUTING.md)
+[Скачать для Windows](../../releases/latest) · [Поставить на iPhone](docs/IPHONE.md) · [Как пользоваться](docs/GUIDE.md) · [Где лежат данные](docs/PRIVACY.md) · [Участие](CONTRIBUTING.md)
 
 ![Удалённые сообщения остаются в чате](docs/images/chat.png)
 
@@ -23,6 +23,7 @@
 - **Личные звонки** с видео.
 - **Подарки и звёзды.** Маркет, сведения о каждом подарке, фон профиля.
 - **Оформление.** Четыре темы, цвет акцента, обои для всех чатов или для каждого.
+- **Рисование на фото**, поворот и обрезка прямо в просмотре.
 - **Лёгкость.** Rust, TDLib и системный WebView2 вместо встроенного браузера. Свёрнутое окно отдаёт память системе.
 
 <table>
@@ -50,6 +51,19 @@
 Вместо установщика можно скачать `Patsangram-…-windows-x64.zip` и распаковать в любую папку.
 
 О новой версии сообщит небольшая кнопка внизу списка чатов. Она покажет, что изменилось, и обновит программу.
+
+## Установка на iPhone
+
+<img src="docs/images/iphone-chat.png" width="230" align="right" alt="Удалённое сообщение на iPhone">
+
+Та же программа с тем же видом и удобным управлением пальцами. Нужны iOS 18.4 и [AltStore](https://altstore.io): он ставит программы в обход App Store вашим обычным Apple ID.
+
+1. Поставьте AltStore [по его инструкции](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows).
+2. Добавьте в нём источник `altstore.json` из [последнего выпуска](../../releases/latest) или откройте файл `Patsangram-….ipa`.
+
+О новой версии сообщит кнопка внизу списка чатов, установит её AltStore. С бесплатным Apple ID подпись нужно продлевать раз в 7 дней, а уведомлений при закрытой программе нет. Все шаги и ограничения: [docs/IPHONE.md](docs/IPHONE.md).
+
+<br clear="right">
 
 ## Личные данные
 
@@ -79,4 +93,4 @@ cargo build --release --locked --features tauri/custom-protocol --manifest-path 
 
 ---
 
-**In English.** Patsangram is an unofficial Telegram client for Windows built with Tauri, Rust, TDLib and React. It keeps messages that the other side has deleted, only on your own device. The interface is in Russian. You need your own API ID from [my.telegram.org](https://my.telegram.org). Not affiliated with Telegram.
+**In English.** Patsangram is an unofficial Telegram client for Windows and iPhone built with Tauri, Rust, TDLib and React. It keeps messages that the other side has deleted, only on your own device. The interface is in Russian. You need your own API ID from [my.telegram.org](https://my.telegram.org). Not affiliated with Telegram.
