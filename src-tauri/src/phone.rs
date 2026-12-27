@@ -20,8 +20,17 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
         .ok_or(tauri::Error::WindowNotFound)?;
     let window = WebviewWindowBuilder::from_config(app, &config)?
         // No bar with arrows above the keyboard.
-        .with_input_accessory_view_builder(|_| None)
-        .build()?;
+        .with_input_accessory_view_builder(|_| None);
+    // Only in the simulator: a script walks through the invented chats, see tests/ios.
+    #[cfg(target_abi = "sim")]
+    let window = window.initialization_script(
+        std::env::var("WALK")
+            .and_then(|path| {
+                std::fs::read_to_string(path).map_err(|_| std::env::VarError::NotPresent)
+            })
+            .unwrap_or_default(),
+    );
+    let window = window.build()?;
     window.with_webview(|view| unsafe {
         let page = &*view.inner().cast::<UIView>();
         let scroll: Retained<objc2::runtime::AnyObject> = msg_send![page, scrollView];

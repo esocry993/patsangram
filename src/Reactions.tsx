@@ -32,12 +32,18 @@ export const usual =
     .split(" ")
     .map((emoji): Emote => ({ emoji, custom: null }))
 
+// Safari draws a bare heart as a letter, the sign after it asks for the picture.
+const coloured = (emoji: string) =>
+  emoji.replace(
+    /\p{Extended_Pictographic}(?![\ufe0f\p{Emoji_Modifier}])/gu,
+    (c) => (/\p{Emoji_Presentation}/u.test(c) ? c : c + "\ufe0f"),
+  )
 // How a reaction looks.
 export function Face({ of }: { of: Emote }) {
   return of.custom ? (
     <CustomEmoji id={of.custom} alt="" still />
   ) : (
-    <>{of.emoji}</>
+    <>{coloured(of.emoji)}</>
   )
 }
 const ROW = 6
