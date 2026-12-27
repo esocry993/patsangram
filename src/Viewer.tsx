@@ -933,8 +933,8 @@ function Film({
   if (failed)
     return (
       <div className="viewer-wait">
-        Этот формат Windows не воспроизводит. Сохраните файл и откройте в
-        плеере.
+        {phone ? "iPhone" : "Windows"} не воспроизводит этот формат. Сохраните
+        файл и откройте в плеере.
       </div>
     )
   const part = (n: number) => (state.duration ? (n / state.duration) * 100 : 0)
