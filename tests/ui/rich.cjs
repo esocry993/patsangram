@@ -2557,6 +2557,15 @@ async function notices() {
     assert.equal(await cards.count(), 1)
     await p.evaluate(() => (window.away = 0))
     await p.waitForFunction(() => !document.querySelector(".popup"), null, { timeout: 9000 })
+    // Under the mouse it stays, also when another one comes meanwhile.
+    await come(one(16))
+    await cards.first().hover()
+    await come(one(17))
+    await cards.nth(1).waitFor()
+    await p.waitForTimeout(7000)
+    assert.equal(await cards.count(), 2)
+    await p.mouse.move(0, 399)
+    await p.waitForFunction(() => !document.querySelector(".popup"), null, { timeout: 9000 })
     // Without details nothing of the message is seen.
     await p.evaluate(() => localStorage.setItem("rustgram.settings", JSON.stringify({ animations: false, alertShow: "none", alertSound: false })))
     await p.reload()
