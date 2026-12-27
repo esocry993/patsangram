@@ -15,6 +15,7 @@ import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
   onlyCustom,
+  reach,
   Shelf,
   Stickers,
   Tile,
@@ -203,11 +204,12 @@ function Emoji({ insert }: { insert: (emoji: string, id?: string) => void }) {
     <div className="glyphs">{items.map(glyph)}</div>
   )
   const go = (group: string) =>
-    list.current
-      ?.querySelector(
+    reach(
+      list.current,
+      list.current?.querySelector(
         `[data-group="${CSS.escape(group)}"], [data-pack="${CSS.escape(group)}"]`,
-      )
-      ?.scrollIntoView()
+      ),
+    )
   // The small window follows the list, so that it shows where the user is.
   const reel = useRef<HTMLDivElement>(null)
   const frame = useRef(0)

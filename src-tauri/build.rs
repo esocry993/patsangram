@@ -3,7 +3,11 @@ fn main() {
     println!("cargo:rerun-if-changed=../local/name.txt");
     let name = std::fs::read_to_string("../local/name.txt").unwrap_or_default();
     let name = name.trim_start_matches('\u{feff}').trim();
-    let name = if name.is_empty() { "Поцанграм" } else { name };
+    let name = if name.is_empty() {
+        "Поцанграм"
+    } else {
+        name
+    };
     println!("cargo:rustc-env=APP_NAME={name}");
     let dll = "../node_modules/@prebuilt-tdlib/win32-x64/tdjson.dll";
     println!("cargo:rerun-if-changed={dll}");

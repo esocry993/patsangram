@@ -28,6 +28,20 @@ export function load(file: number) {
   return src
 }
 // Reports whether the element is on the screen or close to it.
+// Only this list scrolls. scrollIntoView also moves everything around it, even what has
+// no scrollbar, and the head of the chat went out of the window.
+export function reach(list: HTMLElement | null, target?: Element | null) {
+  // Sections get their real height only when they come near, so a few more looks.
+  let looks = 8
+  const step = () => {
+    if (!list || !target?.isConnected) return
+    const far =
+      target.getBoundingClientRect().top - list.getBoundingClientRect().top
+    if (Math.abs(far) > 1) list.scrollTop += far
+    if (--looks > 0) requestAnimationFrame(step)
+  }
+  step()
+}
 export function useNear<T extends Element>(margin = "300px") {
   const ref = useRef<T>(null)
   const [near, setNear] = useState(false)
@@ -264,9 +278,12 @@ export function Stickers({
             onClick={() => {
               setMood("")
               requestAnimationFrame(() =>
-                list.current
-                  ?.querySelector(`[data-pack="${CSS.escape(s.id)}"]`)
-                  ?.scrollIntoView(),
+                reach(
+                  list.current,
+                  list.current?.querySelector(
+                    `[data-pack="${CSS.escape(s.id)}"]`,
+                  ),
+                ),
               )
             }}
           >

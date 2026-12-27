@@ -290,7 +290,8 @@ input[type="search"]::-webkit-search-cancel-button {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  /* Blurred wallpaper is larger than the chat. "hidden" could still be scrolled by it. */
+  overflow: clip;
 }
 .empty {
   justify-content: center;
