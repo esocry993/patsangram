@@ -65,13 +65,19 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Готовая TDLib
         id: tdlib
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: release/tdlib
           key: tdlib-${{ hashFiles('scripts/ios-tdlib.sh') }}
       - name: TDLib из исходников
         if: steps.tdlib.outputs.cache-hit != 'true'
         run: scripts/ios-tdlib.sh release/tdlib
+      # It takes an hour, so it is kept even when something fails later.
+      - if: steps.tdlib.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: release/tdlib
+          key: ${{ steps.tdlib.outputs.cache-primary-key }}
       - run: scripts/ios.sh
         env:
           TDLIB_IOS: ${{ github.workspace }}/release/tdlib
