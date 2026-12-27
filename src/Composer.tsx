@@ -222,6 +222,18 @@ export function Composer({
     const timer = setTimeout(() => next.current?.focus())
     return () => clearTimeout(timer)
   }, [file?.token])
+  // Letters that are typed past every field go into the message, as in Telegram.
+  useEffect(() => {
+    const typed = (e: KeyboardEvent) => {
+      if ([...e.key].length !== 1 || e.key === " ") return
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
+      const at = document.activeElement
+      if (at?.closest("input, textarea, select, [contenteditable]")) return
+      if (!document.querySelector("dialog[open]")) editor.current?.focus()
+    }
+    window.addEventListener("keydown", typed)
+    return () => window.removeEventListener("keydown", typed)
+  }, [])
   function discard() {
     patch({ file: undefined })
     if (file) command({ kind: "discard", chat: chat.id }).catch(() => {})
