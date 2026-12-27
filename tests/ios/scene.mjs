@@ -140,7 +140,7 @@ const story = [
 ].map(([content, more], i) => message(5, 101 + i, content, { date: now - 9000 + i * 1100, ...more }))
 const says = (id, t, ago, more) => message(id, 900 + Math.abs(id), words(t), { date: now - ago, ...more })
 chat(5, person(5), "Анна", story.at(-1), { photo: anna, last_read_outbox_message_id: 200, last_read_inbox_message_id: 200, pinned: true })
-chat(-10050, group(50, false), "Поход в горы 🏔", says(-10050, "Кто берёт палатку?", 4000), { unread_count: 14 })
+chat(-10050, group(50, false), "Поход в горы 🥾", says(-10050, "Кто берёт палатку?", 4000), { unread_count: 14 })
 chat(2, person(2), "Иван Петров", says(2, "Скинул адрес, глянь", 9000), { photo: ivan })
 chat(-10051, group(51, true), "Новости города", says(-10051, "Завтра до +4, без осадков", 15000))
 chat(3, person(3), "Мария", says(3, "ок 👌", 30000))
