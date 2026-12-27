@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type WheelEvent } from "react"
 import { Icon } from "./icons"
 import { limited, quietly } from "./native"
 import { change, settings } from "./settings"
@@ -41,6 +41,11 @@ export function reach(list: HTMLElement | null, target?: Element | null) {
     if (--looks > 0) requestAnimationFrame(step)
   }
   step()
+}
+// The wheel turns a strip to the side, but not the longer one around it.
+export function sideways(e: WheelEvent<HTMLElement>) {
+  e.stopPropagation()
+  e.currentTarget.scrollLeft += e.deltaY || e.deltaX
 }
 export function useNear<T extends Element>(margin = "300px") {
   const ref = useRef<T>(null)

@@ -151,6 +151,7 @@ fn main() {
             desktop::close_viewer,
             desktop::expand_viewer,
             desktop::drag_viewer,
+            desktop::stow_viewer,
             desktop::frame,
             desktop::wallpaper
         ])

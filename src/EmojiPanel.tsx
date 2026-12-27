@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type WheelEvent,
-} from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import groups from "./assets/emoji.json"
 import { quietly } from "./native"
 import { change, settings } from "./settings"
@@ -16,6 +9,7 @@ import {
   Cover,
   onlyCustom,
   reach,
+  sideways,
   Shelf,
   Stickers,
   Tile,
@@ -135,11 +129,6 @@ export function EmojiPanel({
   )
 }
 
-// The wheel turns a strip to the side, but not the longer one around it.
-function sideways(e: WheelEvent<HTMLElement>) {
-  e.stopPropagation()
-  e.currentTarget.scrollLeft += e.deltaY || e.deltaX
-}
 // One ribbon: the recent ones, the usual groups, and further right the packs of Premium.
 function Emoji({ insert }: { insert: (emoji: string, id?: string) => void }) {
   const [query, setQuery] = useState("")

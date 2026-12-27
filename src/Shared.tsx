@@ -71,6 +71,7 @@ export function Shared({
   kind,
   title,
   page,
+  note,
   jump,
   report,
 }: {
@@ -79,6 +80,8 @@ export function Shared({
   kind: Kind | "stories"
   // The stories that everybody sees, all of them or one album.
   page?: { album: number; albums: Album[]; own: boolean }
+  // Said above an archive of stories.
+  note?: string
   title: string
   jump: (message: number) => void
   report: (text: string) => void
@@ -180,12 +183,16 @@ export function Shared({
     const name = date.toLocaleDateString("ru", { month: "long" })
     return name[0].toUpperCase() + name.slice(1) + " " + date.getFullYear()
   }
-  // A profile shows its stories without months.
-  const months = page ? [""] : [...new Set(shown.map((m) => month(m.date)))]
+  // Stories stand close together, without months.
+  const stories = kind === "stories"
+  const months = stories ? [""] : [...new Set(shown.map((m) => month(m.date)))]
   return (
-    <div className="shared">
+    <div className={"shared" + (stories && !page ? " story-wall" : "")}>
+      {note && <p className="note">{note}</p>}
       {months.map((name) => {
-        const part = page ? shown : shown.filter((m) => month(m.date) === name)
+        const part = stories
+          ? shown
+          : shown.filter((m) => month(m.date) === name)
         return (
           <section key={name}>
             {name && <h4>{name}</h4>}
@@ -200,7 +207,15 @@ export function Shared({
                   >
                     <Thumb file={m.thumb ?? m.file!.key} mini={m.file!.mini} />
                     {m.file!.duration > 0 && (
-                      <span className="length">{length(m.file!.duration)}</span>
+                      <span className="length">
+                        {stories && <Icon name="play" size={12} />}
+                        {length(m.file!.duration)}
+                      </span>
+                    )}
+                    {stories && !page && !m.kept && (
+                      <span className="unseen" title="Видите только вы">
+                        <Icon name="hidden" size={18} />
+                      </span>
                     )}
                   </button>
                 ))}
@@ -328,7 +343,12 @@ export function Shared({
                   }).then((ok) => {
                     if (!ok) return
                     if (page) drop(menu.item)
-                    else menu.item.kept = !menu.item.kept
+                    else
+                      setItems((old) =>
+                        old.map((m) =>
+                          m === menu.item ? { ...m, kept: !m.kept } : m,
+                        ),
+                      )
                   }),
               },
             ...(page?.own && !page.album ? page.albums : [])

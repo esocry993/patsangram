@@ -1209,6 +1209,71 @@ const scenarios = {
     await p.locator(".reactions-grid").getByText("🏆").click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "🏆", custom: null, remove: false })
   },
+  async "reactions: the sets of emoji have a ribbon"(p) {
+    await p.evaluate(() => {
+      window.packs = 6
+      window.reactions = { any: true, list: ["👍", "❤️", "🔥", "😂", "😮", "😢", "👎"].map((emoji) => ({ emoji, custom: null })) }
+    })
+    await right(p, bubble(p, 7), { x: 14, y: 12 })
+    await p.getByLabel("Все реакции").click()
+    const ribbon = p.locator(".reactions .ribbon")
+    await ribbon.getByTitle("Набор 4").waitFor()
+    assert.equal(await ribbon.locator("button").count(), 9)
+    // The menu grows for them, but never over the edge or over the bar of the window.
+    await p.waitForTimeout(300)
+    const box = await p.locator(".sheet.context").boundingBox()
+    assert.ok(box.width > 300 && box.x >= 0 && box.x + box.width <= 1080 && box.y >= 30 && box.y + box.height <= 740, JSON.stringify(box))
+    await ribbon.getByTitle("Набор 4").click()
+    await ribbon.locator('[aria-current="true"][title="Набор 4"]').waitFor()
+    const shelf = p.locator('.reactions-grid [data-pack="1004"]')
+    await shelf.getByRole("button").first().click()
+    const { kind, emoji, custom } = (await last(p)).action
+    assert.deepEqual([kind, emoji, typeof custom], ["react", "", "string"])
+  },
+  async "the gift of the own profile: its colours and its name"(p) {
+    await p.evaluate(() => {
+      window.paint = { center: "#363738", edge: "#0e0f0f", linear: false, ink: "#ffffff", symbol: "#5b5c5d", pattern: "77" }
+      window.card = { tag: "Restless Jar #21544", emoji: "5368324170671202286" }
+    })
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    // The background stays inside of the head of the settings.
+    const head = p.locator(".me.painted")
+    const inside = await head.evaluate((e) => {
+      const [a, b] = [e.getBoundingClientRect(), e.querySelector(".backdrop").getBoundingClientRect()]
+      return [getComputedStyle(e).overflow, getComputedStyle(e).position, Math.abs(a.width - b.width) < 3, Math.abs(a.height - b.height) < 3]
+    })
+    assert.deepEqual(inside, ["hidden", "relative", true, true])
+    await p.keyboard.press("Escape")
+    // The name is told at first, goes away, and is seen again over the gift.
+    await p.getByLabel("Меню").click()
+    await click(p, "Мой профиль")
+    const tag = p.locator(".gift-tag")
+    const seen = (v) => p.waitForFunction((v) => getComputedStyle(document.querySelector(".gift-tag")).opacity === v, v)
+    await tag.waitFor()
+    await seen("1")
+    await seen("0")
+    await p.locator(".portrait > h2 .own-badge").hover()
+    await seen("1")
+    await p.mouse.move(5, 700)
+    await seen("0")
+  },
+  async "the program opens with a bang, once"(p, open) {
+    assert.equal(await p.locator(".blast").count(), 0)
+    const { page: q, errors } = await open(list(), { bang: true, settings: { animations: true } })
+    // A call right after it must not break the page: the canvas is taken away by React.
+    await q.locator(".blast").waitFor({ state: "attached" })
+    assert.ok(await q.locator(".blast").evaluate((c) => getComputedStyle(c).pointerEvents === "none" && c.width > 500))
+    await q.locator(".blast").waitFor({ state: "detached" })
+    assert.equal(await q.evaluate(() => getComputedStyle(document.querySelector(".messenger")).transform), "none")
+    await q.evaluate(() => ((window.state.call = { id: 5, user: 1, title: "Анна", avatar: 0, out: false, video: false, state: "incoming", reason: "", emojis: [] }), bump()))
+    await q.getByRole("dialog", { name: "Звонок: Анна" }).waitFor()
+    assert.deepEqual(errors, [])
+    // Without animations there is none.
+    const { page: calm } = await open(list(), { bang: true })
+    await calm.locator(".dialog-row").first().waitFor()
+    assert.equal(await calm.locator(".blast").count(), 0)
+  },
   async "the own emoji is changed by a press on it"(p) {
     await p.evaluate(() => (window.packs = 50))
     await p.getByLabel("Меню").click()
@@ -1695,6 +1760,14 @@ const scenarios = {
     await click(p, "Создать")
     assert.deepEqual((await last(p)).args, { story_poster_chat_id: 7, name: "Море", story_ids: [] })
     await card.locator(".row", { hasText: "Архив историй" }).locator("em", { hasText: "100" }).waitFor()
+    // The archive: four in a row, what only the owner sees has a crossed eye.
+    await card.locator(".row", { hasText: "Архив историй" }).click()
+    const wall = p.locator(".story-wall")
+    await wall.locator(".shots button").nth(2).waitFor()
+    assert.equal(await wall.locator("h3, time").count(), 0)
+    assert.match(await wall.locator(".note").innerText(), /видите только вы/)
+    assert.equal(await wall.locator(".shots").first().evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").length), 4)
+    await p.getByLabel("Назад к профилю").click()
     await card.getByLabel("QR-код").first().click()
     assert.ok((await sheet(p).locator("canvas").evaluate((c) => c.width)) > 150)
     await click(p, "Готово")
@@ -1711,7 +1784,11 @@ const scenarios = {
     // The field is round in any case.
     assert.ok(await p.locator(".line-pill").evaluate((e) => parseFloat(getComputedStyle(e).borderRadius) >= 20))
     const list = "#timeline [data-virtuoso-scroller]"
-    assert.ok((await box(list)).y >= (await box(".chat-head")).y + (await box(".chat-head")).height - 1)
+    // The name stands in the middle and has no photo, the messages go under the head.
+    assert.equal(await p.locator(".chat-head .avatar").count(), 0)
+    const [head, person] = [await box(".chat-head"), await box(".chat-head > .person")]
+    assert.ok(Math.abs(head.x + head.width / 2 - person.x - person.width / 2) < 1, JSON.stringify([head, person]))
+    assert.ok((await box(list)).y <= head.y + 1)
     await p.getByLabel("Меню").click()
     await click(p, "Настройки")
     await p.locator(".settings .row", { hasText: "Оформление" }).click()
@@ -2484,7 +2561,26 @@ async function viewer() {
     }, rows.at(-1).attachment.key)
     await p.locator(".stage video").waitFor()
     await p.waitForFunction(() => document.querySelector(".stage video").currentTime > 0.2)
+    // The panel of the video: it rests with the mouse and comes back with it.
+    const panel = (v) => p.waitForFunction((v) => getComputedStyle(document.querySelector(".controls")).opacity === v, v)
+    await p.evaluate(() => (document.querySelector(".stage video").loop = true))
+    await p.mouse.move(500, 300)
+    await panel("0")
+    await p.mouse.move(510, 320)
+    await panel("1")
+    const now = () => p.evaluate(() => { const v = document.querySelector(".stage video"); return [v.volume, v.muted, v.playbackRate, v.paused] })
+    await p.getByLabel("Громкость").fill("0.4")
+    await p.getByLabel("Выключить звук").click()
+    assert.deepEqual((await now()).slice(0, 2), [0.4, true])
+    await p.getByLabel("Включить звук").click()
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).volume), 0.4)
+    await p.getByLabel("Скорость").click()
+    await p.getByRole("menuitem", { name: "1,5×" }).or(p.locator(".sheet.context button", { hasText: "1,5" })).first().click()
+    assert.equal((await now())[2], 1.5)
     await p.getByLabel("Пауза").click()
+    assert.equal((await now())[3], true)
+    await p.getByLabel("Перемотка").fill("2")
+    assert.match(await p.locator(".controls label").innerText(), /00:02[^]*−00:0[12]/)
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/film.png" })
     assert.equal(await p.getByLabel("Рисовать").isDisabled(), true)
     // Nothing else of this chat is known here, so there is no number.

@@ -77,13 +77,6 @@
 [data-phone] aside > header {
   padding-top: calc(var(--top) + 6px);
 }
-[data-phone] .chat-head {
-  padding: calc(var(--top) + 4px) 6px 5px;
-}
-[data-phone] .chat-head > .flat {
-  width: 42px;
-  height: 42px;
-}
 [data-phone] .dialog-list [data-virtuoso-scroller] {
   scroll-padding-bottom: var(--bottom);
 }
@@ -97,39 +90,63 @@
 [data-phone][data-keys] .composer {
   padding-bottom: 8px;
 }
-/* On glass the head is as on an iPhone: the way back, the name and the photo. */
-[data-phone][data-glass] .chat-head {
+/* The head is as on an iPhone: the way back, the name and the photo. */
+[data-phone] .chat-head {
   grid-template-columns: 44px minmax(0, 1fr) auto 44px;
   padding: calc(var(--top) + 4px) 10px 4px;
 }
-[data-phone][data-glass] .chat-head > .person {
+[data-phone] .chat-head > .person {
   justify-self: center;
-  max-width: 100%;
 }
-[data-phone][data-glass] .head-side:first-child {
+/* The clock of the phone stays readable over the messages. */
+[data-phone] .chat-head::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -14px;
+  background: linear-gradient(rgb(0 0 0 / 52%), transparent);
+  pointer-events: none;
+}
+[data-phone][data-theme="light"] .chat-head::before {
+  background: linear-gradient(rgb(255 255 255 / 70%), transparent);
+}
+[data-phone] .head-side:first-child {
   display: contents;
 }
-[data-phone][data-glass] .head-side:first-child > .back {
+[data-phone] :is(.back, .head-face) {
   width: 44px;
   height: 44px;
+  border-radius: 50%;
+}
+[data-phone] :is(.chat-head .back, .head-face) {
+  background: var(--side);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 22%);
+}
+[data-phone][data-glass] :is(.chat-head .back, .head-face) {
   background: var(--glass);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-rim);
 }
-[data-phone][data-glass] .head-face {
+[data-phone] .head-face {
   grid-column: 4;
   grid-row: 1;
+  padding: 3px;
+}
+[data-phone] .head-face .avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 14px;
 }
 /* Calls and the search are in the profile that the photo opens. */
-[data-phone][data-glass] .head-side:last-child .flat:not(:last-child) {
+[data-phone] .head-side:last-child .flat:not(:last-child) {
   display: none;
 }
-[data-phone][data-glass] .head-side:last-child {
+[data-phone] .head-side:last-child {
   width: 44px;
   padding: 0;
 }
-[data-phone][data-glass] .head-side:last-child .flat {
+[data-phone] .head-side:last-child .flat {
   width: 44px;
 }
 [data-phone] .bubble {

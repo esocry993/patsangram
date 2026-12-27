@@ -85,6 +85,8 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
   })
   await page.addInitScript(
     ({ messages, fixtures, avatars, saved }) => {
+      // The bang of the start would shake everything that is measured.
+      if (!saved.bang) sessionStorage.setItem("rustgram.bang", "1")
       // Without movement the checks do not have to wait for it.
       if (!localStorage.getItem("rustgram.settings"))
         localStorage.setItem("rustgram.settings", JSON.stringify({ animations: false, ...saved.settings }))
@@ -245,7 +247,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             const pack = (from, n, custom) => Array.from({ length: n }, (_, i) => ({ file: from + i, emoji: "🙂", custom: custom ? "53683241706712" + (from + i) : null }))
             if (r.kind === "stickers") return pack(100, window.many ?? 5, r.custom)
             if (r.kind === "packs") return r.custom ? [{ id: "91", title: "Мои эмодзи", size: 12, cover: 910 }, { id: "92", title: "Котики", size: 20, cover: null }, ...Array.from({ length: window.packs ?? 0 }, (_, i) => ({ id: String(1000 + i), title: "Набор " + i, size: 20, cover: null }))] : [{ id: "81", title: "Мои стикеры", size: 8, cover: 810 }, { id: "82", title: "Пёсели", size: 30, cover: 820 }]
-            if (r.kind === "pack") return pack(Number(r.id) * 100, { 81: 8, 82: 30, 91: 12, 92: 20 }[r.id], r.id[0] === "9")
+            if (r.kind === "pack") return pack(Number(r.id) * 100, { 81: 8, 82: 30, 91: 12, 92: 20 }[r.id] ?? 20, r.id[0] === "9" || r.id.length > 2)
             if (r.kind === "set") return { id: "82", title: "Пёсели", stickers: pack(8200, 30), installed: !!window.installed, custom: false }
             if (r.kind === "cover") return (window.covers = (window.covers ?? []).concat(r.id)), Number(r.id) * 10
             if (r.kind === "art") return saved.art

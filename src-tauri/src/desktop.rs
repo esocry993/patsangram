@@ -141,6 +141,7 @@ pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Re
     }
     if let Some(w) = app.get_webview_window("viewer") {
         let _ = w.set_content_protected(secret);
+        let _ = w.show();
         w.eval(format!(
             "window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
         ))
@@ -221,6 +222,18 @@ pub async fn drag_viewer(window: WebviewWindow) -> Result<(), ()> {
         return Err(());
     }
     window.start_dragging().map_err(|_| ())
+}
+// While a video plays in its small window, this one is out of the way.
+#[tauri::command]
+pub async fn stow_viewer(window: WebviewWindow, on: bool) -> Result<(), ()> {
+    if window.label() != "viewer" {
+        return Err(());
+    }
+    if on {
+        return window.hide().map_err(|_| ());
+    }
+    window.show().map_err(|_| ())?;
+    window.set_focus().map_err(|_| ())
 }
 #[tauri::command]
 pub async fn close_viewer(window: WebviewWindow) -> Result<(), ()> {

@@ -389,6 +389,7 @@ export function StoryArchive({ chat, report, close }: Props) {
         id={chat.id}
         kind="stories"
         title="История"
+        note="Архив видят только администраторы, пока история не показана в профиле."
         jump={() => {}}
         report={report}
       />

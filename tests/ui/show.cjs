@@ -49,6 +49,27 @@ const saved = {
   await p.getByRole("button", { name: "Закат", exact: true }).click()
   await p.keyboard.press("Escape")
   await shot("light")
+  // Glass over a photo, with a bot that offers its answers.
+  await p.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem("rustgram.settings"))
+    localStorage.setItem("rustgram.settings", JSON.stringify({ ...s, theme: "telegram", glass: true, wallpaper: "own:1", pattern: false, dim: 0 }))
+  })
+  await p.reload()
+  await p.locator('[data-mid="8"]').waitFor()
+  await p.evaluate(() => {
+    state.presence = { kind: "bot", at: 0, members: 0, online: 0 }
+    window.commands = { commands: [{ name: "start", about: "Начать" }], button: "" }
+    state.keyboard = { id: 8, once: false, force: false, hint: "", rows: [["❤️", "💌", "👎", "💤"].map((text) => ({ text, act: "text", style: "", icon: "" }))] }
+    bump()
+  })
+  await shot("glass")
+  await p.evaluate(() => {
+    window.paint = { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" }
+    window.card = { tag: "Котик #42", level: 3, song: { title: "Утренняя дорога", artist: "Никто" }, stories: true }
+    window.live = true
+  })
+  await p.getByLabel("Открыть профиль").click()
+  await shot("profile")
   console.log(errors)
   await browser.close()
 })()

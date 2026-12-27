@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react"
 import { command, explain, useInbox, type Message } from "./inbox"
 import { Avatar } from "./Avatar"
+import { Blast } from "./Blast"
 import { Archive } from "./Archive"
 import { Backdrop } from "./Backdrop"
 import { Contacts } from "./Contacts"
@@ -198,8 +199,7 @@ export function Messenger({ network, logout, authError }: Props) {
               >
                 <Icon name="back" />
               </button>
-              {/* On glass the photo stands apart from the name, as on an iPhone. */}
-              {s.glass && (
+              {phone && (
                 <button
                   className="head-face"
                   aria-label="Фото профиля"
@@ -214,7 +214,6 @@ export function Messenger({ network, logout, authError }: Props) {
               aria-label="Открыть профиль"
               onClick={() => show({ kind: "profile", id: selected.id })}
             >
-              {!s.glass && <Avatar chat={selected} />}
               <span className="detail">
                 <b dir="auto" className="with-badge">
                   <span>{clean(selected.title) || "Без имени"}</span>
@@ -489,6 +488,7 @@ export function Messenger({ network, logout, authError }: Props) {
       )}
       <TextMenu />
       {look && <Viewer first={look} done={() => setLook("")} />}
+      <Blast />
       <ZoomLayer />
       {(notice || error || authError) && (
         <div className="notice" role="alert">
