@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { useEffect, useRef, useState } from "react"
 import { command, type Dialog } from "./inbox"
 import { Icon } from "./icons"
+import { beside } from "./Picker"
 interface Hit {
   chat: number
   id: number
@@ -105,6 +106,7 @@ export function MessageSearch({
     <dialog
       ref={modal}
       onCancel={close}
+      onMouseDown={(e) => beside(e) && close()}
       className="sheet box find"
       aria-label="Поиск сообщений"
     >

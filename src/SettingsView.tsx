@@ -4,7 +4,7 @@ import { version } from "../package.json"
 import { useEffect, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Sheet } from "./Picker"
-import { NAME } from "./brand"
+import { NAME, OWN_EMOJI } from "./brand"
 import { Icon } from "./icons"
 import { change, defaults, useSettings, type Settings } from "./settings"
 import { Account } from "./Account"
@@ -17,6 +17,7 @@ import { Group, Slider, Switch, Text } from "./Options"
 import { Premium } from "./Premium"
 import { Privacy } from "./Privacy"
 import { known, profile, type Card } from "./Profile"
+import { Face, quick, ReactionGrid, same, usual } from "./Reactions"
 import { doodles, wallpaper, walls } from "./walls"
 import { command } from "./inbox"
 import { day, plural, size, time } from "./when"
@@ -36,6 +37,53 @@ const sections: [Section, string][][] = [
 const listed_ = sections.map((g) =>
   g.filter(([name]) => !phone || name !== "alerts"),
 )
+// The left button twice: an answer or a reaction.
+function DoubleClick({ s, premium }: { s: Settings; premium: boolean }) {
+  const [open, setOpen] = useState(false)
+  const now = quick(s)
+  return (
+    <Group title="Двойной щелчок по сообщению">
+      <label className="option">
+        <span>Что делает</span>
+        <select
+          aria-label="Двойной щелчок"
+          value={s.double}
+          onChange={(e) =>
+            change({ double: e.target.value as Settings["double"] })
+          }
+        >
+          <option value="reply">Отвечает</option>
+          <option value="react">Ставит реакцию</option>
+        </select>
+      </label>
+      {s.double === "react" && (
+        <button className="option quick-choice" onClick={() => setOpen(true)}>
+          <span>Быстрая реакция</span>
+          <i>
+            <Face of={{ ...now, emoji: s.quick }} />
+          </i>
+        </button>
+      )}
+      {open && (
+        <Sheet
+          title="Быстрая реакция"
+          busy={false}
+          close={() => setOpen(false)}
+          kind="quick-sheet"
+        >
+          <ReactionGrid
+            allowed={{ list: usual, any: premium }}
+            chosen={(e) => same(now, e)}
+            pick={(e) => {
+              change({ quick: e.emoji || s.quick, quickCustom: e.custom ?? "" })
+              setOpen(false)
+            }}
+          />
+        </Sheet>
+      )}
+    </Group>
+  )
+}
 const titles: Record<Section, string> = {
   account: "Мой аккаунт",
   alerts: "Уведомления",
@@ -128,6 +176,7 @@ export function SettingsView({
           />
         </Group>
 
+        <DoubleClick s={s} premium={card?.premium === true} />
         <Group title="Отправка">
           <Switch
             label="Отправлять по Ctrl+Enter"
@@ -180,8 +229,9 @@ export function SettingsView({
           </button>
         </Group>
         <p className="note">
-          Рисунки эмодзи принадлежат Apple и взяты из набора
-          emoji-datasource-apple.
+          {OWN_EMOJI
+            ? "Рисунки эмодзи принадлежат Apple и взяты из набора emoji-datasource-apple."
+            : "Рисунки эмодзи: Noto Color Emoji, Google, лицензия SIL OFL 1.1."}
         </p>
       </>
     ),

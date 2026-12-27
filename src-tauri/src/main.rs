@@ -94,6 +94,7 @@ macro_rules! commands {
             messages::actions::inspect,
             search::find_messages,
             downloads::save_attachment,
+            downloads::save_picture,
             downloads::animation,
             archive::archive,
             media::avatar,

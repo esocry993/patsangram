@@ -69,6 +69,8 @@ pub(super) fn picture(data: &str) -> Option<tempfile::NamedTempFile> {
     (size.width > 0 && size.height > 0).then_some(f)
 }
 
+// Photos and videos together, as they are looked through one after another.
+const ALBUM: &str = "PhotoAndVideo";
 impl Model {
     // Requests whose only answer is success or an error.
     pub(super) fn request(&mut self, cmd: Command) -> Option<Value> {
@@ -286,7 +288,12 @@ impl Model {
                     Step::Counts,
                 )
             }
-            Inspect::Shared { id, filter, from } if from >= 0 => {
+            Inspect::Shared {
+                id,
+                filter,
+                from,
+                newer,
+            } if from >= 0 && (0..=60).contains(&newer) => {
                 let filter = match filter.as_str() {
                     "photos" => "Photo",
                     "videos" => "Video",
@@ -295,15 +302,22 @@ impl Model {
                     "voice" => "VoiceAndVideoNote",
                     "music" => "Audio",
                     "gifs" => "Animation",
+                    "album" => ALBUM,
                     _ => return None,
                 };
                 self.in_chat(
                     id,
-                    json!({"@type":"searchChatMessages","chat_id":id,"query":"","from_message_id":from,"offset":0,"limit":60,
+                    json!({"@type":"searchChatMessages","chat_id":id,"query":"","from_message_id":from,"offset":-newer,"limit":40 + newer,
                         "filter":{"@type":format!("searchMessagesFilter{filter}")}}),
                     Step::Shared(id),
                 )
             }
+            Inspect::Place { chat, id } => self.in_chat(
+                chat,
+                json!({"@type":"getChatMessagePosition","chat_id":chat,"message_id":id,
+                    "filter":{"@type":format!("searchMessagesFilter{ALBUM}")}}),
+                Step::Place,
+            ),
             Inspect::Common { id } => ask(
                 json!({"@type":"getGroupsInCommon","user_id":id,"offset_chat_id":0,"limit":100}),
                 Step::Chats,
@@ -435,7 +449,7 @@ impl Model {
                 // A grid needs only small pictures.
                 let thumb = file.as_ref().and_then(|_| small(c)).map(|a| self.shelf.put(a));
                 json!({"id":m["id"],"date":m["date"],"out":m["is_outgoing"],"sender":self.dialogs.name(&m["sender_id"]),
-                    "file":file,"thumb":thumb.map(|t|t.key),"text":body(c),"links":links(c)})
+                    "file":file,"thumb":thumb.map(|t|t.key),"text":body(c),"caption":caption(c),"links":links(c)})
             })
             .collect();
         json!({"items":items,"total":v["total_count"],"next":v["next_from_message_id"]})
@@ -535,6 +549,7 @@ impl Model {
             Step::Photos => ready(self.photos(v).into()),
             Step::Counts => ready(v["counts"].clone()),
             Step::Shared(chat) => ready(self.shared(chat, v)),
+            Step::Place => ready(v["count"].clone()),
             Step::Chats => ready(
                 list(&v["chat_ids"])
                     .iter()

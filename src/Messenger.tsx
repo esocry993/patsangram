@@ -22,11 +22,11 @@ import { known, Profile, profile } from "./Profile"
 import { Sheet, type Point } from "./Picker"
 import { quietly } from "./native"
 import { SettingsView, type Section } from "./SettingsView"
-import { TopUp } from "./Stars"
+import { StarsHome } from "./Ledger"
 import { Sidebar } from "./Sidebar"
 import { Splash } from "./Splash"
 import { Timeline } from "./Timeline"
-import { Viewer } from "./Viewer"
+import { HANDOVER, Viewer } from "./Viewer"
 import { clean, useSettings } from "./settings"
 import { doodles, wallpaper } from "./walls"
 import { status } from "./when"
@@ -99,6 +99,18 @@ export function Messenger({ network, logout, authError }: Props) {
       },
     }))
   }
+  // A photo that was drawn on in its own window waits for a caption here.
+  const latest = useRef({ chat, change })
+  latest.current = { chat, change }
+  useEffect(() => {
+    const channel = new BroadcastChannel(HANDOVER)
+    channel.onmessage = ({ data }) => {
+      const { chat, change } = latest.current
+      if (data.chat === chat)
+        change(chat)((old) => ({ ...old, file: data.file, editing: undefined }))
+    }
+    return () => channel.close()
+  }, [])
   const close = () => show(undefined)
   const layer = useRef<HTMLDivElement>(null)
   const back = () => act({ kind: "back" })
@@ -383,7 +395,13 @@ export function Messenger({ network, logout, authError }: Props) {
       )}
       {window_?.kind === "contacts" && <Contacts pick={write} close={close} />}
       {window_?.kind === "stars" && (
-        <TopUp balance={data?.stars ?? 0} close={close} />
+        <StarsHome
+          balance={data?.stars ?? 0}
+          person={(id) =>
+            show({ kind: "profile", id, back: { kind: "stars" } })
+          }
+          close={close}
+        />
       )}
       {window_?.kind === "gift" && (
         <SendGift

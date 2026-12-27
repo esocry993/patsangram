@@ -370,10 +370,7 @@ pub async fn save_attachment(app: tauri::AppHandle, key: String) -> Result<bool,
         {
             // A copy with the right name, the sheet of the system saves it where the user wants.
             let (a, source) = resolve(&app, &key).ok_or(())?;
-            let dir = std::env::temp_dir().join("share");
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).map_err(|_| ())?;
-            let target = dir.join(filename(&a.name, "file"));
+            let target = share_box()?.join(filename(&a.name, "file"));
             copy_to(&source, &target).map_err(|_| ())?;
             crate::desktop::share(&app, target)?;
             Ok(true)
@@ -396,6 +393,42 @@ fn save_as(app: &tauri::AppHandle, key: &str) -> Result<bool, ()> {
     }
     copy_to(&source, &target).map_err(|_| ())?;
     Ok(true)
+}
+
+// A picture that was drawn on in the photo window.
+#[tauri::command]
+pub async fn save_picture(app: tauri::AppHandle, name: String, data: String) -> Result<bool, ()> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = STANDARD.decode(data).map_err(|_| ())?;
+        imagesize::blob_size(&bytes).map_err(|_| ())?;
+        let name = filename(&name, "photo.jpg");
+        #[cfg(mobile)]
+        {
+            let target = share_box()?.join(name);
+            std::fs::write(&target, bytes).map_err(|_| ())?;
+            crate::desktop::share(&app, target)?;
+        }
+        #[cfg(desktop)]
+        {
+            let _ = app;
+            let Some(target) = rfd::FileDialog::new().set_file_name(name).save_file() else {
+                return Ok(false);
+            };
+            std::fs::write(target, bytes).map_err(|_| ())?;
+        }
+        Ok(true)
+    })
+    .await
+    .map_err(|_| ())?
+}
+// What the sheet of the system gets lies here until the next time.
+#[cfg(mobile)]
+fn share_box() -> Result<PathBuf, ()> {
+    let dir = std::env::temp_dir().join("share");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|_| ())?;
+    Ok(dir)
 }
 
 const CHUNK: u64 = 2 * 1024 * 1024;

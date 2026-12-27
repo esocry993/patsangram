@@ -14,7 +14,7 @@ import { day, length, size, status, type Presence } from "./when"
 
 export type Kind =
   "photos" | "videos" | "files" | "links" | "voice" | "music" | "gifs"
-type Item = {
+export type Item = {
   id: number
   date: number
   out: boolean
@@ -22,9 +22,10 @@ type Item = {
   file: Attachment | null
   thumb: string | null
   text: string
+  caption?: string | null
   links: { url: string; title: string }[]
 }
-type Page = { items: Item[]; total: number; next: number }
+export type Page = { items: Item[]; total: number; next: number }
 export const fetchFile = (key: string) => quietly({ kind: "fetch", key })
 const halt = (key: string) =>
   void command({ kind: "cancel", key }).catch(() => {})
@@ -121,9 +122,13 @@ export function Shared({
         file: m.file!,
         title: m.out ? "Вы" : m.sender,
         date: m.date,
+        id: m.id,
+        caption: m.caption,
       }))
     const at = shots.findIndex((s) => s.file.key === item.file!.key)
-    showGallery(shots, at).catch(() => report("Не удалось открыть окно."))
+    // Old stories are not messages, they have no neighbours to ask for.
+    const chat = kind === "photos" || kind === "videos" ? id : 0
+    showGallery(shots, at, chat).catch(() => report("Не удалось открыть окно."))
   }
   const halted = useRef("")
   async function save(file: Attachment) {

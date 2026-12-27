@@ -548,7 +548,7 @@ const scenarios = {
     await p.waitForFunction(() => document.querySelectorAll(".shots img").length >= 6)
     await p.locator(".shots button").nth(2).click()
     const [{ key }] = await invoked(p, "viewer")
-    const stored = await p.evaluate(() => JSON.parse(localStorage["rustgram.gallery"]))
+    const stored = await p.evaluate(() => JSON.parse(localStorage["rustgram.gallery"]).shots)
     assert.deepEqual([stored.length, stored[2].file.key], [11, key])
     await p.locator(".shots button").first().click({ button: "right" })
     await pick(p, "Копировать изображение")
@@ -734,10 +734,49 @@ const scenarios = {
     await p.getByRole("button", { name: "Подарить за 50" }).waitFor()
     assert.equal(await p.evaluate(() => window.calls.some((c) => c.kind === "gift")), false)
   },
+  async "stars: the balance and the history come before the payment"(p) {
+    await p.evaluate(() => ((state.stars = 63), bump()))
+    await p.getByLabel("Меню").click()
+    await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
+    const box = sheet(p)
+    const lines = box.locator(".ledger .row")
+    await lines.first().waitFor()
+    assert.match(await box.locator(".stars-balance").innerText(), /63,6/)
+    // Nothing is asked about the payment yet.
+    const asked = async (kind) => (await invoked(p, "inspect")).filter((x) => x.request.kind === kind).length
+    assert.equal(await asked("offers"), 0)
+    const text = async (n) => (await lines.nth(n).innerText()).split("\n").filter(Boolean)
+    assert.deepEqual((await text(0)).filter((_, i) => i !== 2), ["Аня", "Подарок отправлен", "−100"])
+    assert.deepEqual((await text(1)).filter((_, i) => i !== 2), ["Пополнение", "Premium Bot", "+100"])
+    assert.deepEqual((await text(3)).at(-1), "+0,6")
+    assert.equal((await text(4))[1], "Возврат · Монеты · Покупка в боте")
+    if (process.env.SHOTS) await p.waitForTimeout(700), await p.screenshot({ path: process.env.SHOTS + "/ledger.png" })
+    // The next page comes with scrolling.
+    assert.equal(await lines.count(), 15)
+    await lines.last().scrollIntoViewIfNeeded()
+    await p.waitForFunction(() => document.querySelectorAll(".ledger .row").length >= 30)
+    await box.getByRole("tab", { name: "Поступления" }).click()
+    await p.waitForFunction(() => { const l = [...document.querySelectorAll(".ledger em")]; return l.length > 3 && l.every((e) => e.innerText.startsWith("+")) })
+    await box.getByRole("tab", { name: "Списания" }).click()
+    await p.waitForFunction(() => { const l = [...document.querySelectorAll(".ledger em")]; return l.length > 3 && l.every((e) => e.innerText.startsWith("−")) })
+    // A line leads to the person and back.
+    await box.getByRole("tab", { name: "Все" }).click()
+    await lines.first().click()
+    await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()
+    await p.keyboard.press("Escape")
+    await p.locator(".stars-home").waitFor()
+    // Only the button leads to the packs, and the way back is here again.
+    await click(p, "Пополнить баланс")
+    await sheet(p).locator(".offers .row").first().waitFor()
+    assert.equal(await asked("offers"), 1)
+    await p.keyboard.press("Escape")
+    await p.locator(".stars-home").waitFor()
+  },
   async "stars: a saved card and a page of the payment system"(p) {
     await p.evaluate(() => (window.checkout = { terms: "", cards: [{ id: "c1", title: "Visa *4242" }], provider: { kind: "page", url: "https://pay.example/form" } }))
     await p.getByLabel("Меню").click()
     await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
+    await click(p, "Пополнить баланс")
     const box = sheet(p)
     await box.locator(".offers .row").nth(3).click()
     await p.evaluate(() => (window.paid = [{ error: "password", code: "" }, { error: "wrong", code: "" }]))
@@ -759,10 +798,10 @@ const scenarios = {
     await box.getByText("Ждём Telegram").waitFor()
     assert.equal(await count(), 3)
     await click(p, "Готово")
+    await p.locator(".stars-home").waitFor()
     // Telegram may refuse to sell, and says why.
     await p.evaluate(() => (window.offers = { error: "rejected", code: "STARS_BLOCKED" }))
-    await p.getByLabel("Меню").click()
-    await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
+    await click(p, "Пополнить баланс")
     await sheet(p).getByText("Telegram отказал в оплате. Код: STARS_BLOCKED").waitFor()
   },
   async "the start shows only the icon"(p) {
@@ -845,9 +884,9 @@ const scenarios = {
   async "rare actions of a profile are behind the dots"(p) {
     await p.getByLabel("Открыть профиль").click()
     await p.locator(".facts").waitFor()
-    assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Звонок", "Видео", "Звук", "Ещё"])
+    assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Чат", "Звонок", "Звук", "Ещё"])
     await click(p, "Ещё")
-    assert.deepEqual(await rows(p), ["Подарить подарок", "Поиск в чате", "Изменить контакт", "Обои чата", "Удалённые сообщения", "Заблокировать"])
+    assert.deepEqual(await rows(p), ["Подарить подарок", "Видеозвонок", "Поиск в чате", "Изменить контакт", "Обои чата", "Удалённые сообщения", "Заблокировать"])
     // The menu does not leave the window.
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.x >= 0 && box.x + box.width <= 1080 && box.y + box.height <= 740)
@@ -1025,27 +1064,69 @@ const scenarios = {
     await side(8, -30)
     assert.match(await line.innerText(), /восемь/)
   },
-  async "five reactions, the rest behind the arrow"(p) {
+  async "a double click can put the quick reaction"(p) {
+    const twice = async (n) => {
+      const box = await p.locator(".entry", { has: bubble(p, n) }).boundingBox()
+      await p.mouse.dblclick(box.x + box.width - 30, box.y + box.height - 6)
+    }
+    const calls = () => p.evaluate(() => window.calls.filter((c) => c.kind === "act").map((c) => [c.id, c.action]))
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await click(p, "Настройки чатов")
+    await p.getByLabel("Двойной щелчок").selectOption("react")
+    assert.equal(await p.locator(".quick-choice i").innerText(), "❤️")
+    await p.locator(".quick-choice").click()
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/quick.png" })
+    await p.locator(".quick-sheet").getByRole("button", { name: "🔥", exact: true }).click()
+    await p.waitForFunction(() => document.querySelector(".quick-choice i").innerText === "🔥")
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/quick-settings.png" })
+    await p.getByLabel("Закрыть").last().click()
+    await p.locator("dialog[open]").waitFor({ state: "detached" })
+    await twice(7)
+    assert.deepEqual(await calls(), [[7, { kind: "react", emoji: "🔥", custom: null, remove: false }]])
+    assert.equal(await p.locator(".context-line").count(), 0)
+    // The second time it is taken away again, a deleted message gets nothing.
+    await p.evaluate(() => ((chats[1].find((m) => m.id === 7).reactions = [{ emoji: "🔥", custom: null, paid: false, count: 1, chosen: true }]), bump()))
+    await bubble(p, 7).locator(".reaction-row").waitFor()
+    await twice(7)
+    await twice(8)
+    assert.deepEqual((await calls()).slice(1), [[7, { kind: "react", emoji: "🔥", custom: null, remove: true }]])
+  },
+  async "reactions: a line for the wheel, the rest behind the arrow"(p) {
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     const seen = () => p.evaluate(() => [...document.querySelectorAll(".reactions-bar button:not(.reactions-more)")].filter((b) => {
       const r = b.getBoundingClientRect()
       return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
     }).map((b) => b.textContent))
     assert.deepEqual(await seen(), ["👍", "❤️", "🔥", "😂", "😮"])
+    // The wheel turns the line, the arrow stays at the right.
+    const line = await p.locator(".reactions-line").boundingBox()
+    const arrow = () => p.getByLabel("Все реакции").boundingBox()
+    const place = await arrow()
+    await p.mouse.move(line.x + 40, line.y + 15)
+    await p.mouse.wheel(0, line.width)
+    await p.waitForFunction(() => document.querySelector(".reactions-line").scrollLeft > 100)
+    assert.deepEqual(await seen(), ["😢", "👎", "🎉", "🤔", "🤯"])
+    assert.deepEqual(await arrow(), place)
     await p.getByLabel("Все реакции").click()
+    await p.waitForFunction(() => document.querySelector(".reactions-line").scrollLeft === 0)
     await p.waitForTimeout(80)
     assert.equal((await seen()).length, 29)
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.y >= 0 && box.y + box.height <= 740)
-    await click(p, "🏆")
+    await p.locator(".reactions-grid").getByText("🏆").click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "🏆", custom: null, remove: false })
   },
   async "the own emoji is changed by a press on it"(p) {
+    await p.evaluate(() => (window.packs = 50))
     await p.getByLabel("Меню").click()
     await click(p, "Мой профиль")
     await p.getByLabel("Сменить смайлик").click()
     const box = await p.locator(".status-sheet").boundingBox()
     assert.ok(box.x >= 0 && box.x + box.width <= 1080 && box.y + box.height <= 740)
+    // However many packs there are, the smileys stay small.
+    const small = await p.locator(".status-sheet .stickers button").first().boundingBox()
+    assert.ok(small.width < 60, JSON.stringify(small))
     await p.locator(".status-sheet .stickers button").first().click()
     await p.locator(".status-sheet").waitFor({ state: "detached" })
     const { edit } = await last(p)
@@ -1416,9 +1497,15 @@ const scenarios = {
     // Any other custom emoji, where the channel allows it.
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     await p.getByLabel("Все реакции").click()
-    await click(p, "Премиум-смайлики")
-    await p.locator('.status-pick [data-pack="91"] canvas').first().waitFor()
-    await p.locator('.status-pick [data-pack="91"] .stickers button').first().click()
+    // It stands in the same list, as small as the others.
+    assert.equal(await p.getByText("Премиум-смайлики").count(), 0)
+    const pack = p.locator('.reactions-grid [data-pack="91"]')
+    await pack.scrollIntoViewIfNeeded()
+    await pack.locator("canvas").first().waitFor()
+    const tile = await pack.locator(".stickers button").first().boundingBox()
+    assert.deepEqual([tile.width, tile.height], [38, 38])
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/reactions-all.png" })
+    await pack.locator(".stickers button").first().click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "", custom: "536832417067129100", remove: false })
   },
   async "statistics of a post and of a channel"(p) {
@@ -1580,6 +1667,21 @@ const scenarios = {
     await p.waitForTimeout(80)
     assert.deepEqual(await sent(), [])
   },
+  async "deleted messages are closed by a press beside them"(p) {
+    const box = p.locator(".records-box")
+    for (const side of [(b) => [b.x - 30, b.y + 60], (b) => [b.x + b.width + 30, b.y + 60], (b) => [b.x + 60, b.y - 12], (b) => [b.x + 60, b.y + b.height + 12]]) {
+      await p.getByLabel("Действия с чатом").click()
+      await pick(p, "Удалённые сообщения")
+      await box.waitFor()
+      await p.waitForTimeout(250)
+      const b = await box.boundingBox()
+      await p.mouse.click(b.x + 40, b.y + b.height - 5)
+      await p.waitForTimeout(60)
+      assert.equal(await box.count(), 1)
+      await p.mouse.click(...side(b))
+      await box.waitFor({ state: "detached" })
+    }
+  },
   async "a blocked person has a profile"(p) {
     await p.getByLabel("Меню").click()
     await click(p, "Настройки")
@@ -1587,8 +1689,16 @@ const scenarios = {
     await p.locator(".settings .row", { hasText: "Заблокированные" }).click()
     await sheet(p).getByText("@anya").waitFor()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/blocked2.png" })
+    await p.evaluate(() => (window.stranger = 31))
     await sheet(p).getByRole("button", { name: "Аня" }).click()
     await p.locator(".facts").waitFor()
+    // The chat and the contact are at hand, not behind the dots.
+    const buttons = sheet(p).locator(".card-actions button")
+    assert.deepEqual(await buttons.allInnerTexts(), ["Чат", "Звонок", "В контакты", "Ещё"])
+    if (process.env.SHOTS) await p.waitForTimeout(250), await p.screenshot({ path: process.env.SHOTS + "/blocked3.png" })
+    await click(p, "Ещё")
+    assert.ok(!(await rows(p)).includes("Добавить в контакты"))
+    await p.keyboard.press("Escape")
     assert.equal(await p.locator(".portrait .handle").innerText(), "@name31")
     // Closing the profile leads back to the list.
     await p.keyboard.press("Escape")
@@ -1667,12 +1777,42 @@ const scenarios = {
     let facts = await sheet(p).locator(".traits").innerText()
     for (const x of ["Владелец", "Тест", "От кого", "Аня", "Подарен", "Цена", "50", "3 из 1"]) assert.ok(facts.includes(x), x + "\n" + facts)
     assert.ok((await sheet(p).innerText()).includes("видны только вам"))
+    assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 2)
+    if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift1.png" })
     await p.keyboard.press("Escape")
-    await cards.nth(1).click()
+    await sheet(p).waitFor()
+    // The card grows out of the pressed gift without a single jump.
+    const run = await p.evaluate(async () => {
+      document.documentElement.removeAttribute("data-still")
+      const tile = document.querySelectorAll("dialog .gifts > button")[1]
+      const from = tile.querySelector(".gift-art").getBoundingClientRect()
+      const list = []
+      let card
+      tile.click()
+      for (let i = 0, start = performance.now(); performance.now() - start < 1100; i++) {
+        await new Promise(requestAnimationFrame)
+        card ??= document.querySelector(".gift-card")
+        if (!card) continue
+        const art = card.querySelector(".gift-figure").getBoundingClientRect()
+        const box = card.getBoundingClientRect()
+        list.push({ x: art.x + art.width / 2, y: art.y + art.height / 2, side: art.width, height: box.height, drawn: !!card.querySelector(".gift-figure canvas") })
+      }
+      document.documentElement.setAttribute("data-still", "")
+      return { from: { x: from.x + from.width / 2, y: from.y + from.height / 2, side: from.width }, list }
+    })
+    const [early, end] = [run.list[0], run.list.at(-1)]
+    assert.ok(Math.abs(early.x - run.from.x) < 40 && Math.abs(early.y - run.from.y) < 40, JSON.stringify([run.from, early]))
+    assert.ok(early.side < 90 && Math.abs(end.side - 130) < 1, JSON.stringify([early, end]))
+    assert.ok(run.list.every((s, i) => s.drawn && (!i || s.side >= run.list[i - 1].side - 0.5)))
+    // What Telegram counts comes later and opens its rows softly.
+    const steps = run.list.map((s) => Math.round(s.height)).filter((h, i, all) => h !== all[i - 1])
+    assert.ok(steps.length > 6 && steps.every((h, i) => !i || h - steps[i - 1] < 90), steps.join())
     await sheet(p).getByText("Оценка").waitFor()
+    // The owner and the giver have faces.
+    assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 1)
     facts = await sheet(p).innerText()
     for (const x of ["Космос", "1,5%", "Выпущено", "Куплен", "Перепродан", "Впервые подарен", "Держи"]) assert.ok(facts.includes(x), x + "\n" + facts)
-    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/gift.png" })
+    if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift.png" })
     // The giver opens like any other person.
     await sheet(p).getByRole("button", { name: "Иван" }).click()
     await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()
@@ -1931,15 +2071,72 @@ const list = () => [
 async function viewer() {
   const rows = list()
   rows.push(message(10, "Видео", [], { plain: false, caption: "Ролик", attachment: file("video", "video.webm", { width: 480, height: 300, duration: 4 }) }))
-  // The real key is only hexadecimal, so the mock maps the name through it.
-  const photo = rows[3].attachment
   const { browser, page: p, errors } = await start(rows, { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32))
+  const settled = () => p.waitForTimeout(260)
   try {
-    await p.evaluate((k) => window.dispatchEvent(new CustomEvent("view", { detail: k })), photo.key)
+    // What the main window leaves for this one: the photo that was pressed and its chat.
+    const show = (id, chat, more = {}) =>
+      p.evaluate(([id, chat, more]) => {
+        window.invoked.length = 0
+        const file = { ...window.shots[(id - 201) % 2], ready: true, key: String(id - 201).padStart(32, "0") + window.shots[(id - 201) % 2].key.slice(32), ...more.file }
+        localStorage.setItem("rustgram.gallery", JSON.stringify({ chat, shots: more.shots ?? [{ id, file, title: "Лесная тропа", date: Math.floor(Date.now() / 1000) - 7200, caption: more.caption ?? null }] }))
+        window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
+      }, [id, chat, more])
+    const which = () => p.locator(".viewer-who b").innerText()
+    const is = (text) => p.waitForFunction((t) => document.querySelector(".viewer-who b")?.innerText === t, text).catch(async () => { throw Error(text + " but " + (await which())) })
+    await show(239, 5, { caption: "первый снег в этом году" })
     await p.locator(".stage img").waitFor()
-    await p.waitForFunction(() => document.querySelector(".stage img").naturalWidth === 1280)
+    await is("Фото 39 из 39")
+    assert.match(await p.locator(".viewer-who small").innerText(), /^Лесная тропа • сегодня в \d\d:\d\d$/)
+    assert.equal(await p.locator(".viewer footer > p").innerText(), "первый снег в этом году")
+    assert.deepEqual(await p.locator(".viewer-tools button").evaluateAll((l) => l.map((b) => b.ariaLabel)), ["Рисовать", "Сохранить как", "Повернуть", "Ещё", "На весь экран"])
+    await settled()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/viewer.png" })
+    // The arrows and the wheel lead through the whole chat, page after page.
+    await p.keyboard.press("ArrowLeft")
+    await is("Фото 38 из 39")
+    await p.keyboard.press("ArrowRight")
+    await is("Фото 39 из 39")
+    await p.mouse.move(500, 300)
+    for (let i = 38; i >= 1; i--) {
+      await p.mouse.wheel(0, -120)
+      await is(`Фото ${i} из 39`)
+    }
+    await p.mouse.wheel(0, -120)
+    await settled()
+    assert.equal(await which(), "Фото 1 из 39")
+    // From the middle to the newer ones too.
+    await show(215, 5)
+    await is("Фото 15 из 39")
+    for (let i = 16; i <= 39; i++) {
+      await p.mouse.wheel(0, 120)
+      await is(`Фото ${i} из 39`)
+    }
+    // With Ctrl the wheel enlarges and does not turn the pages.
+    const wide = () => p.locator(".stage img").evaluate((e) => e.getBoundingClientRect().width)
+    const usual = await wide()
+    await p.keyboard.down("Control")
+    for (let i = 0; i < 4; i++) await p.mouse.wheel(0, -120)
+    await p.keyboard.up("Control")
+    await settled()
+    assert.ok((await wide()) > usual * 1.8)
+    assert.equal(await which(), "Фото 39 из 39")
+    await p.keyboard.press("Control+0")
+    await settled()
+    assert.ok(Math.abs((await wide()) - usual) < 2)
+    // A quarter to the left, the picture still fits above the panel.
+    await p.getByLabel("Повернуть").click()
+    await settled()
+    const box = await p.locator(".stage img").boundingBox()
+    assert.ok(box.height > box.width && box.y >= 0 && box.y + box.height <= 636, JSON.stringify(box))
+    // The dots: back to the message.
+    await p.getByLabel("Ещё").click()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/viewer-menu.png" })
+    await pick(p, "Показать в чате")
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "jump" && c.chat === 5 && c.id === 239))
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
     // Around the picture the window is half transparent, it has one cross and no title.
+    await show(239, 5)
     const alpha = () => p.locator(".viewer").evaluate((e) => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, getComputedStyle(e).backgroundColor])
     assert.deepEqual(await alpha(), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "rgba(6, 8, 11, 0.68)"])
     assert.equal(await p.getByLabel("Закрыть").count(), 1)
@@ -1953,30 +2150,109 @@ async function viewer() {
     await p.locator(".viewer:not([data-full])").waitFor()
     assert.equal((await invoked(p, "close_viewer")).length, 0)
     // The window is pulled by the place around the picture.
-    await p.mouse.move(40, 350)
+    await p.mouse.move(40, 150)
     await p.mouse.down()
-    await p.mouse.move(70, 380, { steps: 3 })
+    await p.mouse.move(70, 180, { steps: 3 })
     assert.equal((await invoked(p, "drag_viewer")).length, 1)
     await p.mouse.up()
     // A press on the empty place, beside the picture or at the top, closes it.
-    const again = () => p.evaluate((k) => ((window.invoked.length = 0), window.dispatchEvent(new CustomEvent("view", { detail: k }))), photo.key)
-    for (const at of [[60, 660], [500, 20], [970, 480], [970, 180]]) {
+    for (const at of [[60, 560], [500, 8], [970, 480], [970, 180]]) {
       await p.waitForTimeout(200)
-      await again()
+      await show(239, 5)
       await p.locator(".viewer:not(.leaving-view)").waitFor()
       await p.mouse.click(...at)
       await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
     }
-    await again()
-    await p.keyboard.press("ArrowRight")
+    // The open chat: a video, and what was deleted.
+    await p.evaluate((key) => {
+      const m = window.chats[1].find((m) => m.attachment?.key === key)
+      localStorage.setItem("rustgram.gallery", JSON.stringify({ chat: 1, shots: [{ id: m.id, file: m.attachment, title: "Тест", date: m.date }] }))
+      window.dispatchEvent(new CustomEvent("view", { detail: key }))
+    }, rows.at(-1).attachment.key)
     await p.locator(".stage video").waitFor()
     await p.waitForFunction(() => document.querySelector(".stage video").currentTime > 0.2)
     await p.getByLabel("Пауза").click()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/film.png" })
+    assert.equal(await p.getByLabel("Рисовать").isDisabled(), true)
+    // Nothing else of this chat is known here, so there is no number.
+    assert.equal((await which()).trim(), "Видео")
     await p.getByLabel("Сохранить как").click()
-    await p.keyboard.press("Escape")
     assert.equal((await invoked(p, "save_attachment")).length, 1)
+    await p.keyboard.press("Escape")
     await p.waitForFunction(() => window.invoked.filter(([c]) => c === "close_viewer").length === 1)
+    assert.deepEqual(errors.filter((x) => !x.includes("404") && !x.includes("0".repeat(32))), [])
+  } finally {
+    await browser.close()
+  }
+}
+async function drawing() {
+  const { browser, page: p, errors } = await start(list(), { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32))
+  try {
+    await p.evaluate(() => {
+      const file = { ...window.shots[0], ready: true }
+      localStorage.setItem("rustgram.gallery", JSON.stringify({ chat: 0, shots: [{ file, title: "Анна", date: 0 }] }))
+      window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
+      window.handed = []
+      const channel = new BroadcastChannel("rustgram.attached")
+      channel.onmessage = (e) => window.handed.push(e.data)
+    })
+    await p.locator(".stage img").waitFor()
+    await p.getByLabel("Рисовать").click()
+    const canvas = p.locator(".easel canvas")
+    await p.waitForFunction(() => document.querySelector(".easel canvas").width === 1280)
+    const print = () => canvas.evaluate((c) => [c.width, c.height, c.toDataURL().length + c.toDataURL().slice(-60)].join())
+    const clean = await print()
+    const box = await canvas.boundingBox()
+    const at = (x, y) => [box.x + box.width * x, box.y + box.height * y]
+    const line = async (from, to) => {
+      await p.mouse.move(...at(...from))
+      await p.mouse.down()
+      await p.mouse.move(...at(...to), { steps: 8 })
+      await p.mouse.up()
+    }
+    // A red line where the mouse went, and nowhere else.
+    await line([0.2, 0.2], [0.8, 0.2])
+    const colour = (x, y) => canvas.evaluate((c, [x, y]) => [...c.getContext("2d").getImageData(c.width * x, c.height * y, 1, 1).data], [x, y])
+    assert.deepEqual((await colour(0.5, 0.2)).slice(0, 3), [255, 59, 48])
+    const drawn = await print()
+    assert.notEqual(drawn, clean)
+    await p.getByLabel("Стрелка").click()
+    await p.getByLabel("Цвет #ffcc00").click()
+    await line([0.2, 0.8], [0.6, 0.5])
+    await p.getByLabel("Маркер").click()
+    await line([0.1, 0.9], [0.9, 0.9])
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/editor.png" })
+    // Back and forward again.
+    await p.keyboard.press("Control+z")
+    await p.keyboard.press("Control+z")
+    assert.equal(await print(), drawn)
+    await p.getByLabel("Ластик").click()
+    await line([0.15, 0.2], [0.85, 0.2])
+    assert.notDeepEqual((await colour(0.5, 0.2)).slice(0, 3), [255, 59, 48])
+    await p.getByLabel("Отменить", { exact: true }).click()
+    assert.equal(await print(), drawn)
+    await p.getByLabel("Повернуть").click()
+    assert.match(await print(), /^\d+,1280,/)
+    await p.getByLabel("Повернуть").click()
+    // The frame of the crop is pulled by its corner.
+    await p.getByLabel("Обрезать", { exact: true }).click()
+    const corner = await p.locator('.crop-frame [data-at="se"]').boundingBox()
+    await p.mouse.move(corner.x + 11, corner.y + 11)
+    await p.mouse.down()
+    await p.mouse.move(...at(0.5, 0.5), { steps: 6 })
+    await p.mouse.up()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/crop.png" })
+    await p.locator(".paints").getByText("Обрезать").click()
+    const [w, h] = (await print()).split(",").map(Number)
+    assert.ok(Math.abs(w - 640) < 12 && Math.abs(h - 430) < 60, [w, h].join())
+    await p.getByRole("button", { name: "Сохранить", exact: true }).click()
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "save_picture"))
+    await p.getByRole("button", { name: "Отправить", exact: true }).click()
+    await p.waitForFunction(() => window.handed.length === 1)
+    const [{ chat, file }] = await p.evaluate(() => window.handed)
+    assert.equal(chat, 1)
+    assert.equal(file.format, "photo")
+    assert.ok(file.preview.startsWith("data:image/jpeg;base64,/9j/"))
     assert.deepEqual(errors.filter((x) => !x.includes("404") && !x.includes("0".repeat(32))), [])
   } finally {
     await browser.close()
@@ -2005,7 +2281,7 @@ async function viewer() {
     } finally {
       for (const b of [browser, ...more]) await b.close()
     }
-  }]), ["photo window with arrows, video and saving", viewer]]
+  }]), ["photo window with all photos of the chat", viewer], ["drawing on a photo", drawing]]
   for (const [name, run] of all) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue
     try {

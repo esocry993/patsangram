@@ -26,7 +26,8 @@ pub fn someone(sender: &Value, dialogs: &Dialogs) -> Value {
     if name.is_empty() {
         return Value::Null;
     }
-    json!({"id":num(&sender["user_id"]) + num(&sender["chat_id"]),"name":name})
+    let id = num(&sender["user_id"]) + num(&sender["chat_id"]);
+    json!({"id":id,"name":name,"avatar":dialogs.face(id)})
 }
 // What is known about a gift itself, wherever it was met.
 pub fn facts(g: &Value, unique: bool, dialogs: &Dialogs) -> Value {
@@ -182,6 +183,18 @@ impl Model {
                     Step::Market,
                 ))
             }
+            Inspect::Ledger { way, offset } if offset.len() <= 1024 => {
+                let direction = match way.as_str() {
+                    "in" => json!({"@type":"transactionDirectionIncoming"}),
+                    "out" => json!({"@type":"transactionDirectionOutgoing"}),
+                    _ => Value::Null,
+                };
+                Some(Query::Ask(
+                    json!({"@type":"getStarTransactions","owner_id":{"@type":"messageSenderUser","user_id":self.dialogs.me()},
+                        "subscription_id":"","direction":direction,"offset":offset,"limit":30}),
+                    Step::Ledger,
+                ))
+            }
             Inspect::Offers => Some(Query::Ask(
                 json!({"@type":"getStarPaymentOptions"}),
                 Step::Offers,
@@ -282,6 +295,7 @@ impl Model {
         Some(Query::Ready(match step {
             Step::Unlock(pay) => return Some(Query::Ask(pay, Step::Pay)),
             Step::Market => self.market(v),
+            Step::Ledger => self.ledger(v),
             Step::Offers => {
                 let offers: Vec<_> = list(&v["options"])
                     .iter()
@@ -363,6 +377,40 @@ impl Model {
             }
             _ => return None,
         }))
+    }
+}
+
+// Stars may be a part of one, like 63.6.
+fn amount(v: &Value) -> f64 {
+    num(&v["star_count"]) as f64 + num(&v["nanostar_count"]) as f64 / 1e9
+}
+impl Model {
+    fn ledger(&mut self, v: &Value) -> Value {
+        let rows: Vec<_> = list(&v["transactions"])
+            .iter()
+            .map(|t| {
+                let of = &t["type"];
+                let name = kind(of).trim_start_matches("starTransactionType");
+                let who = [
+                    of["owner_id"].clone(),
+                    of["sender_id"].clone(),
+                    json!({"user_id":of["user_id"]}),
+                    json!({"chat_id":of["chat_id"]}),
+                ]
+                .iter()
+                .map(|s| someone(s, &self.dialogs))
+                .find(|s| !s.is_null());
+                let g = &of["gift"];
+                let art = [&g["sticker"], &g["model"]["sticker"], &of["sticker"]]
+                    .into_iter()
+                    .find(|s| s.is_object())
+                    .and_then(|s| self.sticker(s));
+                json!({"id":t["id"],"stars":amount(&t["star_amount"]),"date":t["date"],"refund":t["is_refund"],
+                    "kind":name,"who":who,"sticker":art,"title":of["product_info"]["title"],
+                    "count":num(&of["message_count"]) + num(&of["month_count"])})
+            })
+            .collect();
+        json!({"balance":amount(&v["star_amount"]),"items":rows,"next":v["next_offset"]})
     }
 }
 

@@ -16,7 +16,7 @@ export default defineConfig({
     tailwind(),
     { name: "app-name", transformIndexHtml: (html) => html.replace("%APP_NAME%", name) },
   ],
-  define: { __APP_NAME__: JSON.stringify(name) },
+  define: { __APP_NAME__: JSON.stringify(name), __OWN_EMOJI__: !!local("emoji.ttf") },
   resolve: {
     alias: {
       // The iPhone draws emoji itself, the font would only make the program heavier.

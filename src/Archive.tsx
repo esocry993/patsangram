@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { useEffect, useRef, useState } from "react"
 import type { Dialog } from "./inbox"
 import { Icon } from "./icons"
+import { beside } from "./Picker"
 
 interface Entry {
   chat: number
@@ -119,6 +120,7 @@ export function Archive({
       ref={modal}
       onCancel={close}
       aria-label="Удалённые сообщения"
+      onMouseDown={(e) => beside(e) && close()}
     >
       <header>
         <strong>

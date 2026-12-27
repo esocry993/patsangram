@@ -96,6 +96,20 @@ pub enum Inspect {
         id: i64,
         filter: String,
         from: i64,
+        // How many newer ones are wanted together with it.
+        #[serde(default)]
+        newer: i64,
+    },
+    // Which photo or video of the chat this message is, counted from the newest.
+    Place {
+        chat: i64,
+        id: i64,
+    },
+    // Where the stars came from and went to.
+    Ledger {
+        // "in", "out" or both.
+        way: String,
+        offset: String,
     },
     Common {
         id: i64,
@@ -187,6 +201,8 @@ pub(super) enum Step {
     Photos,
     Counts,
     Shared(i64),
+    Place,
+    Ledger,
     Chats,
     People,
     Packs,
@@ -424,6 +440,7 @@ impl Model {
             }
             request @ (Inspect::Market { .. }
             | Inspect::Offers
+            | Inspect::Ledger { .. }
             | Inspect::Checkout { .. }
             | Inspect::Pay { .. }) => return self.stars_query(request),
             other => return self.people_query(other),
@@ -503,6 +520,7 @@ impl Model {
             | Step::Forwards) => self.managed(step, v),
             step @ (Step::Market
             | Step::Offers
+            | Step::Ledger
             | Step::Checkout(..)
             | Step::Unlock(_)
             | Step::Pay) => self.stars_result(step, v),
@@ -524,7 +542,8 @@ impl Model {
             }
             "availableReactions" => {
                 let mut result: Vec<Value> = Vec::new();
-                for row in ["top_reactions", "recent_reactions", "popular_reactions"] {
+                // Those that the user has put last come first, ordinary and custom ones alike.
+                for row in ["recent_reactions", "top_reactions", "popular_reactions"] {
                     for r in list(&v[row]) {
                         let t = &r["type"];
                         let one = json!({"emoji":string(&t["emoji"]),"custom":custom(t)});
