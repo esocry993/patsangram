@@ -294,7 +294,7 @@ impl Model {
     fn story(&mut self, s: &Value) -> Option<Value> {
         let c = match kind(&s["content"]) {
             "storyContentPhoto" => json!({"@type":"messagePhoto","photo":s["content"]["photo"]}),
-            "storyContentVideo" => json!({"@type":"messageVideo","video":s["content"]["video"]}),
+            "storyContentVideo" => json!({"@type":"messageVideo","video":film(&s["content"])}),
             _ => return None,
         };
         let mut file = Attachment::parse(&c)?;
@@ -504,4 +504,31 @@ fn the_page_is_understood() {
     assert!(command(json!({"kind":"song","key":"0","on":true})));
     assert!(inspect(json!({"kind":"peek","chat":1,"from":0})));
     assert!(inspect(json!({"kind":"fetch","key":"0"})));
+}
+
+// Stories are encoded with HEVC. Windows shows no picture of it without a paid extension,
+// so the version with H.264 is taken there, with the preview of the first one.
+fn film(content: &Value) -> Value {
+    let mut video = content["video"].clone();
+    let plain = &content["alternative_video"];
+    if cfg!(not(target_os = "ios")) && num(&plain["video"]["id"]) > 0 {
+        for part in ["video", "width", "height"] {
+            video[part] = plain[part].clone();
+        }
+    }
+    video
+}
+#[cfg(test)]
+#[test]
+fn a_story_is_taken_in_a_format_that_windows_shows() {
+    let mut content = json!({"video":{"duration":28.4,"width":1080,"height":1920,"minithumbnail":{"data":"AAAA"},"video":{"id":5}}});
+    assert_eq!(film(&content), content["video"]);
+    content["alternative_video"] =
+        json!({"duration":28.4,"width":720,"height":1280,"video":{"id":6}});
+    let taken = film(&content);
+    assert_eq!(
+        [&taken["video"]["id"], &taken["width"], &taken["duration"]],
+        [&json!(6), &json!(720), &json!(28.4)]
+    );
+    assert_eq!(taken["minithumbnail"]["data"], "AAAA");
 }

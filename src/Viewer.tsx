@@ -780,6 +780,8 @@ function Film({
         onTimeUpdate={sync}
         onProgress={sync}
         onDurationChange={sync}
+        // Sound without a picture: Windows does not know how the picture is packed.
+        onLoadedMetadata={(e) => !e.currentTarget.videoWidth && setFailed(true)}
         onPlay={sync}
         onPause={sync}
         onVolumeChange={sync}
