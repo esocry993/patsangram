@@ -55,7 +55,7 @@ node scripts/licenses.mjs $target "$app/THIRD-PARTY-LICENSES.txt"
 node scripts/privacy.mjs --files "$app"
 [ $sdk = iphoneos ] || { echo "$app"; exit 0; }
 
-xcrun vtool -show-build "$app/Patsangram" | grep -q "minos 18.4"
+xcrun vtool -show-build "$app/Patsangram" | grep "minos 18.4" > /dev/null
 ipa=$root/release/Patsangram-$version.ipa
 rm -f "$ipa"
 (cd "$root/release/$sdk" && zip -q -9 -r -X "$ipa" Payload)

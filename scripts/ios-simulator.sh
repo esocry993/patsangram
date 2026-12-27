@@ -45,13 +45,13 @@ for _ in $(seq 400); do
         ;;
     esac
   done < <(words)
-  words | grep -q '^done$\|^failed' && break
+  words | grep '^done$\|^failed' > /dev/null && break
 done
 xcrun simctl io "$phone" screenshot "$out/last.png"
 xcrun simctl shutdown "$phone" || true
 echo "Said:"
 words
-if ! words | grep -q '^done$'; then
+if ! words | grep '^done$' > /dev/null; then
   tail -40 "$work/out.txt" "$work/err.txt" || true
   cut -c1-200 "$work/log.txt" | tail -40 || true
   exit 1

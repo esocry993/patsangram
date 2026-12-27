@@ -45,6 +45,8 @@ cmake --build "$work/ios" --target tdjson_static -j"$cores" >> "$work/td.log" 2>
 # Everything in one file, only the four functions of the JSON interface are asked for.
 find "$work/ios" -name '*.a' -print0 | xargs -0 xcrun libtool -static -no_warning_for_no_symbols \
   -o "$out/libtdjson_all.a" "$work/ssl/lib/libssl.a" "$work/ssl/lib/libcrypto.a"
-nm -gU "$out/libtdjson_all.a" 2>/dev/null | grep -q ' T _td_create_client_id$'
+# Not through a pipe: grep stops at the first match, and nm would then count as failed.
+nm -gU "$out/libtdjson_all.a" > "$work/names" 2>/dev/null || true
+grep -q ' T _td_create_client_id$' "$work/names" || { echo "No td_create_client_id inside" >&2; exit 1; }
 ls -l "$out"
 rm -rf "$work"
