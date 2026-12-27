@@ -406,6 +406,11 @@ pub struct Dialog {
     #[serde(skip)]
     pub mini: String,
     pub archived: bool,
+    // Only known from a folder, its place in the main list is not loaded yet.
+    pub apart: bool,
+    // Folder, order and whether it is pinned there.
+    #[serde(skip)]
+    places: Vec<(i64, i64, bool)>,
     // The place among the archived chats and whether it is pinned there.
     #[serde(skip)]
     vault: (i64, bool),
@@ -424,16 +429,24 @@ impl Dialog {
         match kind(&p["list"]) {
             "chatListMain" => (self.order, self.pinned) = (order, pinned),
             "chatListArchive" => self.vault = (order, pinned),
+            "chatListFolder" => {
+                let id = num(&p["list"]["chat_folder_id"]);
+                self.places.retain(|f| f.0 != id);
+                if order > 0 {
+                    self.places.push((id, order, pinned));
+                }
+            }
             _ => {}
         }
     }
-    // Shown in the main list or in the archive.
+    // Shown in the main list, in the archive or in a folder.
     pub fn listed(&self) -> bool {
-        self.order > 0 || self.vault.0 > 0 || self.saved
+        self.order > 0 || self.vault.0 > 0 || self.saved || !self.places.is_empty()
     }
     fn positions(&mut self, v: &Value) {
         self.order = 0;
         self.vault = (0, false);
+        self.places.clear();
         for p in list(v) {
             self.position(p)
         }
@@ -467,6 +480,25 @@ impl Dialog {
 
 const SAVED: &str = "Избранное";
 
+// A folder of chats, as it is kept in Telegram.
+#[derive(Clone, Default, Serialize)]
+pub struct Folder {
+    pub id: i64,
+    name: Value,
+    icon: String,
+    // Chats with something new in them, and whether any of them is not muted.
+    unread: i64,
+    loud: bool,
+    more: bool,
+    // Pinned ones first, then by the time of the last message.
+    chats: Vec<i64>,
+    pinned: Vec<i64>,
+    #[serde(skip)]
+    loading: bool,
+    #[serde(skip)]
+    refused: Option<std::time::Instant>,
+}
+
 #[derive(Default)]
 pub struct Dialogs {
     me: i64,
@@ -486,6 +518,7 @@ pub struct Dialogs {
     pub loading: bool,
     pub end: bool,
     pub failed: bool,
+    folders: Vec<Folder>,
     // The same for the archive.
     stowing: bool,
     stowed: bool,
@@ -502,6 +535,45 @@ impl Dialogs {
         Some(
             json!({"@type":"loadChats","chat_list":{"@type":"chatListMain"},"limit":60,"@extra":"dialogs"}),
         )
+    }
+    // The next chats of a folder. The first ones come at once, so that it can show its number.
+    pub fn folder(&mut self, id: i64) -> Option<Value> {
+        let f = self.folders.iter_mut().find(|f| f.id == id)?;
+        if f.loading || !f.more || f.refused.is_some_and(|t| t.elapsed().as_secs() < 10) {
+            return None;
+        }
+        f.loading = true;
+        Some(
+            json!({"@type":"loadChats","chat_list":{"@type":"chatListFolder","chat_folder_id":id},"limit":60,"@extra":{"folder":id}}),
+        )
+    }
+    // Folders that have not been asked for their chats yet.
+    pub fn unopened(&mut self) -> Vec<Value> {
+        let new: Vec<_> = self
+            .folders
+            .iter()
+            .filter(|f| f.more && !f.loading && f.refused.is_none())
+            .map(|f| f.id)
+            .collect();
+        new.into_iter().filter_map(|id| self.folder(id)).collect()
+    }
+    pub fn folders(&self, rows: &[Dialog]) -> Vec<Folder> {
+        let mut folders = self.folders.clone();
+        for f in &mut folders {
+            let mut chats: Vec<_> = rows
+                .iter()
+                .filter_map(|d| {
+                    let p = d.places.iter().find(|p| p.0 == f.id)?;
+                    Some((p.1, d.id, p.2, (d.unread > 0 || d.marked) as i64, d.muted))
+                })
+                .collect();
+            chats.sort_unstable_by_key(|c| std::cmp::Reverse((c.0, c.1)));
+            f.unread = chats.iter().map(|c| c.3).sum();
+            f.loud = chats.iter().any(|c| c.3 > 0 && !c.4);
+            f.pinned = chats.iter().filter(|c| c.2).map(|c| c.1).collect();
+            f.chats = chats.into_iter().map(|c| c.1).collect();
+        }
+        folders
     }
     // Archived chats come in smaller portions, most people never open them.
     pub fn vault(&mut self) -> Option<Value> {
@@ -603,6 +675,7 @@ impl Dialogs {
         d.write = self.writable(d.id);
         d.member = true;
         d.archived = d.order == 0 && d.vault.0 > 0;
+        d.apart = d.order == 0 && d.vault.0 == 0 && !d.saved;
         if d.archived {
             d.pinned = d.vault.1;
         }
@@ -847,7 +920,36 @@ impl Dialogs {
             self.refused = (kind(v) == "error" && !self.stowed).then(std::time::Instant::now);
             return true;
         }
+        if let Some(id) = v["@extra"]["folder"].as_i64() {
+            let Some(f) = self.folders.iter_mut().find(|f| f.id == id) else {
+                return false;
+            };
+            f.loading = false;
+            f.more = v["code"] != 404;
+            f.refused = (kind(v) == "error" && f.more).then(std::time::Instant::now);
+            return true;
+        }
         match kind(v) {
+            "updateChatFolders" => {
+                let mut old = std::mem::take(&mut self.folders);
+                self.folders = list(&v["chat_folders"])
+                    .iter()
+                    .map(|f| {
+                        let id = num(&f["id"]);
+                        let was = old.iter_mut().find(|o| o.id == id).map(std::mem::take);
+                        Folder {
+                            id,
+                            name: f["name"]["text"].clone(),
+                            icon: string(&f["icon"]["name"]).into(),
+                            ..was.unwrap_or(Folder {
+                                more: true,
+                                ..Default::default()
+                            })
+                        }
+                    })
+                    .collect();
+                return true;
+            }
             "updateUser" => {
                 let u = &v["user"];
                 let id = num(&u["id"]);
@@ -1230,6 +1332,44 @@ fn list_order_and_removal() {
     assert!(d.end && !d.failed);
 }
 
+#[test]
+fn folders_have_their_own_order() {
+    let mut d = Dialogs::default();
+    let info = |id: i64, name: &str| json!({"id":id,"name":{"text":{"text":name,"entities":[]}},"icon":{"name":"Work"}});
+    let place = |id: i64, order: &str, pinned: bool| json!({"list":{"@type":"chatListFolder","chat_folder_id":id},"order":order,"is_pinned":pinned});
+    d.update(
+        &json!({"@type":"updateChatFolders","chat_folders":[info(2,"Работа"), info(3,"Дом")]}),
+    );
+    let asked = d.unopened();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0]["chat_list"]["chat_folder_id"], 2);
+    assert!(d.unopened().is_empty() && d.folder(2).is_none());
+    let mut chat = |id: i64, positions: Value, unread: i64| {
+        d.update(&json!({"@type":"updateNewChat","chat":{"id":id,"title":"Ч","unread_count":unread,"positions":positions}}));
+    };
+    let main = json!({"list":{"@type":"chatListMain"},"order":"5"});
+    chat(1, json!([main, place(2, "5", false)]), 4);
+    chat(7, json!([place(2, "9", true), place(3, "9", false)]), 0);
+    let rows = d.sorted();
+    // The second chat is known only from the folders.
+    assert_eq!(
+        rows.iter().map(|r| (r.id, r.apart)).collect::<Vec<_>>(),
+        [(1, false), (7, true)]
+    );
+    let f = d.folders(&rows);
+    assert_eq!((f[0].chats.clone(), f[0].unread), (vec![7, 1], 1));
+    assert_eq!((f[0].pinned.clone(), f[1].chats.clone()), (vec![7], vec![7]));
+    assert_eq!(string(&f[0].name["text"]), "Работа");
+    // Taken out of a folder, and all of them are loaded.
+    d.update(&json!({"@type":"updateChatPosition","chat_id":1,"position":place(2, "0", false)}));
+    d.update(&json!({"@type":"error","code":404,"@extra":{"folder":2}}));
+    let f = d.folders(&d.sorted());
+    assert_eq!((f[0].chats.clone(), f[0].more, f[1].more), (vec![7], false, true));
+    // Another name keeps what is known about it.
+    d.update(&json!({"@type":"updateChatFolders","chat_folders":[info(2,"Дела")]}));
+    let f = d.folders(&d.sorted());
+    assert_eq!((f.len(), f[0].more), (1, false));
+}
 #[test]
 fn a_group_says_who_has_written_last() {
     let mut d = Dialogs::default();

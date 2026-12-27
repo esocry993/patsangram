@@ -36,6 +36,18 @@ export interface Dialog {
   // The message with a tiny picture, 0 without it.
   thumb: number
   archived: boolean
+  // Known only from a folder so far.
+  apart?: boolean
+}
+export type Folder = {
+  id: number
+  name: { text: string; entities: Entity[] }
+  icon: string
+  unread: number
+  loud: boolean
+  more: boolean
+  chats: number[]
+  pinned: number[]
 }
 export type Action =
   | { kind: "edit"; text: string; entities: Entity[] }
@@ -133,7 +145,9 @@ export type Wall = {
   inverted: boolean
 }
 export type DialogAction =
-  | { kind: "pin" | "read" | "archive"; on: boolean }
+  | { kind: "read" | "archive"; on: boolean }
+  // In a folder a chat is pinned apart from the main list.
+  | { kind: "pin"; on: boolean; folder?: number }
   | { kind: "mute"; seconds: number }
   | { kind: "clear" | "delete"; revoke: boolean }
   | { kind: "leave" | "join" }
@@ -160,6 +174,7 @@ export interface Inbox {
   anchor: number
   revision: number
   dialogs: Dialog[]
+  folders: Folder[]
   active: number
   loading: boolean
   more: boolean
@@ -245,6 +260,7 @@ type Command =
   | { kind: "dialog"; chat: number; action: DialogAction }
   | { kind: "press"; chat: number; row: number; column: number }
   | { kind: "unkey"; chat: number }
+  | { kind: "folder"; id: number }
   | { kind: "song"; key: string; on: boolean }
   | {
       kind: "contact"
@@ -397,6 +413,7 @@ export function merge(old: View | null, next: Inbox): View {
     dialogs: keep(old.dialogs, next.dialogs),
     current: same(old.current, next.current) ? old.current : next.current,
     messages: keep(old.messages, messages),
+    folders: same(old.folders, next.folders) ? old.folders : next.folders,
     ads: keep(old.ads, next.ads),
     pins: keep(old.pins, next.pins),
   }

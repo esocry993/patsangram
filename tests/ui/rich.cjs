@@ -2471,6 +2471,93 @@ const scenarios = {
     const jump = await p.evaluate(() => window.calls.findLast((c) => c.kind === "jump"))
     assert.deepEqual(jump, { kind: "jump", chat: 1, id: 0 })
   },
+  async "folders stand over the list, are changed in the settings and by a right click"(p) {
+    const folder = (id, text, chats, more) => ({ id, name: { text, entities: [] }, icon: "", unread: 0, loud: true, more: false, chats, pinned: [], ...more })
+    const names = () => p.locator(".dialog-row").allInnerTexts()
+    const sent = (name) => p.evaluate((name) => window.calls.findLast((c) => c.kind === "set" && c.name === name)?.args, name)
+    assert.equal(await p.locator(".folders").count(), 0)
+    await p.evaluate((folders) => {
+      dialogs.push({ ...dialogs[1], id: 30, peer: 30, title: "Далёкий чат", apart: true })
+      state.folders = folders
+      Object.assign(window.got, {
+        getChatFolder: { "@type": "chatFolder", name: { text: { text: "Работа", entities: [] } }, color_id: -1, is_shareable: false, pinned_chat_ids: [], included_chat_ids: [2, 30], excluded_chat_ids: [], include_bots: true },
+        getRecommendedChatFolders: { chat_folders: [{ folder: { "@type": "chatFolder", name: { text: { text: "Личные", entities: [] } }, include_contacts: true, pinned_chat_ids: [], included_chat_ids: [], excluded_chat_ids: [] }, description: "Только личные чаты" }] },
+      })
+      bump()
+    }, [folder(5, "Работа", [30, 2], { unread: 3, pinned: [30] }), folder(6, "Каналы", [], { more: true })])
+    const tabs = p.locator(".folders button")
+    await tabs.first().waitFor()
+    assert.deepEqual((await tabs.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["Все", "Работа 3", "Каналы"])
+    assert.ok(!(await names()).some((n) => n.includes("Далёкий")))
+    await tabs.nth(1).click()
+    await p.locator(".dialog-row", { hasText: "Далёкий" }).waitFor()
+    assert.equal(await p.locator(".dialog-row").count(), 2)
+    assert.ok((await names())[0].includes("Далёкий"))
+    // The line has come under the open folder.
+    await p.waitForTimeout(350)
+    const [line, tab] = [await p.locator(".folders > i").boundingBox(), await tabs.nth(1).boundingBox()]
+    assert.ok(Math.abs(line.x - tab.x - 10) < 1.5 && Math.abs(line.width - tab.width + 20) < 1.5, JSON.stringify([line, tab]))
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/folders.png" })
+    // A chat is pinned in the folder where it was pressed.
+    await p.locator(".dialog-row", { hasText: "Далёкий" }).click({ button: "right" })
+    await pick(p, "Открепить")
+    await p.waitForFunction(() => window.calls.some((c) => c.action?.kind === "pin"))
+    assert.deepEqual(await p.evaluate(() => window.calls.findLast((c) => c.kind === "dialog")), { kind: "dialog", chat: 30, action: { kind: "pin", on: false, folder: 5 } })
+    // Taken out of one folder, put into another.
+    await p.locator(".dialog-row", { hasText: "Далёкий" }).click({ button: "right" })
+    await pick(p, "В папку")
+    await pick(p, "Работа")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "editChatFolder"))
+    let args = await sent("editChatFolder")
+    assert.deepEqual([args.chat_folder_id, args.folder.included_chat_ids, args.folder.excluded_chat_ids, args.folder.include_bots], [5, [2], [30], true])
+    await p.locator(".dialog-row", { hasText: "Далёкий" }).click({ button: "right" })
+    await pick(p, "В папку")
+    await pick(p, "Каналы")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "addChatToList"))
+    assert.deepEqual(await sent("addChatToList"), { chat_id: 30, chat_list: { "@type": "chatListFolder", chat_folder_id: 6 } })
+    // Ctrl with a number. A folder that is not loaded asks for its chats itself.
+    await p.keyboard.press("Control+3")
+    await p.getByText("Загружаем чаты").waitFor()
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "folder" && c.id === 6))
+    await p.keyboard.press("Control+1")
+    await p.locator(".dialog-row", { hasText: "Иван" }).waitFor()
+    await tabs.nth(1).click({ button: "right" })
+    await pick(p, "Прочитать все")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "readChatList"))
+    assert.deepEqual(await sent("readChatList"), { chat_list: { "@type": "chatListFolder", chat_folder_id: 5 } })
+    // The settings of one folder.
+    await tabs.nth(1).click({ button: "right" })
+    await pick(p, "Изменить папку")
+    const sheet = p.locator("dialog.folder-sheet")
+    await sheet.getByLabel("Название папки").fill("Дела")
+    await sheet.getByText("Боты").click()
+    await sheet.getByText("Без звука").click()
+    await sheet.getByRole("button", { name: "Чаты 2 чата" }).click()
+    await p.locator("dialog.chat-pick label", { hasText: "Тест" }).click()
+    await p.locator("dialog.chat-pick label", { hasText: "Далёкий" }).click()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/folder-pick.png" })
+    await p.getByRole("button", { name: /Готово/ }).click()
+    if (process.env.SHOTS) await p.waitForTimeout(400)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/folder-edit.png" })
+    await p.evaluate(() => (window.calls = []))
+    await sheet.getByRole("button", { name: "Сохранить" }).click()
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "editChatFolder"))
+    args = await sent("editChatFolder")
+    assert.deepEqual([args.folder.name.text.text, args.folder.include_bots, args.folder.exclude_muted, args.folder.included_chat_ids.includes(30), args.folder.included_chat_ids.length], ["Дела", false, true, false, 2])
+    await sheet.waitFor({ state: "detached" })
+    // The order is changed with the mouse, the offers of Telegram are added at once.
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/folder-list.png" })
+    const grip = await p.locator(".folder-row > i").first().boundingBox()
+    await p.mouse.move(grip.x + 20, grip.y + 20)
+    await p.mouse.down()
+    await p.mouse.move(grip.x + 20, grip.y + 68, { steps: 4 })
+    await p.mouse.up()
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "reorderChatFolders"))
+    assert.deepEqual(await sent("reorderChatFolders"), { chat_folder_ids: [6, 5], main_chat_list_position: 0 })
+    await p.getByRole("button", { name: /Личные/ }).click()
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "createChatFolder"))
+    assert.equal((await sent("createChatFolder")).folder.include_contacts, true)
+  },
   async "archived chats are behind their own line"(p) {
     await p.evaluate(() => {
       dialogs.push({ ...dialogs[1], id: 30, peer: 30, title: "Скидки", archived: true, unread: 5 }, { ...dialogs[1], id: 31, peer: 31, title: "Старое", archived: true })

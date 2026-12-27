@@ -5,7 +5,11 @@ use std::io::Write;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DialogAction {
-    Pin { on: bool },
+    Pin {
+        on: bool,
+        #[serde(default)]
+        folder: Option<i64>,
+    },
     // To the archive or back to the main list.
     Archive { on: bool },
     // Seconds, 0 turns the sound on.
@@ -103,13 +107,13 @@ impl Model {
             Command::Dialog { chat, action } => {
                 let d = self.dialogs.dialog(chat)?;
                 match action {
-                    DialogAction::Pin { on } => {
-                        let list = if d.archived {
-                            "chatListArchive"
-                        } else {
-                            "chatListMain"
+                    DialogAction::Pin { on, folder } => {
+                        let list = match folder {
+                            Some(id) => json!({"@type":"chatListFolder","chat_folder_id":id}),
+                            None if d.archived => json!({"@type":"chatListArchive"}),
+                            None => json!({"@type":"chatListMain"}),
                         };
-                        json!({"@type":"toggleChatIsPinned","chat_list":{"@type":list},"chat_id":chat,"is_pinned":on})
+                        json!({"@type":"toggleChatIsPinned","chat_list":list,"chat_id":chat,"is_pinned":on})
                     }
                     DialogAction::Archive { on } if !d.saved => {
                         let list = if on {

@@ -1,5 +1,12 @@
 import { useState } from "react"
-import { command, explain, type Dialog, type DialogAction } from "./inbox"
+import { Name, place } from "./Folders"
+import {
+  command,
+  explain,
+  type Dialog,
+  type DialogAction,
+  type Folder,
+} from "./inbox"
 import { Menu, type Item } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 
@@ -16,6 +23,8 @@ const pauses: [string, number][] = [
 export function ChatMenu({
   chat,
   at,
+  folder,
+  folders,
   open,
   profile,
   call,
@@ -27,6 +36,9 @@ export function ChatMenu({
 }: {
   chat: Dialog
   at: Point
+  // The folder in whose list it was pressed, 0 in the main one.
+  folder: number
+  folders: Folder[]
   open: () => void
   profile: () => void
   call: (video: boolean) => void
@@ -36,7 +48,7 @@ export function ChatMenu({
   report: (text: string) => void
   close: () => void
 }) {
-  const [mode, setMode] = useState<"menu" | "mute" | Ask>("menu")
+  const [mode, setMode] = useState<"menu" | "mute" | "folders" | Ask>("menu")
   const act = (action: DialogAction) =>
     void command({ kind: "dialog", chat: chat.id, action }).catch((e) =>
       report(explain(e)),
@@ -56,11 +68,35 @@ export function ChatMenu({
         }))}
       />
     )
+  if (mode === "folders")
+    return (
+      <Menu
+        title="В папку"
+        at={at}
+        close={close}
+        items={folders.map((f) => ({
+          icon: f.chats.includes(chat.id) ? "check" : "folder",
+          key: f.id,
+          label: <Name of={f} />,
+          on: f.chats.includes(chat.id),
+          run: () =>
+            void place(chat.id, f.id, !f.chats.includes(chat.id)).catch((e) =>
+              report(explain(e)),
+            ),
+        }))}
+      />
+    )
   if (mode !== "menu")
     return <Confirm chat={chat} ask={mode} report={report} close={close} />
   const unread = chat.unread > 0 || chat.marked
   // These rows open the next step, so the menu itself must stay.
-  const step = (to: "mute" | Ask) => ({ stay: true, run: () => setMode(to) })
+  const pinned = folder
+    ? !!folders.find((f) => f.id === folder)?.pinned.includes(chat.id)
+    : chat.pinned
+  const step = (to: "mute" | "folders" | Ask) => ({
+    stay: true,
+    run: () => setMode(to),
+  })
   const items: Item[] = [
     { icon: "chat", label: "Открыть", run: open },
     !chat.saved && {
@@ -78,8 +114,13 @@ export function ChatMenu({
     "line",
     {
       icon: "pin",
-      label: chat.pinned ? "Открепить" : "Закрепить",
-      run: () => act({ kind: "pin", on: !chat.pinned }),
+      label: pinned ? "Открепить" : "Закрепить",
+      run: () => act({ kind: "pin", on: !pinned, folder: folder || undefined }),
+    },
+    folders.length > 0 && {
+      icon: "folder",
+      label: "В папку",
+      ...step("folders"),
     },
     !chat.saved && {
       icon: "box",

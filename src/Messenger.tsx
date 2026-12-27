@@ -45,11 +45,11 @@ type Props = {
 }
 type Window =
   | { kind: "menu" }
-  | { kind: "settings"; section?: Section; listed?: boolean }
+  | { kind: "settings"; section?: Section; listed?: boolean; folder?: number }
   // What was open before comes back when the profile is closed.
   | { kind: "profile"; id: number; back?: Window }
   | { kind: "story" }
-  | { kind: "chat"; id: number; at: Point }
+  | { kind: "chat"; id: number; at: Point; folder: number }
   | { kind: "peek"; id: number }
   | { kind: "head"; at: Point }
   | { kind: "contact"; user: number }
@@ -143,7 +143,10 @@ export function Messenger({ network, logout, authError }: Props) {
         open={open}
         menu={() => show({ kind: "menu" })}
         story={() => show({ kind: "story" })}
-        context={(id, at) => show({ kind: "chat", id, at })}
+        context={(id, at, folder) => show({ kind: "chat", id, at, folder })}
+        folders={(id) =>
+          show({ kind: "settings", section: "folders", folder: id })
+        }
         peek={(id) => show({ kind: "peek", id })}
         stowed={() => void command({ kind: "stowed" }).catch(() => {})}
         find={(text) => show({ kind: "search", text, here: false })}
@@ -301,6 +304,9 @@ export function Messenger({ network, logout, authError }: Props) {
           me={data.me}
           section={window_.section}
           listed={window_.listed}
+          folder={window_.folder}
+          folders={data.folders ?? []}
+          dialogs={data.dialogs}
           person={(id) =>
             show({
               kind: "profile",
@@ -320,6 +326,8 @@ export function Messenger({ network, logout, authError }: Props) {
         <ChatMenu
           chat={picked}
           at={window_.at}
+          folder={window_.folder}
+          folders={data?.folders ?? []}
           open={() => open(picked.id)}
           profile={() => show({ kind: "profile", id: picked.id })}
           call={(video) => call(picked.peer, video)}

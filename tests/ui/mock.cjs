@@ -106,7 +106,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
       window.calls = []
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
-      const inbox = () => structuredClone({ me: 7, presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: false, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars ?? 120, giving: state.giving ?? null, stowed: !!state.stowed, pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
+      const inbox = () => structuredClone({ me: 7, presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: false, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars ?? 120, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
       window.bump = () => {
         state.revision++
         state.waiting.splice(0).forEach((f) => f(inbox()))

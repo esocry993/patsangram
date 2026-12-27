@@ -156,6 +156,124 @@ input[type="search"]::-webkit-search-cancel-button {
 .find-more:hover {
   background: var(--hover);
 }
+/* Folders: a quiet row of names, the line under the open one slides to the next. */
+.folders {
+  position: relative;
+  display: flex;
+  flex: none;
+  height: 34px;
+  padding: 0 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  box-shadow: inset 0 -1px var(--line);
+}
+.folders button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  color: var(--dim);
+  font-size: 13.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.folders button:hover {
+  color: var(--text);
+}
+.folders button[aria-current] {
+  color: var(--accent);
+}
+.folders em {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--count);
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+.folders em.quiet {
+  background: rgb(128 140 152 / 46%);
+}
+.folders > i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2.5px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+:root:not([data-still]) .folders > i {
+  transition:
+    translate 0.26s var(--ease),
+    width 0.26s var(--ease);
+}
+.part .folder-row.folder-row {
+  gap: 0;
+  padding: 0;
+}
+.folder-row > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 0 0 14px;
+  text-align: left;
+}
+.folder-row > button > span {
+  flex: 1;
+}
+.folder-row em {
+  color: var(--dim);
+  font-style: normal;
+}
+.folder-row > i {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--dim);
+  cursor: grab;
+  touch-action: none;
+}
+.folder-row[data-held] {
+  z-index: 1;
+  background: color-mix(in srgb, var(--text) 8%, var(--card));
+  cursor: grabbing;
+}
+.sheet.box.folder-sheet {
+  width: min(420px, calc(100vw - 24px));
+  background: var(--sheet);
+}
+.buttons .first {
+  margin-right: auto;
+}
+.link.link {
+  color: var(--accent);
+}
+.people label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.people label:hover {
+  background: var(--press);
+}
+.people label > span:nth-child(2) {
+  flex: 1;
+}
 .dialog-list {
   flex: 1;
   min-height: 0;
@@ -5718,7 +5836,7 @@ mark {
   background: var(--field);
   resize: none;
 }
-.sheet .stack label {
+.sheet .stack > label {
   display: grid;
   gap: 5px;
   color: var(--dim);
@@ -5729,7 +5847,7 @@ mark {
   color: var(--text);
   font-size: 15px;
 }
-.sheet .stack .option {
+.sheet .stack > .option {
   display: flex;
   min-height: 34px;
   padding: 0;

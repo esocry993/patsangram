@@ -21,6 +21,8 @@ const GET: &[&str] = &[
     "canPostStory",
     "getSuitablePersonalChats",
     "getPhoneNumberInfo",
+    "getChatFolder",
+    "getRecommendedChatFolders",
 ];
 const SET: &[&str] = &[
     "setUserPrivacySettingRules",
@@ -53,6 +55,12 @@ const SET: &[&str] = &[
     // Telegram counts a view only when it is told about it.
     "openStory",
     "closeStory",
+    "createChatFolder",
+    "editChatFolder",
+    "deleteChatFolder",
+    "reorderChatFolders",
+    "addChatToList",
+    "readChatList",
 ];
 fn named(list: &[&str], name: &str, mut args: Value) -> Option<Value> {
     if !list.contains(&name) || !args.is_object() {

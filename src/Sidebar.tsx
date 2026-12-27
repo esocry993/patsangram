@@ -11,6 +11,7 @@ import { Virtuoso } from "react-virtuoso"
 import type { Dialog, View } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
+import { more as moreOf, Tabs } from "./Folders"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Shape } from "./Shapes"
@@ -78,10 +79,12 @@ const REST = 120
 const DialogRow = memo(function DialogRow({
   chat,
   selected,
+  pinned,
   calls,
 }: {
   chat: Dialog
   selected: boolean
+  pinned: boolean
   calls: Calls
   // Changes at midnight, the times are written anew then.
   today: string
@@ -189,7 +192,7 @@ const DialogRow = memo(function DialogRow({
                 </em>
               )}
             </Sign>
-          ) : chat.pinned ? (
+          ) : pinned ? (
             <Shape name="pin" size={16} />
           ) : null}
         </span>
@@ -209,6 +212,11 @@ function ArchiveRow({ chats, open }: { chats: Dialog[]; open: () => void }) {
   )
 }
 
+// The chats of a folder in their own order.
+function among(all: Dialog[], ids: number[]) {
+  const known = new Map(all.map((d) => [d.id, d]))
+  return ids.flatMap((id) => known.get(id) ?? [])
+}
 type Top = { chats: Dialog[]; open: () => void } | undefined
 const top = {
   Header: ({ context }: { context?: Top }) =>
@@ -226,6 +234,7 @@ export function Sidebar({
   find,
   more,
   stowed,
+  folders,
   report,
 }: {
   data: View | null
@@ -233,12 +242,15 @@ export function Sidebar({
   open: (id: number) => void
   menu: () => void
   story: () => void
-  context: (chat: number, at: Point) => void
+  // The folder is that of the list where the chat was pressed.
+  context: (chat: number, at: Point, folder: number) => void
   peek: (chat: number) => void
   find: (text: string) => void
   more: () => void
   // Brings the next archived chats.
   stowed: () => void
+  // Opens the settings of a folder.
+  folders: (id: number) => void
   report: (text: string) => void
 }) {
   const [query, setQuery] = useState("")
@@ -247,6 +259,10 @@ export function Sidebar({
   const [came, setCame] = useState("")
   const inside = archive && !text
   const all = data?.dialogs
+  const [tab, setTab] = useState(0)
+  const folder = data?.folders?.find((f) => f.id === tab)
+  const chats = folder?.chats
+  const pinned = useMemo(() => new Set(folder?.pinned), [folder?.pinned])
   const put = useMemo(() => all?.filter((d) => d.archived) ?? [], [all])
   // A search looks through the archive as well.
   const list = useMemo(
@@ -255,18 +271,20 @@ export function Sidebar({
         ? (all?.filter((d) =>
             d.title.toLowerCase().includes(text.toLowerCase()),
           ) ?? [])
-        : inside
-          ? put
-          : (all?.filter((d) => !d.archived) ?? []),
-    [all, put, text, inside],
+        : chats
+          ? among(all ?? [], chats)
+          : inside
+            ? put
+            : (all?.filter((d) => !d.archived && !d.apart) ?? []),
+    [all, put, text, inside, chats],
   )
   // The rows get functions that never change, the newest ones stand behind them.
-  const now = useRef({ open, menu: context, peek })
-  now.current = { open, menu: context, peek }
+  const now = useRef({ open, menu: context, peek, tab })
+  now.current = { open, menu: context, peek, tab }
   const calls = useMemo<Calls>(
     () => ({
       open: (id) => now.current.open(id),
-      menu: (id, at) => now.current.menu(id, at),
+      menu: (id, at) => now.current.menu(id, at, now.current.tab),
       peek: (id) => now.current.peek(id),
     }),
     [],
@@ -275,12 +293,27 @@ export function Sidebar({
     setArchive(to)
     setCame(to ? " page-in" : " page-back")
   }
+  const go = (id: number) => {
+    if (id === tab && !archive)
+      return void box.current
+        ?.querySelector("[data-virtuoso-scroller]")
+        ?.scrollTo({ top: 0, behavior: "smooth" })
+    const place = (i: number) =>
+      data?.folders.findIndex((f) => f.id === i) ?? -1
+    setCame(place(id) > place(tab) ? " page-in" : " page-back")
+    setArchive(false)
+    setTab(id)
+  }
   const today = new Date().toDateString()
   const side = useRef<HTMLElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(settings().side)
   useEffect(() => {
     // Scrolling near the end brings the next chats by itself.
+    if (folder) {
+      if (folder.more && list.length < 12) moreOf(folder.id)
+      return
+    }
     if (
       data &&
       !text &&
@@ -292,7 +325,7 @@ export function Sidebar({
     )
       more()
     if (inside && data?.stowed && list.length < 12) stowed()
-  }, [data?.dialogs.length, data?.loading, text, inside])
+  }, [data?.dialogs.length, data?.loading, text, inside, folder])
   // Whether there is an archive at all is asked once, an empty one has no button.
   const asked = useRef(false)
   useEffect(() => {
@@ -335,7 +368,16 @@ export function Sidebar({
           {network === "offline" ? "Ожидание сети…" : "Соединение…"}
         </div>
       )}
-      {inside && (
+      {data && data.folders?.length > 0 && !text && (
+        <Tabs
+          folders={data.folders}
+          at={folder ? tab : 0}
+          go={go}
+          edit={folders}
+          report={report}
+        />
+      )}
+      {inside && !folder && (
         <button className="archive-head" onClick={() => turn(false)}>
           <Icon name="back" />
           <b>Архив чатов</b>
@@ -347,11 +389,15 @@ export function Sidebar({
           Искать «{text}» в сообщениях
         </button>
       )}
-      <div className={"dialog-list" + came} key={String(inside)} ref={box}>
+      <div
+        className={"dialog-list" + came}
+        key={inside + "/" + (folder ? tab : 0)}
+        ref={box}
+      >
         <Virtuoso
           data={list}
           context={
-            text || inside || !(put.length || data?.stowed)
+            text || inside || folder || !(put.length || data?.stowed)
               ? undefined
               : { chats: put, open: () => turn(true) }
           }
@@ -367,6 +413,7 @@ export function Sidebar({
           }
           endReached={() => {
             if (text || !data) return
+            if (folder) return void (folder.more && moreOf(folder.id))
             if (inside) data.stowed && stowed()
             else if (data.more && !data.loading && !data.failed) more()
           }}
@@ -374,6 +421,7 @@ export function Sidebar({
             <DialogRow
               chat={d}
               selected={data?.active === d.id}
+              pinned={folder && !text ? pinned.has(d.id) : d.pinned}
               calls={calls}
               today={today}
             />
@@ -388,6 +436,12 @@ export function Sidebar({
             "Загружаем чаты…"
           ) : text ? (
             "Среди загруженных чатов такого нет"
+          ) : folder ? (
+            folder.more ? (
+              "Загружаем чаты…"
+            ) : (
+              "В этой папке пока пусто"
+            )
           ) : inside ? (
             "В архиве пусто"
           ) : (

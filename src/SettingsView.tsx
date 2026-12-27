@@ -11,13 +11,14 @@ import { Badge } from "./Badge"
 import { quietly } from "./native"
 import { Backdrop } from "./Backdrop"
 import { Business } from "./Business"
+import { Folders } from "./Folders"
 import { Look } from "./Look"
 import { Group, Switch, Text } from "./Options"
 import { Premium } from "./Premium"
 import { Privacy } from "./Privacy"
 import { known, profile, type Card } from "./Profile"
 import { Face, quick, ReactionGrid, same, usual } from "./Reactions"
-import { command } from "./inbox"
+import { command, type Dialog, type Folder } from "./inbox"
 import { tune } from "./tune"
 import { day, plural, size, time } from "./when"
 
@@ -27,6 +28,7 @@ const sections: [Section, string][][] = [
     ["alerts", "bell"],
     ["privacy", "lock"],
     ["chats", "chats"],
+    ["folders", "folder"],
     ["look", "palette"],
     ["devices", "device"],
     ["kept", "trash"],
@@ -84,6 +86,7 @@ const titles: Record<Section, string> = {
   alerts: "Уведомления",
   privacy: "Конфиденциальность",
   chats: "Настройки чатов",
+  folders: "Папки с чатами",
   look: "Кастомизация",
   devices: "Устройства",
   kept: "Удалённые сообщения",
@@ -96,6 +99,7 @@ export type Section =
   | "alerts"
   | "privacy"
   | "chats"
+  | "folders"
   | "look"
   | "devices"
   | "kept"
@@ -107,6 +111,9 @@ export function SettingsView({
   me,
   section,
   listed,
+  folder,
+  folders,
+  dialogs,
   person,
   balance,
   logout,
@@ -119,6 +126,10 @@ export function SettingsView({
   section?: Section
   // The list of the blocked people is open.
   listed?: boolean
+  // The folder that is edited at once.
+  folder?: number
+  folders: Folder[]
+  dialogs: Dialog[]
   person: (id: number) => void
   balance: number
   logout: () => void
@@ -196,6 +207,7 @@ export function SettingsView({
         </Group>
       </>
     ),
+    folders: <Folders folders={folders} dialogs={dialogs} first={folder} />,
     kept: <Kept s={s} set={set} archive={archive} />,
     alerts: <Alerts available={alerts} />,
     privacy: <Privacy person={person} listed={listed} />,
@@ -265,6 +277,9 @@ export function SettingsView({
                     <Icon name={icon} size={24} />
                     <span>{titles[name]}</span>
                     {name === "devices" && devices > 0 && <em>{devices}</em>}
+                    {name === "folders" && folders.length > 0 && (
+                      <em>{folders.length}</em>
+                    )}
                     <Icon name="right" size={17} />
                   </button>
                 ))}

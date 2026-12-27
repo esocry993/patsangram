@@ -134,6 +134,10 @@ pub enum Command {
     More,
     // The next archived chats.
     Stowed,
+    // The next chats of a folder.
+    Folder {
+        id: i64,
+    },
     // Settings of the account and of own channels, see manage.rs.
     Set {
         name: String,
@@ -308,6 +312,7 @@ pub struct Inbox {
     call: Option<Call>,
     stars: i64,
     giving: Option<Giving>,
+    folders: Vec<Folder>,
     // Whether there may be more archived chats.
     stowed: bool,
     // Pinned messages of the open chat, the newest first.
@@ -396,7 +401,9 @@ impl Model {
     }
     pub fn snapshot(&self, revision: u64) -> Inbox {
         let t = &self.thread;
+        let dialogs = self.dialogs.sorted();
         Inbox {
+            folders: self.dialogs.folders(&dialogs),
             me: self.dialogs.me(),
             presence: self.dialogs.status(t.chat),
             typing: t.typing.values().next().cloned(),
@@ -404,7 +411,7 @@ impl Model {
             anchor: t.anchor,
             current: self.dialogs.dialog(t.chat),
             revision,
-            dialogs: self.dialogs.sorted(),
+            dialogs,
             loading: self.dialogs.loading,
             more: !self.dialogs.end,
             failed: self.dialogs.failed,
@@ -708,6 +715,11 @@ impl Model {
                     send(q)
                 }
             }
+            Command::Folder { id } => {
+                if let Some(q) = self.dialogs.folder(id) {
+                    send(q)
+                }
+            }
             Command::Open { chat } if self.dialogs.available(chat) => {
                 return self.command((Command::Jump { chat, id: 0 }, reply), send)
             }
@@ -983,6 +995,12 @@ impl Model {
             return;
         }
         self.dirty |= self.dialogs.update(v);
+        // The folders wait until the chats that are seen first have come.
+        if !self.dialogs.loading
+            && (v["@extra"] == "dialogs" || kind(v) == "updateChatFolders")
+        {
+            self.dialogs.unopened().into_iter().for_each(&mut send);
+        }
         if let Some(a) = &self.archive {
             a.observe(v, &self.dialogs);
             if matches!(kind(v), "updateNewMessage" | "updateMessageSendSucceeded") {

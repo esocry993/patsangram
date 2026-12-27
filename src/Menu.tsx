@@ -10,7 +10,9 @@ export type Item =
   | undefined
   | {
       icon: string
-      label: string
+      label: ReactNode
+      // Needed when the label is not plain text.
+      key?: number
       hint?: string
       on?: boolean
       danger?: boolean
@@ -46,7 +48,7 @@ export function Rows({ items, close }: { items: Item[]; close: () => void }) {
           <hr key={i} />
         ) : (
           <button
-            key={item.label}
+            key={item.key ?? String(item.label)}
             className={"row" + (item.danger ? " danger" : "")}
             aria-pressed={item.on}
             onClick={() => {

@@ -162,6 +162,9 @@ fn requests_of_the_interface_are_understood() {
     assert_eq!(back["@type"], "addChatToList");
     assert_eq!(back["chat_list"]["@type"], "chatListMain");
     // A chat is pinned in the list where it is.
-    let pin = ask(DialogAction::Pin { on: true });
+    let pin = ask(DialogAction::Pin {
+        on: true,
+        folder: None,
+    });
     assert_eq!(pin["chat_list"]["@type"], "chatListArchive");
 }
