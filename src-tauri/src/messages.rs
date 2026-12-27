@@ -162,6 +162,9 @@ pub enum Command {
     Terminate {
         session: String,
     },
+    Newer {
+        chat: i64,
+    },
     Older {
         chat: i64,
     },
@@ -261,6 +264,9 @@ pub struct Inbox {
     active: i64,
     messages: Vec<Message>,
     older: bool,
+    // The end of the chat is not reached yet, after a jump to an old message.
+    newer: bool,
+    leading: bool,
     fetching: bool,
     problem: bool,
     ads: Vec<Message>,
@@ -297,6 +303,11 @@ struct Thread {
     rows: BTreeMap<i64, Message>,
     fetching: bool,
     end: bool,
+    // After a jump the newer messages are loaded page by page, until there are none.
+    newer: bool,
+    leading: bool,
+    // Answers in a row that brought nothing new.
+    idle: u8,
     problem: bool,
     // Updates can arrive before the corresponding page or sendMessage response.
     deleted: HashSet<i64>,
@@ -340,7 +351,7 @@ pub struct Model {
 }
 impl Model {
     pub fn active(&self) -> i64 {
-        if self.thread.anchor == 0 {
+        if !self.thread.newer {
             self.thread.chat
         } else {
             0
@@ -363,6 +374,8 @@ impl Model {
             active: t.chat,
             messages: t.rows.values().cloned().collect(),
             older: !t.end,
+            newer: t.newer,
+            leading: t.leading,
             fetching: t.fetching,
             problem: t.problem,
             ads: t.ads.clone(),
@@ -388,6 +401,26 @@ impl Model {
             .values()
             .find(|m| m.deleted == 0)
             .map_or(0, |m| m.id)
+    }
+    fn newest(&self) -> i64 {
+        let mut rows = self.thread.rows.values().rev();
+        rows.find(|m| m.deleted == 0).map_or(0, |m| m.id)
+    }
+    // Whether the end of the chat is loaded. From then on new messages come by themselves.
+    fn approach(&mut self) {
+        let last = self.dialogs.items.get(&self.thread.chat);
+        let last = last.map_or(0, |d| d.last);
+        // Telegram may answer with less than there is, so one empty answer proves nothing.
+        self.thread.newer =
+            self.thread.newer && self.thread.idle < 2 && (last == 0 || self.newest() < last);
+    }
+    // The page after the last message that is loaded. It comes with this message itself.
+    fn next_page(&mut self) -> Value {
+        let cursor = self.newest();
+        self.thread.leading = true;
+        self.dirty = true;
+        json!({"@type":"getChatHistory","chat_id":self.thread.chat,"from_message_id":cursor,"offset":-50,"limit":51,
+            "only_local":false,"@extra":{"next":self.generation,"cursor":cursor}})
     }
     fn page(&mut self) -> Value {
         let cursor = self.oldest();
@@ -524,6 +557,7 @@ impl Model {
                     chat,
                     pins,
                     anchor: id,
+                    newer: id != 0,
                     external: !self.dialogs.available(chat),
                     ..Default::default()
                 };
@@ -595,6 +629,12 @@ impl Model {
             Command::Older { chat } if chat != 0 && chat == current => {
                 if !self.thread.fetching && !self.thread.end {
                     send(self.page())
+                }
+            }
+            Command::Newer { chat } if chat != 0 && chat == current => {
+                let t = &self.thread;
+                if t.newer && !t.leading && !t.fetching && self.newest() != 0 {
+                    send(self.next_page())
                 }
             }
             Command::Stage { chat, upload } if chat != 0 && chat == current => {
@@ -1013,20 +1053,15 @@ impl Model {
             for m in rows {
                 self.insert(m, false)
             }
+            self.approach();
             let first = self.oldest();
             self.thread.end = rows.is_empty() || first == 0 || (cursor != 0 && first >= cursor);
             if let Some(a) = self.archive.as_ref().filter(|a| a.enabled()) {
                 let live = |m: &&Message| m.deleted == 0;
-                let newest = self
-                    .thread
-                    .rows
-                    .values()
-                    .rev()
-                    .find(live)
-                    .map_or(0, |m| m.id);
+                let newest = self.newest();
                 let from = if self.thread.end { 1 } else { first };
                 let to = match cursor {
-                    0 if self.thread.anchor == 0 => i64::MAX,
+                    0 if !self.thread.newer => i64::MAX,
                     0 => newest,
                     c => c - 1,
                 };
@@ -1037,6 +1072,40 @@ impl Model {
             // TDLib may return just the cached last message on the first request.
             if cursor == 0 && !self.thread.end && rows.len() < 20 {
                 send(self.page())
+            }
+            return;
+        }
+        if let Some(generation) = extra["next"].as_u64() {
+            if generation != self.generation {
+                return;
+            }
+            self.dirty = true;
+            self.thread.leading = false;
+            // The next scroll to the end asks again.
+            if kind(v) != "messages" {
+                return;
+            }
+            let cursor = num(&extra["cursor"]);
+            for m in list(&v["messages"]) {
+                self.insert(m, false)
+            }
+            let newest = self.newest();
+            self.thread.idle = if newest > cursor {
+                0
+            } else {
+                self.thread.idle + 1
+            };
+            self.approach();
+            if let Some(a) = self.archive.as_ref().filter(|a| a.enabled()) {
+                let to = if self.thread.newer { newest } else { i64::MAX };
+                let present = self
+                    .thread
+                    .rows
+                    .range(cursor + 1..)
+                    .filter(|(_, m)| m.deleted == 0)
+                    .map(|(id, _)| *id);
+                a.compare(self.thread.chat, cursor + 1, to, present.collect());
+                a.load(self.thread.chat, cursor + 1, to);
             }
             return;
         }
@@ -1083,7 +1152,7 @@ impl Model {
             return;
         }
         match kind(v) {
-            "updateNewMessage" if self.thread.anchor == 0 => self.insert(&v["message"], false),
+            "updateNewMessage" if !self.thread.newer => self.insert(&v["message"], false),
             "updateMessageSendSucceeded" | "updateMessageSendFailed"
                 if num(&v["message"]["chat_id"]) == chat =>
             {
@@ -1937,6 +2006,84 @@ mod tests {
             |_| {},
         );
         assert!(m.thread.rows.is_empty() && m.thread.fetching);
+    }
+    #[test]
+    fn a_jump_leads_to_the_end_of_the_chat() {
+        let mut m = model();
+        let mut sent = vec![];
+        let run = |m: &mut Model, c| {
+            let mut out = vec![];
+            m.command((c, oneshot::channel().0), |q| out.push(q));
+            out
+        };
+        let first = run(&mut m, Command::Jump { chat: 1, id: 20 });
+        let page = first
+            .iter()
+            .find(|q| q["@type"] == "getChatHistory")
+            .unwrap();
+        // Nothing to continue from yet.
+        assert!(run(&mut m, Command::Newer { chat: 1 }).is_empty());
+        m.event(
+            &json!({"@type":"messages","@extra":page["@extra"],"messages":(5..=25).rev().map(msg).collect::<Vec<_>>()}),
+            |q| sent.push(q),
+        );
+        // The end is somewhere further, so a new message has no place here.
+        m.event(
+            &json!({"@type":"updateNewMessage","message":msg(90)}),
+            |_| {},
+        );
+        assert!(m.thread.newer && m.active() == 0 && !m.thread.rows.contains_key(&90));
+        let next = run(&mut m, Command::Newer { chat: 1 }).remove(0);
+        assert_eq!(
+            (num(&next["from_message_id"]), num(&next["offset"])),
+            (25, -50)
+        );
+        // While a page is on its way no other one is asked for.
+        assert!(m.thread.leading && run(&mut m, Command::Newer { chat: 1 }).is_empty());
+        m.event(
+            &json!({"@type":"messages","@extra":next["@extra"],"messages":(25..=75).rev().map(msg).collect::<Vec<_>>()}),
+            |_| {},
+        );
+        assert!(m.thread.newer && m.thread.rows.contains_key(&75));
+        // A refusal changes nothing, the next attempt goes on.
+        let next = run(&mut m, Command::Newer { chat: 1 }).remove(0);
+        m.event(
+            &json!({"@type":"error","code":500,"@extra":next["@extra"]}),
+            |_| {},
+        );
+        let next = run(&mut m, Command::Newer { chat: 1 }).remove(0);
+        m.event(
+            &json!({"@type":"messages","@extra":next["@extra"],"messages":[msg(90),msg(75)]}),
+            |_| {},
+        );
+        for _ in 0..2 {
+            assert!(m.thread.newer);
+            let next = run(&mut m, Command::Newer { chat: 1 }).remove(0);
+            m.event(
+                &json!({"@type":"messages","@extra":next["@extra"],"messages":[msg(90)]}),
+                |_| {},
+            );
+        }
+        // The end: the chat is live again, the place of the jump stays marked.
+        assert!(!m.thread.newer && m.active() == 1 && m.thread.anchor == 20);
+        assert!(run(&mut m, Command::Newer { chat: 1 }).is_empty());
+        m.event(
+            &json!({"@type":"updateNewMessage","message":msg(91)}),
+            |_| {},
+        );
+        assert!(m.thread.rows.contains_key(&91));
+        // When the last message is known, its appearance is the end at once.
+        let first = run(&mut m, Command::Jump { chat: 1, id: 80 });
+        let page = first.iter().find(|q| q["@type"] == "getChatHistory");
+        m.event(
+            &json!({"@type":"updateChatLastMessage","chat_id":1,"last_message":msg(91),"positions":[{"list":{"@type":"chatListMain"},"order":"9"}]}),
+            |_| {},
+        );
+        m.event(
+            &json!({"@type":"messages","@extra":page.unwrap()["@extra"],"messages":(60..=91).rev().map(msg).collect::<Vec<_>>()}),
+            |_| {},
+        );
+        assert!(!m.thread.newer && m.active() == 1);
     }
     #[test]
     fn duplicate_and_failed_updates() {

@@ -367,15 +367,6 @@ input[type="search"]::-webkit-search-cancel-button {
     opacity: 0.2;
   }
 }
-.return-live {
-  display: flex;
-  justify-content: center;
-  gap: 6px;
-  padding: 7px;
-  background: var(--side);
-  color: var(--accent);
-  border-bottom: 1px solid var(--edge);
-}
 .history {
   position: relative;
   flex: 1;
@@ -4261,7 +4252,6 @@ mark {
   }
   .update,
   .jump,
-  .return-live,
   .notice {
     animation: rise 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
   }

@@ -154,6 +154,9 @@ export interface Inbox {
   ads: Message[]
   fetching: boolean
   older: boolean
+  // After a jump to an old message: the end of the chat is not loaded yet.
+  newer: boolean
+  leading: boolean
   problem: boolean
   // Whether there may be more archived chats.
   stowed: boolean
@@ -277,7 +280,7 @@ type Command =
   | { kind: "visit"; chat: number }
   | { kind: "chat"; user: number }
   | { kind: "terminate"; session: string }
-  | { kind: "open" | "older"; chat: number }
+  | { kind: "open" | "older" | "newer"; chat: number }
   | {
       kind: "send"
       entities: Entity[]

@@ -235,15 +235,6 @@ export function Messenger({ network, logout, authError }: Props) {
               show={(id) => setSeek({ id, time: Date.now() })}
             />
           )}
-          {data.anchor > 0 && (
-            <button
-              className="return-live"
-              onClick={() => act({ kind: "jump", chat, id: 0 })}
-            >
-              К последним сообщениям
-              <Icon name="down" size={18} />
-            </button>
-          )}
           <Timeline
             key={chat + "/" + data.anchor}
             data={data}
@@ -262,6 +253,7 @@ export function Messenger({ network, logout, authError }: Props) {
             report={setNotice}
             seek={seek}
             older={() => act({ kind: "older", chat })}
+            newer={() => act({ kind: "newer", chat })}
           />
           {!selected.write ? (
             <Silent chat={selected} report={setNotice} />
@@ -273,7 +265,7 @@ export function Messenger({ network, logout, authError }: Props) {
               change={change(chat)}
               messages={data.messages}
               sent={() => {
-                if (data.anchor) act({ kind: "jump", chat, id: 0 })
+                if (data.newer) act({ kind: "jump", chat, id: 0 })
               }}
               gift={
                 data.giving && (data.giving.button || birthday(data.giving))

@@ -28,6 +28,8 @@ import { clean, useSettings } from "./settings"
 import { Shape, StarIcon } from "./Shapes"
 import { day, daysAgo, full, spell, time } from "./when"
 
+// The last wish that was fulfilled: the list that is opened for it must not repeat it.
+let sought = 0
 const ends = { Footer: () => <div className="entry end" /> }
 const short = (n: number) =>
   n < 1000
@@ -139,6 +141,7 @@ export function Timeline({
   data,
   chat,
   older,
+  newer,
   reply,
   edit,
   person,
@@ -150,6 +153,7 @@ export function Timeline({
   data: View
   chat: Dialog
   older: () => void
+  newer: () => void
   reply: (id: number) => void
   edit: (m: Message) => void
   person: (id: number) => void
@@ -191,7 +195,9 @@ export function Timeline({
     setLit(id)
   }
   useEffect(() => {
-    if (seek && Date.now() - seek.time < 1000) show(seek.id)
+    if (!seek || seek.time <= sought || Date.now() - seek.time > 1000) return
+    sought = seek.time
+    show(seek.id)
   }, [seek])
   useEffect(() => {
     if (!lit) return
@@ -219,6 +225,9 @@ export function Timeline({
     [],
   )
   const today = new Date().toDateString()
+  const onward = () => {
+    if (data.newer && !data.leading && !data.fetching) newer()
+  }
   return (
     <div className="history" id="timeline">
       {target && action && (
@@ -262,8 +271,15 @@ export function Timeline({
             startReached={() => {
               if (data.older && !data.fetching && !data.problem) older()
             }}
-            followOutput={(atBottom) => (atBottom ? "auto" : false)}
-            atBottomStateChange={setBottom}
+            endReached={onward}
+            // The next pages of an old part are read on, not jumped over.
+            followOutput={(atBottom) =>
+              atBottom && !data.newer ? "auto" : false
+            }
+            atBottomStateChange={(at) => {
+              setBottom(at)
+              if (at) onward()
+            }}
             atBottomThreshold={40}
             components={ends}
             itemContent={(index, m) => {
@@ -292,12 +308,14 @@ export function Timeline({
           </div>
         ) : null}
       </div>
-      {!bottom && (
+      {(!bottom || data.newer) && (
         <button
           className="jump"
           title="К последнему сообщению"
           onClick={() =>
-            ref.current?.scrollToIndex({ index: "LAST", align: "end" })
+            data.newer
+              ? jump(0)
+              : ref.current?.scrollToIndex({ index: "LAST", align: "end" })
           }
         >
           <Icon name="down" />
