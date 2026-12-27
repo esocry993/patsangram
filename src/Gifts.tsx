@@ -1,3 +1,4 @@
+import { whenNear } from "./near"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Backdrop, type Paint } from "./Backdrop"
 import {
@@ -504,12 +505,7 @@ function Market({
   }, [query, order])
   useEffect(() => {
     if (state !== "ready" || !next || hidden) return
-    const watcher = new IntersectionObserver(
-      ([e]) => e.isIntersecting && latest.current(next),
-      { rootMargin: "300px" },
-    )
-    watcher.observe(end.current!)
-    return () => watcher.disconnect()
+    return whenNear(end.current!, 300, () => latest.current(next))
   }, [state, next, hidden, items])
   return (
     <div className="market" hidden={hidden}>

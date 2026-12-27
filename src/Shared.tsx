@@ -1,4 +1,5 @@
 import { phone } from "./phone"
+import { whenNear } from "./near"
 import { useEffect, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
 import type { Album } from "./Stories"
@@ -117,12 +118,7 @@ export function Shared({
   }, [])
   useEffect(() => {
     if (state !== "ready" || !next) return
-    const watcher = new IntersectionObserver(
-      ([e]) => e.isIntersecting && more(next),
-      { rootMargin: "400px" },
-    )
-    watcher.observe(end.current!)
-    return () => watcher.disconnect()
+    return whenNear(end.current!, 400, () => more(next))
   }, [state, next])
   const grid = ["photos", "videos", "gifs", "stories"].includes(kind)
   const shown = items.filter((m) =>
@@ -209,7 +205,8 @@ export function Shared({
                     {m.file!.duration > 0 && (
                       <span className="length">
                         {stories && <Icon name="play" size={12} />}
-                        {length(m.file!.duration)}
+                        {(stories && m.file!.duration < 600 ? "0" : "") +
+                          length(m.file!.duration)}
                       </span>
                     )}
                     {stories && !page && !m.kept && (

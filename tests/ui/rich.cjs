@@ -1768,6 +1768,23 @@ const scenarios = {
     assert.match(await wall.locator(".note").innerText(), /видите только вы/)
     assert.equal(await wall.locator(".shots").first().evaluate((e) => getComputedStyle(e).gridTemplateColumns.split(" ").length), 4)
     await p.getByLabel("Назад к профилю").click()
+    await p.evaluate(() => (window.long = 130))
+    await card.locator(".row", { hasText: "Архив историй" }).click()
+    await wall.locator(".shots button").nth(29).waitFor()
+    // To the end by the wheel: every part comes in time.
+    await wall.hover()
+    await p.waitForFunction(() => {
+      const list = document.querySelectorAll(".story-wall .shots button")
+      let box = list[0]
+      while (!/auto|scroll/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+      box.scrollTop = box.scrollHeight
+      return list.length === 130
+    })
+    assert.equal(await wall.locator(".length").first().innerText(), "00:28")
+    assert.deepEqual([await wall.locator(".unseen").count(), await wall.locator(".length").count()], [104, 35])
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/archive.png" })
+    await p.getByLabel("Назад к профилю").click()
+    await p.evaluate(() => (window.long = 0))
     await card.getByLabel("QR-код").first().click()
     assert.ok((await sheet(p).locator("canvas").evaluate((c) => c.width)) > 150)
     await click(p, "Готово")

@@ -225,6 +225,12 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "tools") return { info: false, story: false, stories: false, owner: false, boost: false, poll: false, export: true, protected: false, sign: false, clear: true, revoke: false, group: null, discussion: 0, direct: 0, title: dialogs.find((d) => d.id === r.chat).title, avatar: 501, username: "", about: "", link: "", admins: 0, members: 0, ...window.may }
             if (r.kind === "stories") {
               const kept = window.kept ?? 3
+              // A long archive comes in parts, every fourth story is a video.
+              if (window.long && !r.page) {
+                const at = r.from ? window.long - r.from + 1 : 0
+                const part = Array.from({ length: Math.min(30, window.long - at) }, (_, i) => ({ id: window.long - at - i, date: now - 86400 * (at + i), file: { ...saved.shots[i % 2], key: String(at + i).padStart(32, "0") + saved.shots[i % 2].key.slice(32), duration: i % 4 ? 0 : 28 }, thumb: null, text: "", caption: "", links: [], out: true, sender: "", kept: i % 5 === 0, album: true, albums: [], toggle: true, erase: true }))
+                return { items: part, next: part.at(-1)?.id ?? 0, total: window.long }
+              }
               const list = saved.shots.slice(0, r.limit || 9).map((f, i) => ({ id: 40 + i, date: now - 86400 * i, file: { ...f, ...window.lock }, thumb: null, text: "", caption: "", links: [], out: true, sender: "", kept: !!r.page, album: true, albums: [], toggle: true, erase: true }))
               return { items: r.from || r.page && !kept || r.album ? [] : list, next: 0, total: r.page ? kept : 100 }
             }

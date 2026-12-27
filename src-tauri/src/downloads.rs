@@ -272,7 +272,8 @@ impl Attachment {
             file: id,
             name: name.into(),
             size: num(&file["size"]).max(num(&file["expected_size"])),
-            duration: num(&media["duration"]),
+            // The video of a story has a fraction of a second.
+            duration: media["duration"].as_f64().unwrap_or_default().round() as i64,
             width: num(&media["width"]),
             height: num(&media["height"]),
             waveform: string(&media["waveform"]).into(),
@@ -614,6 +615,8 @@ mod tests {
         let round =
             json!({"@type":"messageVideoNote","video_note":{"duration":3,"video":{"id":5}}});
         assert_eq!(Attachment::parse(&round).unwrap().kind, "round");
+        let story = json!({"@type":"messageVideo","video":{"duration":28.4,"width":720,"height":1280,"video":{"id":5}}});
+        assert_eq!(Attachment::parse(&story).unwrap().duration, 28);
         let song = json!({"@type":"messageAudio","audio":{"title":"Песня","performer":"Кто-то","audio":{"id":6}}});
         assert_eq!(Attachment::parse(&song).unwrap().name, "Кто-то - Песня.mp3");
         assert_eq!(Attachment::parse(&song).unwrap().art(), None);
