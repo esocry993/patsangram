@@ -2,21 +2,29 @@ use crate::dialogs::{body, kind, list, num, string, Dialogs};
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
+    time::{SystemTime, UNIX_EPOCH},
+};
+#[cfg(desktop)]
+use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
+#[cfg(desktop)]
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 // The program shows its notifications itself, in a small window in the corner of the
 // screen, see Popups.tsx. The window is made for the first of them and goes away soon after
 // the last one, so it costs nothing in between.
+#[cfg(desktop)]
 const LABEL: &str = "popups";
+#[cfg(desktop)]
 const WIDTH: f64 = 372.0;
 
+#[cfg(desktop)]
 pub struct Popups {
     disabled: PathBuf,
     enabled: AtomicBool,
@@ -24,6 +32,7 @@ pub struct Popups {
     waiting: Mutex<Vec<Value>>,
     open: AtomicBool,
 }
+#[cfg(desktop)]
 #[tauri::command]
 pub fn alerts(state: tauri::State<'_, Popups>, enabled: Option<bool>) -> Result<bool, ()> {
     if let Some(value) = enabled {
@@ -40,6 +49,7 @@ pub fn alerts(state: tauri::State<'_, Popups>, enabled: Option<bool>) -> Result<
     }
     Ok(state.enabled.load(Ordering::Acquire))
 }
+#[cfg(desktop)]
 pub fn setup(app: &AppHandle, dir: PathBuf) -> Listener {
     let disabled = dir.join("notifications.off");
     app.manage(Popups {
@@ -79,6 +89,7 @@ pub fn setup(app: &AppHandle, dir: PathBuf) -> Listener {
         seen: VecDeque::new(),
     }
 }
+#[cfg(desktop)]
 async fn raise(app: &AppHandle) {
     let state = app.state::<Popups>();
     if state.open.load(Ordering::Acquire) {
@@ -98,6 +109,7 @@ async fn raise(app: &AppHandle) {
     state.waiting.lock().unwrap().clear();
     tracing::warn!("Could not show a notification")
 }
+#[cfg(desktop)]
 fn build(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#popups".into()))
         .title(crate::desktop::NAME)
@@ -117,15 +129,18 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .build()
         .map(|_| ())
 }
+#[cfg(desktop)]
 fn own(window: &WebviewWindow) -> Result<(), ()> {
     (window.label() == LABEL).then_some(()).ok_or(())
 }
+#[cfg(desktop)]
 #[tauri::command]
 pub fn popups(window: WebviewWindow, state: tauri::State<'_, Popups>) -> Result<Vec<Value>, ()> {
     own(&window)?;
     Ok(std::mem::take(&mut *state.waiting.lock().unwrap()))
 }
 // The page knows how high its notifications are. Without a height the window is hidden.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn place_popups(window: WebviewWindow, height: f64) -> Result<(), ()> {
     own(&window)?;
@@ -148,6 +163,7 @@ pub async fn place_popups(window: WebviewWindow, height: f64) -> Result<(), ()> 
     screen::place(&window, at, (w, h))
 }
 // True when the window is gone, false when something new has come meanwhile.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn close_popups(
     window: WebviewWindow,
@@ -162,20 +178,24 @@ pub async fn close_popups(
     Ok(true)
 }
 // The sound of a new message, the one that is chosen in Windows.
+#[cfg(desktop)]
 #[tauri::command]
 pub fn chime() {
     screen::chime()
 }
 // How many seconds nobody has touched the mouse or the keyboard.
+#[cfg(desktop)]
 #[tauri::command]
 pub fn rest() -> u32 {
     screen::rest()
 }
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn front(app: AppHandle) {
     crate::desktop::show(&app)
 }
 // Shows how a notification looks, from the settings.
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn sample_popup(app: AppHandle) {
     let state = app.state::<Popups>();
@@ -184,7 +204,7 @@ pub async fn sample_popup(app: AppHandle) {
     raise(&app).await
 }
 
-#[cfg(windows)]
+#[cfg(all(desktop, windows))]
 mod screen {
     use tauri::WebviewWindow;
     use windows_sys::Win32::{
@@ -247,7 +267,7 @@ mod screen {
         }
     }
 }
-#[cfg(not(windows))]
+#[cfg(all(desktop, not(windows)))]
 mod screen {
     use tauri::WebviewWindow;
     pub fn busy() -> bool {
