@@ -24,6 +24,8 @@ export interface Dialog {
   title: string
   date: number
   preview: string
+  // Who has written it, only in groups.
+  by?: string
   unread: number
   pinned: boolean
   channel: boolean

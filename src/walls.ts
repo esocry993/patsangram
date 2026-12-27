@@ -1,12 +1,21 @@
+import drawing from "./assets/doodles.svg?raw"
 import { source } from "./Media"
 import type { Settings } from "./settings"
 
 // Pictures are gradients, so they weigh nothing and scale to any window.
 export const walls: Record<string, { name: string; css: string }> = {
+  auto: {
+    name: "По теме",
+    css: "radial-gradient(90% 70% at 78% 0%, #14273a, transparent 70%), radial-gradient(80% 70% at 0% 100%, #1a1b38, transparent 65%), #090d12",
+  },
   none: { name: "Без обоев", css: "var(--chat)" },
   night: {
     name: "Ночь",
     css: "radial-gradient(120% 90% at 80% 0%, #1c3a56, transparent 60%), radial-gradient(120% 90% at 0% 100%, #23234d, transparent 60%), #0e1621",
+  },
+  meadow: {
+    name: "Луг",
+    css: "radial-gradient(70% 65% at 88% 8%, #d6dc95, transparent 75%), radial-gradient(75% 70% at 8% 20%, #8fbf8d, transparent 75%), radial-gradient(75% 70% at 92% 92%, #7db391, transparent 75%), #c4d6a2",
   },
   violet: {
     name: "Сирень",
@@ -37,13 +46,23 @@ export const walls: Record<string, { name: string; css: string }> = {
     css: "linear-gradient(160deg, #cfe0f1, #dcd6ee 50%, #f3dcd6)",
   },
 }
-// Little drawings of our own: a cat, a planet, a cup, a leaf, a note, a star.
-const drawing = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M24 58V34l9 8h14l9-8v24a16 16 0 0 1-32 0ZM34 52v1M46 52v1M37 60q3 3 6 0"/><circle cx="142" cy="42" r="15"/><path d="M120 50q22 6 45-16"/><path d="M194 92h26v14a13 13 0 0 1-26 0ZM220 95h5a5 5 0 0 1 0 11h-6M202 84q-3-4 0-8M211 84q-3-4 0-8"/><path d="M92 128q-4-26 26-30 4 28-26 30Zm0 0q6-14 16-20"/><path d="M34 142v-26l20-5v25"/><circle cx="28" cy="142" r="6"/><circle cx="48" cy="136" r="6"/><path d="m160 138 5 11 12 1-9 8 3 12-11-6-10 6 2-12-9-8 12-1Z"/><path d="M34 206c-14-10-12-24-2-24 5 0 7 4 8 7 1-3 3-7 8-7 10 0 12 14-2 24l-6 5Z"/><path d="M96 190h34v24H96zM96 192l17 13 17-13"/><path d="M202 188a14 14 0 1 0 14 18 12 12 0 0 1-14-18Z"/></svg>`
-export const doodles = `url("data:image/svg+xml,${encodeURIComponent(drawing)}")`
+// Little drawings of our own, see scripts/doodles.mjs. White on dark, dark on light.
+const pattern = (ink: string) =>
+  `url("data:image/svg+xml,${encodeURIComponent(drawing.replace('stroke="#fff"', `stroke="${ink}"`))}")`
+const doodles = [pattern("#fff"), pattern("#12301c")]
+const LIGHT = ["morning", "meadow"]
+export const lighten = (s: Pick<Settings, "wallpaper" | "theme">) =>
+  LIGHT.includes(
+    s.wallpaper === "auto" && s.theme === "light" ? "meadow" : s.wallpaper,
+  )
+export const doodle = (s: Pick<Settings, "wallpaper" | "theme">) =>
+  doodles[Number(lighten(s))]
 
-export function wallpaper(s: Pick<Settings, "wallpaper">) {
+export function wallpaper(s: Pick<Settings, "wallpaper" | "theme">) {
   // A picture of the user is kept in the profile, the number only refreshes it.
   if (s.wallpaper.startsWith("own:"))
     return `center / cover url("${source("wallpaper")}?${s.wallpaper.slice(4)}")`
-  return (walls[s.wallpaper] ?? walls.night).css
+  // By itself the wallpaper follows the theme.
+  const own = s.wallpaper in walls ? s.wallpaper : "auto"
+  return walls[own === "auto" && s.theme === "light" ? "meadow" : own].css
 }

@@ -388,6 +388,10 @@ pub struct Dialog {
     #[serde(skip)]
     pub ttl: i64,
     pub preview: String,
+    // In a group: who has written the last message.
+    pub by: String,
+    #[serde(skip)]
+    from: Value,
     pub date: i64,
     pub unread: i64,
     pub pinned: bool,
@@ -438,6 +442,11 @@ impl Dialog {
         self.last = num(&m["id"]);
         self.date = num(&m["date"]);
         self.picture(mini(m));
+        self.from = if self.last == 0 || service(&m["content"]) {
+            Value::Null
+        } else {
+            m["sender_id"].clone()
+        };
         self.preview = if self.last == 0 {
             String::new()
         } else {
@@ -606,6 +615,13 @@ impl Dialogs {
             d.muted = self.scopes.get(d.kind).copied().unwrap_or_default();
         } else {
             d.muted = num(&d.notify["mute_for"]) > 0;
+        }
+        if d.kind == "group" {
+            d.by = match num(&d.from["user_id"]) {
+                0 => self.name(&d.from),
+                id if id == self.me => "Вы".into(),
+                _ => self.name(&d.from),
+            };
         }
         if d.kind != "user" {
             if let Some(g) = self.group(d) {
@@ -1214,6 +1230,30 @@ fn list_order_and_removal() {
     assert!(d.end && !d.failed);
 }
 
+#[test]
+fn a_group_says_who_has_written_last() {
+    let mut d = Dialogs::default();
+    d.me = 5;
+    d.update(&json!({"@type":"updateUser","user":{"id":6,"first_name":"Аня","last_name":""}}));
+    let last = |sender: Value, content: Value| json!({"id":9,"date":5,"sender_id":sender,"content":content});
+    let text = json!({"@type":"messageText","text":{"text":"Привет"}});
+    d.update(&json!({"@type":"updateNewChat","chat":{"id":-7,"title":"Г","type":{"@type":"chatTypeBasicGroup","basic_group_id":7},
+        "positions":[{"list":{"@type":"chatListMain"},"order":"9"}],"last_message":last(json!({"user_id":6}), text.clone())}}));
+    assert_eq!(d.sorted()[0].by, "Аня");
+    let mut next = |m: Value| {
+        d.update(&json!({"@type":"updateChatLastMessage","chat_id":-7,"last_message":m,"positions":[{"list":{"@type":"chatListMain"},"order":"9"}]}));
+        d.sorted()[0].by.clone()
+    };
+    assert_eq!(next(last(json!({"user_id":5}), text)), "Вы");
+    // What the group says about itself has nobody's name.
+    assert_eq!(
+        next(last(
+            json!({"user_id":6}),
+            json!({"@type":"messageChatDeletePhoto"})
+        )),
+        ""
+    );
+}
 #[test]
 fn archived_chats_and_pictures_in_the_list() {
     let mut d = Dialogs::default();

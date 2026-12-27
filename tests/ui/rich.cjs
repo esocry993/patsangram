@@ -1832,7 +1832,7 @@ const scenarios = {
     const [head, person, tools] = [await box(".chat-head"), await box(".chat-head > .person"), await box(".head-side:last-child")]
     assert.ok(person.x - head.x < 12 && person.x + person.width < tools.x && person.width > head.width / 2, JSON.stringify([head, person, tools]))
     // The list of chats is a plate of its own, the wallpaper goes on under it.
-    const [side, walls] = [await box("aside"), await box(".walls")]
+    const [side, walls] = [await box("aside"), await box(".walls:not(.edge)")]
     assert.ok(side.x === 8 && walls.x === 0 && walls.width === 1080, JSON.stringify([side, walls]))
     assert.ok((await box(list)).y <= head.y + 1)
     await p.getByLabel("Меню").click()
@@ -2266,7 +2266,7 @@ const scenarios = {
   async "choosing a set of emoji scrolls only the list"(p) {
     // Blurred wallpaper is larger than the chat around it.
     await p.evaluate(() => ((state.wall = { kind: "image", key: "wallpaper", ready: true, colors: [], angle: 0, blur: true, dim: 30, intensity: 0, inverted: false }), bump()))
-    await p.locator(".own-wall").waitFor()
+    await p.locator(".walls:not(.edge) .own-wall").waitFor()
     await click(p, "Эмодзи и стикеры")
     await p.locator(".ribbon button").first().waitFor()
     // Nothing around the list may move, even what hides a part of itself.
@@ -2387,7 +2387,7 @@ const scenarios = {
     await row.first().waitFor()
     // The layer of its own needs a background without holes.
     assert.match(await list.evaluate((e) => getComputedStyle(e).backgroundColor), /^rgb\(/)
-    assert.equal(await row.first().evaluate((e) => e.getBoundingClientRect().height), 64)
+    assert.equal(await row.first().evaluate((e) => e.getBoundingClientRect().height), 72)
     // Emoji of the list are pictures, one for all rows.
     await row.first().locator(".name-badge img").waitFor()
     assert.equal(await p.locator(".dialog-list canvas").count(), 0)
@@ -2502,6 +2502,14 @@ const scenarios = {
     await p.locator(".dialog-row", { hasText: "Скидки" }).waitFor()
     assert.equal(await line.count(), 0)
   },
+  async "a group says who has written last, a long text takes two lines"(p) {
+    await p.evaluate(() => (Object.assign(dialogs[1], { kind: "group", by: "Аня", preview: "Кто берёт палатку? ".repeat(6) }), (dialogs[0].preview = "Очень длинное сообщение, ".repeat(8)), bump()))
+    const words = (name) => p.locator(".dialog-row", { hasText: name }).locator(".last-words > span").first()
+    assert.equal(await words("Иван").locator("i").innerText(), "Аня")
+    const high = (name) => words(name).locator("span").first().evaluate((e) => e.offsetHeight)
+    assert.deepEqual([await high("Иван"), await high("Тест")], [18, 36])
+    assert.equal(await words("Тест").locator("i").count(), 0)
+  },
   async "the list shows the picture of the last message"(p) {
     await p.evaluate(() => ((dialogs[1].thumb = 5), (dialogs[1].preview = "Фото"), bump()))
     const shot = p.locator(".dialog-row", { hasText: "Иван" }).locator(".shot")
@@ -2539,14 +2547,14 @@ const scenarios = {
     await click(p, "Конфиденциальность")
     await p.waitForTimeout(300)
     const kept = await p.evaluate(() => new Promise((done) => {
-      document.querySelector(".settings .sheet-body").scrollTop = 240
+      document.querySelector(".settings .sheet-body").scrollTop = 200
       new MutationObserver((_, o) => {
         const g = document.querySelector(".leaving.settings .sheet-body")
         if (g) o.disconnect(), done(g.scrollTop)
       }).observe(document.body, { childList: true })
       document.querySelector("dialog.settings").dispatchEvent(new Event("cancel", { cancelable: true }))
     }))
-    assert.equal(kept, 240)
+    assert.equal(kept, 200)
     // And no window moves to another place when it is closed.
     await p.waitForTimeout(400)
     await p.getByLabel("Открыть профиль").click()

@@ -44,14 +44,16 @@ export type Settings = {
   chatWalls: boolean
   // The record button makes a round video instead of a voice message.
   round: boolean
+  // Which design the record was made with.
+  look: number
 }
 export const defaults: Settings = {
   theme: "telegram",
   accent: "",
-  wallpaper: "night",
+  wallpaper: "auto",
   pattern: true,
   blur: 0,
-  dim: 20,
+  dim: 0,
   font: 15,
   radius: 16,
   tail: true,
@@ -80,6 +82,7 @@ export const defaults: Settings = {
   recentCustom: [],
   chatWalls: true,
   round: false,
+  look: 2,
 }
 const key = "rustgram.settings"
 // A damaged or older record must not break the start: unknown and mistyped fields are dropped.
@@ -93,6 +96,14 @@ export function restore(raw: string | null): Settings {
         ? Array.isArray(next) && next.every((x) => typeof x === "string")
         : typeof next === typeof value
       if (same) result[name] = next
+    }
+    // The wallpaper of the older design was nobody's choice.
+    if (saved && saved.look !== defaults.look) {
+      if (saved.wallpaper === "night") {
+        result.wallpaper = defaults.wallpaper
+        if (saved.dim === 20) result.dim = defaults.dim
+      }
+      result.look = defaults.look
     }
   } catch {}
   return result as Settings
@@ -122,6 +133,15 @@ export function watch(f: () => void) {
 }
 export const useSettings = () => useSyncExternalStore(watch, settings)
 
+const DYED = [
+  "--accent",
+  "--button",
+  "--count",
+  "--play",
+  "--chosen",
+  "--out",
+  "--out-dim",
+]
 export function apply() {
   const root = document.documentElement
   const s = current
@@ -135,15 +155,25 @@ export function apply() {
   root.style.setProperty("--radius", s.radius + "px")
   if (s.accent) {
     root.style.setProperty("--accent", s.accent)
-    // Buttons with white words on them have the same colour, only deeper.
-    root.style.setProperty(
-      "--button",
-      `color-mix(in srgb, ${s.accent} 80%, #10142a)`,
-    )
-  } else {
-    root.style.removeProperty("--accent")
-    root.style.removeProperty("--button")
-  }
+    // What has white words on it has the same colour, only deeper.
+    const deep = (part: number) =>
+      `color-mix(in srgb, ${s.accent} ${part}%, #10142a)`
+    root.style.setProperty("--button", deep(80))
+    root.style.setProperty("--count", deep(88))
+    root.style.setProperty("--play", deep(90))
+    // Own messages and the open chat go along, except on black, which stays black.
+    const dark = s.theme === "telegram" || s.theme === "violet"
+    for (const name of ["--chosen", "--out"])
+      if (dark) root.style.setProperty(name, deep(62))
+      else root.style.removeProperty(name)
+    if (s.theme === "light") root.style.setProperty("--chosen", deep(84))
+    if (dark)
+      root.style.setProperty(
+        "--out-dim",
+        `color-mix(in srgb, ${s.accent} 28%, #fff)`,
+      )
+    else root.style.removeProperty("--out-dim")
+  } else for (const name of DYED) root.style.removeProperty(name)
 }
 export function start() {
   apply()

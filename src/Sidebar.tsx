@@ -57,13 +57,21 @@ function Sign({
   return children(name)
 }
 
+// Beside a tiny picture nobody has to be told that it is one.
+const words = (chat: Dialog) =>
+  clean(
+    chat.thumb
+      ? chat.preview.replace(/^(Фото|Видео|GIF) · /, "")
+      : chat.preview,
+  ) || "Нет сообщений"
+
 type Calls = {
   open: (id: number) => void
   menu: (id: number, at: Point) => void
   peek: (id: number) => void
 }
 // The height of a row in chat.css.
-const ROW = 64
+const ROW = 72
 const HOLD = 380
 const REST = 120
 // Drawn again only when something in this very chat changes.
@@ -145,12 +153,6 @@ const DialogRow = memo(function DialogRow({
       <span className="detail">
         <span className="row-line">
           <b dir="auto">
-            {chat.kind !== "user" && (
-              <Shape
-                name={chat.kind === "group" ? "users" : "horn"}
-                size={17}
-              />
-            )}
             <span>{clean(chat.title) || "Без имени"}</span>
             <Badge key={String(hover)} who={chat} still={!hover} size={17} />
             {chat.muted && !chat.saved && <Icon name="mute" size={14} />}
@@ -171,10 +173,13 @@ const DialogRow = memo(function DialogRow({
             <time>{stamp(chat.date)}</time>
           </span>
         </span>
-        <span className="row-line">
+        <span className="row-line last-words">
           <span dir="auto">
-            {chat.thumb > 0 && <Shot chat={chat} />}
-            {clean(chat.preview) || "Нет сообщений"}
+            {chat.by && <i>{clean(chat.by)}</i>}
+            <span>
+              {chat.thumb > 0 && <Shot chat={chat} />}
+              {words(chat)}
+            </span>
           </span>
           {chat.unread > 0 || chat.marked ? (
             <Sign row={here}>
@@ -185,7 +190,7 @@ const DialogRow = memo(function DialogRow({
               )}
             </Sign>
           ) : chat.pinned ? (
-            <Shape name="pin" size={17} />
+            <Shape name="pin" size={16} />
           ) : null}
         </span>
       </span>

@@ -153,6 +153,7 @@ export function Messenger({ network, logout, authError }: Props) {
       {data && selected ? (
         <div className="conversation">
           <Walls own={wall} />
+          <Walls own={wall} edge />
           <header className="chat-head">
             <span className="head-side">
               <button
