@@ -191,6 +191,12 @@ export function Viewer({ first }: { first: string }) {
     setCame(by > 0 ? " from-right" : " from-left")
     setAt(next.id)
   }
+  // A video that goes on in the corner of the screen, over all programs.
+  const [small, setSmall] = useState(false)
+  const dock = (size?: [number, number]) =>
+    void invoke("dock_viewer", { size: size?.map(Math.round) ?? null })
+      .then(() => setSmall(!!size))
+      .catch(() => {})
   // The next photos open the same way.
   const [full, setFull] = useState(() => settings().viewerFull)
   const [leaving, setLeaving] = useState(false)
@@ -219,6 +225,7 @@ export function Viewer({ first }: { first: string }) {
       const next = (e as CustomEvent<string>).detail
       const album = gallery()
       setLeaving(false)
+      setSmall(false)
       setError("")
       setMode("look")
       setCame("")
@@ -243,12 +250,13 @@ export function Viewer({ first }: { first: string }) {
   }, [mode === "edit"])
   const zoom = useRef<(by: number, at?: Point) => void>(undefined)
   const wheel = useRef({ sum: 0, time: 0 })
-  const live = useRef({ step, mode })
-  live.current = { step, mode }
+  const live = useRef({ step, mode, small })
+  live.current = { step, mode, small }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (mode !== "look" || document.querySelector("dialog[open]")) return
       if (e.key === "Escape") close()
+      if (small) return
       if (e.ctrlKey && e.code === "KeyC") copy()
       if (e.ctrlKey && e.code === "KeyS") save()
       if (e.ctrlKey && ["Equal", "NumpadAdd"].includes(e.code))
@@ -267,6 +275,7 @@ export function Viewer({ first }: { first: string }) {
     const turn = (e: WheelEvent) => {
       if (
         live.current.mode !== "look" ||
+        live.current.small ||
         document.querySelector("dialog[open]")
       )
         return
@@ -347,7 +356,8 @@ export function Viewer({ first }: { first: string }) {
     <main
       ref={frame}
       className={"viewer" + (leaving ? " leaving-view" : "")}
-      data-full={full || undefined}
+      data-full={(full && !small) || undefined}
+      data-small={small || undefined}
       data-told={shot?.caption ? "" : undefined}
       onPointerDown={(e) => {
         const on = (e.target as Element).closest(
@@ -358,7 +368,7 @@ export function Viewer({ first }: { first: string }) {
       }}
       onPointerMove={(e) => {
         const from = grip.current
-        if (!from || e.buttons !== 1 || full) return
+        if (!from || e.buttons !== 1 || (full && !small)) return
         // A photo that is enlarged is moved itself.
         if ((e.target as Element).closest("[data-zoomed]")) return
         if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) return
@@ -367,7 +377,8 @@ export function Viewer({ first }: { first: string }) {
       }}
       onContextMenu={(e) => {
         e.preventDefault()
-        if (ready && mode === "look") setMenu({ x: e.clientX, y: e.clientY })
+        if (ready && mode === "look" && !small)
+          setMenu({ x: e.clientX, y: e.clientY })
       }}
     >
       {mode === "edit" ? (
@@ -411,6 +422,8 @@ export function Viewer({ first }: { first: string }) {
               loop={file.kind === "gif"}
               full={full}
               expand={expand}
+              small={small}
+              dock={dock}
               close={close}
             />
           )}
@@ -661,6 +674,8 @@ function Film({
   loop,
   full,
   expand,
+  small,
+  dock,
   close,
 }: {
   src: string
@@ -669,6 +684,8 @@ function Film({
   loop: boolean
   full: boolean
   expand: () => void
+  small: boolean
+  dock: (size?: [number, number]) => void
   close: () => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
@@ -726,25 +743,13 @@ function Film({
       volume: v.volume,
     })
   }
-  // In a small window over everything. This one hides meanwhile, and comes back when the
-  // small one is asked to return; closed by its cross it takes this one with it.
-  async function apart() {
+  // In the corner of the screen it is about as large as in Telegram, whatever its shape.
+  function apart() {
     const v = video.current!
-    try {
-      await v.requestPictureInPicture()
-    } catch {
-      return
-    }
-    void invoke("stow_viewer", { on: true }).catch(() => {})
-    v.addEventListener(
-      "leavepictureinpicture",
-      () =>
-        setTimeout(() => {
-          if (v.paused) close()
-          else void invoke("stow_viewer", { on: false }).catch(() => {})
-        }, 120),
-      { once: true },
-    )
+    let [w, h] = [v.videoWidth || 16, v.videoHeight || 9]
+    if (quarter % 2) [w, h] = [h, w]
+    const k = Math.min(400 / w, 400 / h, Math.sqrt(90000 / (w * h)))
+    dock([Math.max(150, w * k), Math.max(110, h * k)])
   }
   if (failed)
     return (
@@ -780,100 +785,127 @@ function Film({
         onVolumeChange={sync}
         onError={() => setFailed(true)}
       />
-      <div className="controls" onPointerMove={wake}>
-        <div>
-          <span className="player-sound">
-            <button
-              className="flat"
-              aria-label={loud ? "Выключить звук" : "Включить звук"}
-              onClick={() => {
-                const v = video.current!
-                if (!v.muted && !v.volume) v.volume = 1
-                else v.muted = !v.muted
-              }}
-            >
-              <Icon name={loud ? "volume" : "mute"} size={20} />
-            </button>
-            <input
-              type="range"
-              aria-label="Громкость"
-              min={0}
-              max={1}
-              step={0.02}
-              value={loud}
-              style={{ "--at": loud * 100 + "%" } as React.CSSProperties}
-              onChange={(e) => {
-                const v = video.current!
-                v.volume = Number(e.target.value)
-                v.muted = false
-                change({ volume: v.volume })
-              }}
-            />
-          </span>
+      {small ? (
+        <div className="corner">
+          <button
+            className="flat"
+            title="Вернуть большое окно"
+            aria-label="Вернуть большое окно"
+            onClick={() => dock()}
+          >
+            <Icon name="apart" size={18} />
+          </button>
+          <button
+            className="flat"
+            title="Закрыть"
+            aria-label="Закрыть видео"
+            onClick={close}
+          >
+            <Icon name="close" size={18} />
+          </button>
           <button
             className="flat player-play"
             aria-label={state.playing ? "Пауза" : "Смотреть"}
             onClick={toggle}
           >
-            <Icon name={state.playing ? "pause" : "play"} size={30} />
+            <Icon name={state.playing ? "pause" : "play"} size={34} />
           </button>
-          <span>
+          <i style={{ width: part(state.time) + "%" }} />
+        </div>
+      ) : (
+        <div className="controls" onPointerMove={wake}>
+          <div>
+            <span className="player-sound">
+              <button
+                className="flat"
+                aria-label={loud ? "Выключить звук" : "Включить звук"}
+                onClick={() => {
+                  const v = video.current!
+                  if (!v.muted && !v.volume) v.volume = 1
+                  else v.muted = !v.muted
+                }}
+              >
+                <Icon name={loud ? "volume" : "mute"} size={20} />
+              </button>
+              <input
+                type="range"
+                aria-label="Громкость"
+                min={0}
+                max={1}
+                step={0.02}
+                value={loud}
+                style={{ "--at": loud * 100 + "%" } as React.CSSProperties}
+                onChange={(e) => {
+                  const v = video.current!
+                  v.volume = Number(e.target.value)
+                  v.muted = false
+                  change({ volume: v.volume })
+                }}
+              />
+            </span>
             <button
-              className="flat"
-              title={full ? "Обычный размер" : "На весь экран"}
-              aria-label={full ? "Свернуть видео" : "Развернуть видео"}
-              onClick={expand}
+              className="flat player-play"
+              aria-label={state.playing ? "Пауза" : "Смотреть"}
+              onClick={toggle}
             >
-              <Icon name="widen" size={20} />
+              <Icon name={state.playing ? "pause" : "play"} size={30} />
             </button>
-            {document.pictureInPictureEnabled && (
+            <span>
+              <button
+                className="flat"
+                title={full ? "Обычный размер" : "На весь экран"}
+                aria-label={full ? "Свернуть видео" : "Развернуть видео"}
+                onClick={expand}
+              >
+                <Icon name="widen" size={20} />
+              </button>
               <button
                 className="flat"
                 title="В маленьком окне поверх всех"
                 aria-label="В маленьком окне"
-                onClick={() => void apart()}
+                onClick={apart}
               >
                 <Icon name="apart" size={20} />
               </button>
-            )}
-            <button
-              className="flat"
-              title="Скорость"
-              aria-label="Скорость"
-              aria-haspopup="menu"
-              onClick={(e) => {
-                const box = e.currentTarget.getBoundingClientRect()
-                setMenu({ x: box.right - 250, y: box.top - 8 })
+              <button
+                className="flat"
+                title="Скорость"
+                aria-label="Скорость"
+                aria-haspopup="menu"
+                onClick={(e) => {
+                  const box = e.currentTarget.getBoundingClientRect()
+                  setMenu({ x: box.right - 250, y: box.top - 8 })
+                }}
+              >
+                <Icon name="gear" size={20} />
+                {speed !== 1 && <em>{String(speed).replace(".", ",")}×</em>}
+              </button>
+            </span>
+          </div>
+          <label>
+            <span>{clock(state.time)}</span>
+            <input
+              type="range"
+              aria-label="Перемотка"
+              min={0}
+              max={state.duration || 1}
+              step="any"
+              value={state.time}
+              style={
+                {
+                  "--at": part(state.time) + "%",
+                  "--come": part(state.come) + "%",
+                } as React.CSSProperties
+              }
+              onChange={(e) => {
+                video.current!.currentTime = Number(e.target.value)
+                sync()
               }}
-            >
-              <Icon name="gear" size={20} />
-              {speed !== 1 && <em>{String(speed).replace(".", ",")}×</em>}
-            </button>
-          </span>
+            />
+            <span>−{clock(state.duration - state.time)}</span>
+          </label>
         </div>
-        <label>
-          <span>{clock(state.time)}</span>
-          <input
-            type="range"
-            aria-label="Перемотка"
-            min={0}
-            max={state.duration || 1}
-            step="any"
-            value={state.time}
-            style={
-              {
-                "--at": part(state.time) + "%",
-                "--come": part(state.come) + "%",
-              } as React.CSSProperties
-            }
-            onChange={(e) => {
-              video.current!.currentTime = Number(e.target.value)
-              sync()
-            }}
-          />
-          <span>−{clock(state.duration - state.time)}</span>
-        </label>
-      </div>
+      )}
       {menu && (
         <Menu
           title="Скорость"

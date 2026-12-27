@@ -185,6 +185,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (cmd === "wallpaper") return true
           if (cmd === "save_picture") return true
           if (cmd === "expand_viewer") return (window.wide = !window.wide)
+          if (cmd === "dock_viewer") return
           if (cmd === "release") return window.release ?? null
           if (cmd === "fetch_release") {
             const tell = window.callbacks[o.progress.id]

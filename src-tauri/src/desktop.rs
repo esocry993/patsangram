@@ -141,7 +141,7 @@ pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Re
     }
     if let Some(w) = app.get_webview_window("viewer") {
         let _ = w.set_content_protected(secret);
-        let _ = w.show();
+        let _ = undock(&w);
         w.eval(format!(
             "window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
         ))
@@ -149,6 +149,7 @@ pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Re
         let _ = w.unminimize();
         return w.set_focus().map_err(|_| ());
     }
+    DOCKED.lock().unwrap().take();
     let window = WebviewWindowBuilder::new(
         &app,
         "viewer",
@@ -162,7 +163,7 @@ pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Re
     .background_color(tauri::window::Color(0, 0, 0, 0))
     // Known before the first drawing, so that nothing dark flashes.
     .initialization_script("document.documentElement.dataset.view = ''")
-    .min_inner_size(360.0, 300.0)
+    .min_inner_size(SMALLEST.width, SMALLEST.height)
     .theme(Some(tauri::Theme::Dark))
     .enable_clipboard_access();
     // Large, in the middle of the screen where the program is.
@@ -223,17 +224,68 @@ pub async fn drag_viewer(window: WebviewWindow) -> Result<(), ()> {
     }
     window.start_dragging().map_err(|_| ())
 }
-// While a video plays in its small window, this one is out of the way.
+// Where the window was before its video went into the corner.
+struct Place {
+    at: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+    full: bool,
+}
+static DOCKED: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
+const SMALLEST: tauri::LogicalSize<f64> = tauri::LogicalSize::new(360.0, 300.0);
+
+fn dock(window: &WebviewWindow, size: (f64, f64)) -> tauri::Result<()> {
+    let full = window.is_fullscreen()?;
+    let screen = window
+        .current_monitor()?
+        .ok_or(tauri::Error::WindowNotFound)?;
+    if full {
+        window.set_fullscreen(false)?;
+    }
+    let place = Place {
+        at: window.outer_position()?,
+        size: window.inner_size()?,
+        full,
+    };
+    DOCKED.lock().unwrap().get_or_insert(place);
+    let k = screen.scale_factor();
+    let work = screen.work_area();
+    let (w, h) = ((size.0 * k) as u32, (size.1 * k) as u32);
+    let gap = (18.0 * k) as i32;
+    window.set_min_size(None::<tauri::LogicalSize<f64>>)?;
+    window.set_size(tauri::PhysicalSize::new(w, h))?;
+    window.set_position(tauri::PhysicalPosition::new(
+        work.position.x + work.size.width as i32 - w as i32 - gap,
+        work.position.y + work.size.height as i32 - h as i32 - gap,
+    ))?;
+    window.set_always_on_top(true)
+}
+fn undock(window: &WebviewWindow) -> tauri::Result<()> {
+    let Some(place) = DOCKED.lock().unwrap().take() else {
+        return Ok(());
+    };
+    window.set_always_on_top(false)?;
+    window.set_position(place.at)?;
+    window.set_size(place.size)?;
+    window.set_min_size(Some(SMALLEST))?;
+    if place.full {
+        window.set_fullscreen(true)?;
+    }
+    Ok(())
+}
+// A video goes on in the corner of the screen, over all programs, or comes back from there.
 #[tauri::command]
-pub async fn stow_viewer(window: WebviewWindow, on: bool) -> Result<(), ()> {
+pub async fn dock_viewer(window: WebviewWindow, size: Option<(f64, f64)>) -> Result<(), ()> {
     if window.label() != "viewer" {
         return Err(());
     }
-    if on {
-        return window.hide().map_err(|_| ());
+    match size {
+        Some((w, h)) if (100.0..=800.0).contains(&w) && (100.0..=800.0).contains(&h) => {
+            dock(&window, (w, h))
+        }
+        Some(_) => return Err(()),
+        None => undock(&window),
     }
-    window.show().map_err(|_| ())?;
-    window.set_focus().map_err(|_| ())
+    .map_err(|_| ())
 }
 #[tauri::command]
 pub async fn close_viewer(window: WebviewWindow) -> Result<(), ()> {
