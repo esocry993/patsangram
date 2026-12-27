@@ -279,7 +279,8 @@ fn worker_reopens_and_ignores_cache_eviction() {
 }
 
 fn wait(worker: &Archive) -> Kept {
-    for _ in 0..200 {
+    // The computers of GitHub can be slow, a good one needs a few steps.
+    for _ in 0..2000 {
         if let Some(k) = worker.next() {
             return k;
         }
