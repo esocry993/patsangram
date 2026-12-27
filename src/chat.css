@@ -3437,7 +3437,7 @@ input[role="switch"]:disabled {
 .accents {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
   padding: 4px 6px 8px;
 }
 .accents button {
