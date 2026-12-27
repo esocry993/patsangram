@@ -43,10 +43,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: rustup target add x86_64-pc-windows-gnu
+      # The whole of it is built with MinGW, as the program itself: the resources too.
+      - run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+      - run: rustup default stable-x86_64-pc-windows-gnu
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - run: cargo test --locked --target x86_64-pc-windows-gnu --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
   # The program is started in the simulator on invented chats. The pictures stay in the run.
   iphone:

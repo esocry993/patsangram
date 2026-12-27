@@ -136,7 +136,7 @@ const scenarios = {
     await select(box, 4, 4)
     await click(p, "Эмодзи и стикеры")
     await p.getByTitle("Мои эмодзи").click()
-    await p.locator(".stickers button:enabled").first().click()
+    await p.locator('[data-pack="91"] .stickers button').first().click()
     await p.waitForFunction(() => document.querySelector("textarea").value === "жир 🙂")
     await box.focus()
     await p.keyboard.press("Control+z")
