@@ -1,14 +1,18 @@
 // New versions from GitHub Releases. Only a build made by GitHub Actions knows its
 // repository, so a build of one's own never asks anybody. The request carries nothing
 // about the user: it is the same for everybody.
-use crate::{update, web};
+#[cfg(desktop)]
+use crate::update;
+use crate::web;
 use serde::Serialize;
 use serde_json::Value;
+#[cfg(desktop)]
 use sha2::{Digest, Sha256};
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+#[cfg(desktop)]
 use tauri::ipc::Channel;
 
 const REPO: Option<&str> = option_env!("UPDATE_REPO");
@@ -19,7 +23,7 @@ pub struct Release {
     version: String,
     notes: String,
     size: u64,
-    #[serde(skip)]
+    // On the phone it is given to AltStore, which installs the program.
     path: String,
     #[serde(skip)]
     sum: String,
@@ -34,7 +38,11 @@ fn number(version: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(found)
 }
 fn file(version: &str) -> String {
-    format!("Patsangram-{version}-windows-x64.zip")
+    if cfg!(mobile) {
+        format!("Patsangram-{version}.ipa")
+    } else {
+        format!("Patsangram-{version}-windows-x64.zip")
+    }
 }
 // What the answer of GitHub offers, if it is newer than this program.
 fn newer(answer: &Value, repo: &str, current: &str) -> Option<Release> {
@@ -119,6 +127,7 @@ pub async fn release() -> Result<Option<Release>, ()> {
         .map_err(|_| ())?
 }
 
+#[cfg(desktop)]
 // Downloads the new version, compares its sum and leaves it where update.rs finds it.
 #[tauri::command]
 pub async fn fetch_release(progress: Channel<u8>) -> Result<(), &'static str> {
@@ -161,6 +170,7 @@ pub async fn fetch_release(progress: Channel<u8>) -> Result<(), &'static str> {
     .map_err(|_| "network")?
 }
 
+#[cfg(desktop)]
 // Reads a plain ZIP: stored or deflated files, no ZIP64, no passwords.
 fn unpack(zip: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
     let two = |at: usize| Some(u16::from_le_bytes(zip.get(at..at + 2)?.try_into().ok()?) as usize);

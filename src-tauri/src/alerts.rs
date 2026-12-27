@@ -2,20 +2,27 @@ use crate::dialogs::{kind, list, num};
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
+    time::{SystemTime, UNIX_EPOCH},
+};
+#[cfg(desktop)]
+use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(desktop)]
 use tauri::{AppHandle, Manager};
+#[cfg(desktop)]
 use tauri_plugin_notification::NotificationExt;
 
+#[cfg(desktop)]
 pub struct Preferences {
     disabled: PathBuf,
     enabled: Arc<AtomicBool>,
 }
+#[cfg(desktop)]
 #[tauri::command]
 pub fn alerts(state: tauri::State<'_, Preferences>, enabled: Option<bool>) -> Result<bool, ()> {
     if let Some(value) = enabled {
@@ -32,6 +39,7 @@ pub fn alerts(state: tauri::State<'_, Preferences>, enabled: Option<bool>) -> Re
     }
     Ok(state.enabled.load(Ordering::Acquire))
 }
+#[cfg(desktop)]
 pub fn setup(app: &AppHandle, dir: PathBuf) -> Listener {
     let disabled = dir.join("notifications.off");
     let enabled = Arc::new(AtomicBool::new(!disabled.exists()));

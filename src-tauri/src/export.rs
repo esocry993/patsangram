@@ -43,9 +43,21 @@ pub struct Started {
 }
 #[tauri::command]
 pub async fn export_start(
+    app: tauri::AppHandle,
     exports: tauri::State<'_, Exports>,
     name: String,
 ) -> Result<Option<Started>, ()> {
+    // The program Files shows this folder under "On My iPhone".
+    #[cfg(mobile)]
+    let path = {
+        use tauri::Manager;
+        let parent = app.path().document_dir().map_err(|_| ())?;
+        std::fs::create_dir_all(&parent).map_err(|_| ())?;
+        Some(create(&parent, &name).ok_or(())?)
+    };
+    #[cfg(desktop)]
+    drop(app);
+    #[cfg(desktop)]
     let path = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
             .set_title("Куда сохранить историю")

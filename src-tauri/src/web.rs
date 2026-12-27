@@ -105,6 +105,33 @@ pub fn send(ask: &Ask, part: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
     }
 }
 #[cfg(not(windows))]
-pub fn send(_: &Ask, _: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
-    None
+pub fn send(ask: &Ask, part: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
+    use std::{io::Read, time::Duration};
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .http_status_as_error(false)
+        .max_redirects(if ask.follow { 5 } else { 0 })
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .user_agent("Patsangram")
+        .build()
+        .into();
+    let mut request = ureq::http::Request::builder()
+        .method(ask.method)
+        .uri(format!("https://{}{}", ask.host, ask.path));
+    for line in ask.headers.lines().filter(|l| !l.is_empty()) {
+        let (name, value) = line.split_once(':')?;
+        request = request.header(name.trim(), value.trim());
+    }
+    let mut answer = agent.run(request.body(ask.body).ok()?).ok()?;
+    let status = answer.status().as_u16().into();
+    let mut reader = answer.body_mut().as_reader();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        match reader.read(&mut buffer).ok()? {
+            0 => return Some(status),
+            n if !part(&buffer[..n]) => return None,
+            _ => {}
+        }
+    }
 }

@@ -22,6 +22,11 @@ use tokio::sync::oneshot;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Command {
+    #[cfg(mobile)]
+    #[serde(skip)]
+    Awake {
+        on: bool,
+    },
     #[serde(skip)]
     Search {
         query: crate::search::Query,
@@ -296,6 +301,7 @@ pub struct Inbox {
     shelf: Arc<HashMap<String, Attachment>>,
 }
 impl Inbox {
+    #[cfg(desktop)]
     pub fn calling(&self) -> bool {
         self.call.is_some()
     }
@@ -652,6 +658,16 @@ impl Model {
                 if let Some(q) = self.dialogs.page() {
                     send(q);
                     self.dirty = true
+                }
+            }
+            #[cfg(mobile)]
+            Command::Awake { on } => {
+                send(
+                    json!({"@type":"setOption","name":"online","value":{"@type":"optionValueBoolean","value":on}}),
+                );
+                if on {
+                    // Every connection is opened again: the old ones have not survived.
+                    send(json!({"@type":"setNetworkType","type":{"@type":"networkTypeOther"}}));
                 }
             }
             Command::Stowed => {

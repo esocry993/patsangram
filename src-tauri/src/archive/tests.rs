@@ -388,7 +388,7 @@ fn first_version_of_the_archive_is_upgraded() {
             .await
             .unwrap();
         let mut old = br#"{"title":"Test","sender":"\u0412\u044b","text":"old text"}"#.to_vec();
-        let sealed = dpapi(&mut old, true).unwrap().to_vec();
+        let sealed = protect(&mut old, true).unwrap().to_vec();
         sqlx::query("INSERT INTO messages VALUES(42,9,80,81,82,1)")
             .execute(&mut c)
             .await

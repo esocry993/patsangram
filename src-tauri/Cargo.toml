@@ -8,16 +8,13 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 sha2 = "0.11"
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-notification = "2"
+tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-libloading = "0.8"
 base64 = "0.22"
 getrandom = "0.3"
 tracing = "0.1"
 tokio = { version = "1", features = ["sync","rt","time"] }
-rfd = { version = "0.15", default-features = false }
 tempfile = "3"
 imagesize = "0.14"
 miniz_oxide = { version = "0.8", features = ["with-alloc"] }
@@ -25,11 +22,31 @@ mp4 = "0.14"
 sqlx = { version = "0.8", default-features = false, features = ["sqlite","runtime-tokio"] }
 zeroize = "1"
 
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
+libloading = "0.8"
+
 [target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false }
 # The same bindings that Tauri itself is built with, see desktop::thrift.
 webview2-com = "0.39"
 windows-core = "0.62"
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_Networking_WinHttp","Win32_Security","Win32_System_Threading","Win32_System_Registry","Win32_UI_WindowsAndMessaging"] }
+
+# What Windows does itself: requests over HTTPS and sealing of the saved texts.
+[target.'cfg(not(windows))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+chacha20poly1305 = "0.10"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+security-framework = { version = "3", default-features = false }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString","NSURL","NSArray","NSDictionary","NSValue"] }
+objc2-ui-kit = { version = "0.3", features = ["UIApplication","UIActivityViewController","UIViewController","UIWindow","UIWindowScene","UIScene","UIResponder","UIView","UIPopoverPresentationController","UIPresentationController","UIImpactFeedbackGenerator","UIFeedbackGenerator","UINotificationFeedbackGenerator","UIOpenURLContext","block2"] }
+
+[target.'cfg(not(any(windows, target_os = "ios")))'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
 
 [profile.dev]
 debug = 0

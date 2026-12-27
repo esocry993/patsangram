@@ -1,4 +1,4 @@
-use crate::{dialogs::*, dispatcher::Service, messages::Command, session::dpapi};
+use crate::{dialogs::*, dispatcher::Service, messages::Command, session::protect};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
@@ -480,10 +480,10 @@ fn invalid() -> sqlx::Error {
 }
 fn seal(content: &Content) -> DbResult<Vec<u8>> {
     let mut clear = Zeroizing::new(serde_json::to_vec(content).map_err(|_| invalid())?);
-    Ok(dpapi(&mut clear, true).map_err(|_| invalid())?.to_vec())
+    Ok(protect(&mut clear, true).map_err(|_| invalid())?.to_vec())
 }
 fn open_content(mut bytes: Vec<u8>) -> DbResult<Content> {
-    let clear = dpapi(&mut bytes, false).map_err(|_| invalid())?;
+    let clear = protect(&mut bytes, false).map_err(|_| invalid())?;
     serde_json::from_slice(&clear).map_err(|_| invalid())
 }
 struct Store {

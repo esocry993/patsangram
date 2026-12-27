@@ -366,19 +366,36 @@ pub fn copy_to(source: &Path, destination: &Path) -> std::io::Result<()> {
 #[tauri::command]
 pub async fn save_attachment(app: tauri::AppHandle, key: String) -> Result<bool, ()> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (a, _) = resolve(&app, &key).ok_or(())?;
-        let Some(target) = rfd::FileDialog::new().set_file_name(a.name).save_file() else {
-            return Ok(false);
-        };
-        let (_, source) = resolve(&app, &key).ok_or(())?;
-        if target.canonicalize().ok().as_ref() == Some(&source) {
-            return Err(());
+        #[cfg(mobile)]
+        {
+            // A copy with the right name, the sheet of the system saves it where the user wants.
+            let (a, source) = resolve(&app, &key).ok_or(())?;
+            let dir = std::env::temp_dir().join("share");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).map_err(|_| ())?;
+            let target = dir.join(filename(&a.name, "file"));
+            copy_to(&source, &target).map_err(|_| ())?;
+            crate::desktop::share(&app, target)?;
+            Ok(true)
         }
-        copy_to(&source, &target).map_err(|_| ())?;
-        Ok(true)
+        #[cfg(desktop)]
+        save_as(&app, &key)
     })
     .await
     .map_err(|_| ())?
+}
+#[cfg(desktop)]
+fn save_as(app: &tauri::AppHandle, key: &str) -> Result<bool, ()> {
+    let (a, _) = resolve(app, key).ok_or(())?;
+    let Some(target) = rfd::FileDialog::new().set_file_name(a.name).save_file() else {
+        return Ok(false);
+    };
+    let (_, source) = resolve(app, key).ok_or(())?;
+    if target.canonicalize().ok().as_ref() == Some(&source) {
+        return Err(());
+    }
+    copy_to(&source, &target).map_err(|_| ())?;
+    Ok(true)
 }
 
 const CHUNK: u64 = 2 * 1024 * 1024;

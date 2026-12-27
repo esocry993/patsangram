@@ -137,6 +137,7 @@ async fn enqueue(service: &Service, cmd: Command) -> Result<(), &'static str> {
         .map_err(|_| "closed")?;
     rx.await.map_err(|_| "closed")?
 }
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn choose_file(
     service: tauri::State<'_, Service>,
@@ -175,15 +176,18 @@ pub async fn paste_file(
     chat: i64,
     name: String,
     data: String,
+    // As it is, even when it is a photo.
+    plain: Option<bool>,
 ) -> Result<Selection, &'static str> {
-    let upload = tauri::async_runtime::spawn_blocking(move || pasted(&name, &data))
+    let plain = plain == Some(true);
+    let upload = tauri::async_runtime::spawn_blocking(move || pasted(&name, &data, plain))
         .await
         .map_err(|_| "file")??;
     let info = upload.info.clone();
     enqueue(&service, Command::Stage { chat, upload }).await?;
     Ok(info)
 }
-fn pasted(name: &str, data: &str) -> Result<Upload, &'static str> {
+fn pasted(name: &str, data: &str, plain: bool) -> Result<Upload, &'static str> {
     use std::io::Write;
     if data.len() > 70_000_000 {
         return Err("file");
@@ -204,9 +208,14 @@ fn pasted(name: &str, data: &str) -> Result<Upload, &'static str> {
     f.write_all(&bytes).map_err(|_| "file")?;
     f.as_file().sync_all().map_err(|_| "file")?;
     let path = f.path().to_owned();
-    let mut upload = Upload::prepare(path.clone(), Format::Photo)
-        .or_else(|_| Upload::prepare(path.clone(), Format::Video))
-        .or_else(|_| Upload::prepare(path, Format::File))?;
+    let as_kind = |format| Upload::prepare(path.clone(), format);
+    let mut upload = if plain {
+        as_kind(Format::File)?
+    } else {
+        as_kind(Format::Photo)
+            .or_else(|_| as_kind(Format::Video))
+            .or_else(|_| as_kind(Format::File))?
+    };
     upload.info.name = name;
     upload.pasted = Some(f);
     Ok(upload)

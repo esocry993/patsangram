@@ -17,6 +17,13 @@ export default defineConfig({
     { name: "app-name", transformIndexHtml: (html) => html.replace("%APP_NAME%", name) },
   ],
   define: { __APP_NAME__: JSON.stringify(name) },
-  resolve: { alias: { "@emoji": local("emoji.ttf") || at("src/assets/emoji.ttf") } },
+  resolve: {
+    alias: {
+      // The iPhone draws emoji itself, the font would only make the program heavier.
+      "@emoji": process.env.PHONE
+        ? at("src-tauri/icons/mark.svg")
+        : local("emoji.ttf") || at("src/assets/emoji.ttf"),
+    },
+  },
   publicDir: "src-tauri/icons",
 })
