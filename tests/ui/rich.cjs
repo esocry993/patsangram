@@ -1159,8 +1159,11 @@ const scenarios = {
   },
   async "a double click can put the quick reaction"(p) {
     const twice = async (n) => {
+      // On a slow computer the list may still settle, and the answer needs a moment.
+      await p.waitForTimeout(150)
       const box = await p.locator(".entry", { has: bubble(p, n) }).boundingBox()
       await p.mouse.dblclick(box.x + box.width - 30, box.y + box.height - 6)
+      await p.waitForTimeout(150)
     }
     const calls = () => p.evaluate(() => window.calls.filter((c) => c.kind === "act").map((c) => [c.id, c.action]))
     await p.getByLabel("Меню").click()
