@@ -72,6 +72,8 @@ function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
     const sizes = new ResizeObserver(measure)
     const follow = () => {
       sizes.disconnect()
+      // The list itself: a smaller window, or the keyboard of a phone.
+      sizes.observe(list)
       for (const part of chat.children)
         if (part !== list && !part.classList.contains("wall"))
           sizes.observe(part)
