@@ -146,22 +146,59 @@ pub async fn viewer(app: AppHandle, key: String) -> Result<(), ()> {
         let _ = w.unminimize();
         return w.set_focus().map_err(|_| ());
     }
-    WebviewWindowBuilder::new(
+    let window = WebviewWindowBuilder::new(
         &app,
         "viewer",
         WebviewUrl::App(format!("index.html#view={key}").into()),
     )
-    .title("Просмотр")
-    .inner_size(1000.0, 720.0)
+    // Only the taskbar shows it: the window has no frame, everything is drawn by the page.
+    .title(NAME)
+    .decorations(false)
+    .shadow(false)
+    .transparent(true)
+    .background_color(tauri::window::Color(0, 0, 0, 0))
+    // Known before the first drawing, so that nothing dark flashes.
+    .initialization_script("document.documentElement.dataset.view = ''")
     .min_inner_size(360.0, 300.0)
-    // No white flash before the page is ready.
-    .background_color(tauri::window::Color(11, 13, 16, 255))
     .theme(Some(tauri::Theme::Dark))
-    .enable_clipboard_access()
-    .center()
+    .enable_clipboard_access();
+    // Large, in the middle of the screen where the program is.
+    let screen = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten());
+    match screen {
+        Some(m) => {
+            let size = m.size().to_logical::<f64>(m.scale_factor());
+            let at = m.position().to_logical::<f64>(m.scale_factor());
+            let (w, h) = (size.width * 0.8, size.height * 0.82);
+            window.inner_size(w, h).position(
+                at.x + (size.width - w) / 2.0,
+                at.y + (size.height - h) / 2.0,
+            )
+        }
+        None => window.inner_size(1000.0, 720.0).center(),
+    }
     .build()
     .map(|_| ())
     .map_err(|_| ())
+}
+// Returns whether the window takes the whole screen now.
+#[tauri::command]
+pub async fn expand_viewer(window: WebviewWindow) -> Result<bool, ()> {
+    if window.label() != "viewer" {
+        return Err(());
+    }
+    let full = !window.is_fullscreen().map_err(|_| ())?;
+    window.set_fullscreen(full).map_err(|_| ())?;
+    Ok(full)
+}
+// Without a frame the window is moved by the place around the picture.
+#[tauri::command]
+pub async fn drag_viewer(window: WebviewWindow) -> Result<(), ()> {
+    if window.label() != "viewer" || window.is_fullscreen().unwrap_or(true) {
+        return Err(());
+    }
+    window.start_dragging().map_err(|_| ())
 }
 #[tauri::command]
 pub async fn close_viewer(window: WebviewWindow) -> Result<(), ()> {

@@ -121,6 +121,8 @@ fn main() {
             desktop::summon,
             desktop::viewer,
             desktop::close_viewer,
+            desktop::expand_viewer,
+            desktop::drag_viewer,
             desktop::wallpaper,
             export::export_start,
             export::export_text,

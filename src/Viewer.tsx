@@ -4,6 +4,7 @@ import { gallery, type Shot } from "./gallery"
 import { command, useInbox, type Message } from "./inbox"
 import { source } from "./Media"
 import { Menu } from "./Menu"
+import { still } from "./motion"
 import { copyImage, inspect } from "./native"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
@@ -86,9 +87,26 @@ export function Viewer({ first }: { first: string }) {
     setError("")
     setKey(next.attachment!.key)
   }
-  const close = () => void invoke("close_viewer").catch(() => {})
+  const [full, setFull] = useState(false)
+  const [leaving, setLeaving] = useState(false)
+  const close = () => {
+    if (leaving) return
+    setLeaving(true)
+    // The window fades away and only then is closed.
+    setTimeout(
+      () => void invoke("close_viewer").catch(() => setLeaving(false)),
+      still() ? 0 : 110,
+    )
+  }
+  const expand = () =>
+    void invoke<boolean>("expand_viewer")
+      .then(setFull)
+      .catch(() => {})
+  // A press beside the picture closes the window, a pull moves it.
+  const grip = useRef<{ x: number; y: number }>(undefined)
   useEffect(() => {
     const show = (e: Event) => {
+      setLeaving(false)
       setShots(gallery())
       setKey((e as CustomEvent<string>).detail)
     }
@@ -98,7 +116,7 @@ export function Viewer({ first }: { first: string }) {
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return
-      if (e.key === "Escape") close()
+      if (e.key === "Escape") full ? expand() : close()
       if (e.ctrlKey && e.code === "KeyC") copy()
       if (e.key === "ArrowLeft") step(-1)
       if (e.key === "ArrowRight") step(1)
@@ -119,20 +137,35 @@ export function Viewer({ first }: { first: string }) {
   }
   return (
     <main
-      className="viewer"
+      className={"viewer" + (leaving ? " leaving-view" : "")}
+      data-full={full || undefined}
+      onPointerDown={(e) => {
+        const on = (e.target as Element).closest("button, input, footer")
+        grip.current =
+          e.button || on ? undefined : { x: e.clientX, y: e.clientY }
+      }}
+      onPointerMove={(e) => {
+        const from = grip.current
+        if (!from || e.buttons !== 1 || full) return
+        // A photo that is enlarged is moved itself.
+        if ((e.target as Element).closest("[data-zoomed]")) return
+        if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) return
+        grip.current = undefined
+        void invoke("drag_viewer").catch(() => {})
+      }}
       onContextMenu={(e) => {
         e.preventDefault()
         if (ready) setMenu({ x: e.clientX, y: e.clientY })
       }}
     >
       {!file || !ready ? (
-        <div className="viewer-wait">
+        <div className="viewer-wait" onClick={close}>
           {file ? <Ring value={file.progress ?? 0} size={48} /> : "Загрузка…"}
         </div>
       ) : file.kind === "photo" ? (
         <Photo key={key} src={src} close={close} />
       ) : (
-        <Film key={key} src={src} loop={file.kind === "gif"} />
+        <Film key={key} src={src} loop={file.kind === "gif"} close={close} />
       )}
       {index > 0 && (
         <button
@@ -178,6 +211,14 @@ export function Viewer({ first }: { first: string }) {
           <Icon name="close" />
         </button>
       </header>
+      <button
+        className="flat expand"
+        title={full ? "Обычный размер" : "На весь экран"}
+        aria-label={full ? "Обычный размер" : "На весь экран"}
+        onClick={expand}
+      >
+        <Icon name={full ? "shrink" : "expand"} />
+      </button>
       {menu && (
         <Menu
           title="Просмотр"
@@ -211,6 +252,7 @@ function Photo({ src, close }: { src: string; close: () => void }) {
   return (
     <div
       className="stage"
+      data-zoomed={scale > 1 || undefined}
       onWheel={(e) =>
         move((v) => {
           const next = Math.min(
@@ -240,7 +282,15 @@ function Photo({ src, close }: { src: string; close: () => void }) {
   )
 }
 
-function Film({ src, loop }: { src: string; loop: boolean }) {
+function Film({
+  src,
+  loop,
+  close,
+}: {
+  src: string
+  loop: boolean
+  close: () => void
+}) {
   const video = useRef<HTMLVideoElement>(null)
   const [state, set] = useState({
     time: 0,
@@ -281,7 +331,10 @@ function Film({ src, loop }: { src: string; loop: boolean }) {
       </div>
     )
   return (
-    <div className="stage film">
+    <div
+      className="stage film"
+      onClick={(e) => e.target === e.currentTarget && close()}
+    >
       <video
         ref={video}
         src={src}
@@ -325,19 +378,6 @@ function Film({ src, loop }: { src: string; loop: boolean }) {
           onClick={() => (video.current!.muted = !state.muted)}
         >
           <Icon name={state.muted ? "mute" : "volume"} />
-        </button>
-        <button
-          className="flat"
-          aria-label="Во весь экран"
-          onClick={() =>
-            void (
-              document.fullscreenElement
-                ? document.exitFullscreen()
-                : document.documentElement.requestFullscreen()
-            ).catch(() => {})
-          }
-        >
-          <Icon name="expand" />
         </button>
       </div>
     </div>
