@@ -54,7 +54,8 @@ jobs:
   iphone:
     name: iPhone в симуляторе
     if: github.ref_name == 'ios' || github.base_ref == 'ios'
-    runs-on: macos-26
+    # The machines with Apple processors are often all taken, then a job waits for nothing.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
