@@ -1738,12 +1738,42 @@ const scenarios = {
     let facts = await sheet(p).locator(".traits").innerText()
     for (const x of ["Владелец", "Тест", "От кого", "Аня", "Подарен", "Цена", "50", "3 из 1"]) assert.ok(facts.includes(x), x + "\n" + facts)
     assert.ok((await sheet(p).innerText()).includes("видны только вам"))
+    assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 2)
+    if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift1.png" })
     await p.keyboard.press("Escape")
-    await cards.nth(1).click()
+    await sheet(p).waitFor()
+    // The card grows out of the pressed gift without a single jump.
+    const run = await p.evaluate(async () => {
+      document.documentElement.removeAttribute("data-still")
+      const tile = document.querySelectorAll("dialog .gifts > button")[1]
+      const from = tile.querySelector(".gift-art").getBoundingClientRect()
+      const list = []
+      let card
+      tile.click()
+      for (let i = 0, start = performance.now(); performance.now() - start < 1100; i++) {
+        await new Promise(requestAnimationFrame)
+        card ??= document.querySelector(".gift-card")
+        if (!card) continue
+        const art = card.querySelector(".gift-figure").getBoundingClientRect()
+        const box = card.getBoundingClientRect()
+        list.push({ x: art.x + art.width / 2, y: art.y + art.height / 2, side: art.width, height: box.height, drawn: !!card.querySelector(".gift-figure canvas") })
+      }
+      document.documentElement.setAttribute("data-still", "")
+      return { from: { x: from.x + from.width / 2, y: from.y + from.height / 2, side: from.width }, list }
+    })
+    const [early, end] = [run.list[0], run.list.at(-1)]
+    assert.ok(Math.abs(early.x - run.from.x) < 40 && Math.abs(early.y - run.from.y) < 40, JSON.stringify([run.from, early]))
+    assert.ok(early.side < 90 && Math.abs(end.side - 130) < 1, JSON.stringify([early, end]))
+    assert.ok(run.list.every((s, i) => s.drawn && (!i || s.side >= run.list[i - 1].side - 0.5)))
+    // What Telegram counts comes later and opens its rows softly.
+    const steps = run.list.map((s) => Math.round(s.height)).filter((h, i, all) => h !== all[i - 1])
+    assert.ok(steps.length > 6 && steps.every((h, i) => !i || h - steps[i - 1] < 90), steps.join())
     await sheet(p).getByText("Оценка").waitFor()
+    // The owner and the giver have faces.
+    assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 1)
     facts = await sheet(p).innerText()
     for (const x of ["Космос", "1,5%", "Выпущено", "Куплен", "Перепродан", "Впервые подарен", "Держи"]) assert.ok(facts.includes(x), x + "\n" + facts)
-    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/gift.png" })
+    if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift.png" })
     // The giver opens like any other person.
     await sheet(p).getByRole("button", { name: "Иван" }).click()
     await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()
