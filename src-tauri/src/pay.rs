@@ -172,97 +172,24 @@ pub async fn card_token(provider: Provider, card: Card) -> Result<String, &'stat
     .map_err(|_| "network")?
 }
 
-#[cfg(windows)]
+// The certificate is checked, and a redirect is refused: it would carry the card elsewhere.
 fn post(r: &Request) -> Option<(u32, Vec<u8>)> {
-    use std::ptr::{null, null_mut};
-    use windows_sys::Win32::Networking::WinHttp::*;
-    struct Handle(*mut core::ffi::c_void);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            unsafe { WinHttpCloseHandle(self.0) };
-        }
-    }
-    let open = |h: *mut core::ffi::c_void| (!h.is_null()).then_some(Handle(h));
-    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
-    let length = u32::try_from(r.body.len()).ok()?;
-    // The certificate is checked by Windows, and a redirect would carry the card elsewhere.
-    unsafe {
-        let session = open(WinHttpOpen(
-            wide("Rustgram").as_ptr(),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            null(),
-            null(),
-            0,
-        ))?;
-        WinHttpSetTimeouts(session.0, 15_000, 15_000, 30_000, 60_000);
-        let connection = open(WinHttpConnect(session.0, wide(&r.host).as_ptr(), 443, 0))?;
-        let request = open(WinHttpOpenRequest(
-            connection.0,
-            wide("POST").as_ptr(),
-            wide(&r.path).as_ptr(),
-            null(),
-            null(),
-            null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
-        let set = WinHttpSetOption(
-            request.0,
-            WINHTTP_OPTION_REDIRECT_POLICY,
-            (&raw const never).cast(),
-            4,
-        );
-        let headers = wide(&r.headers);
-        if set == 0
-            || WinHttpSendRequest(
-                request.0,
-                headers.as_ptr(),
-                u32::MAX,
-                r.body.as_ptr().cast(),
-                length,
-                length,
-                0,
-            ) == 0
-            || WinHttpReceiveResponse(request.0, null_mut()) == 0
-        {
-            return None;
-        }
-        let (mut status, mut size) = (0u32, 4u32);
-        if WinHttpQueryHeaders(
-            request.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            null(),
-            (&raw mut status).cast(),
-            &mut size,
-            null_mut(),
-        ) == 0
-        {
-            return None;
-        }
-        let mut body = vec![];
-        let mut part = [0u8; 8192];
-        loop {
-            let mut read = 0;
-            if WinHttpReadData(
-                request.0,
-                part.as_mut_ptr().cast(),
-                part.len() as u32,
-                &mut read,
-            ) == 0
-                || body.len() > 256 * 1024
-            {
-                return None;
-            }
-            if read == 0 {
-                return Some((status, body));
-            }
-            body.extend_from_slice(&part[..read as usize]);
-        }
-    }
-}
-#[cfg(not(windows))]
-fn post(_: &Request) -> Option<(u32, Vec<u8>)> {
-    None
+    let mut body = vec![];
+    let status = crate::web::send(
+        &crate::web::Ask {
+            method: "POST",
+            host: &r.host,
+            path: &r.path,
+            headers: &r.headers,
+            body: &r.body,
+            follow: false,
+        },
+        &mut |part| {
+            body.extend_from_slice(part);
+            body.len() <= 256 * 1024
+        },
+    )?;
+    Some((status, body))
 }
 
 // How the page of a payment system or of a bank ended.

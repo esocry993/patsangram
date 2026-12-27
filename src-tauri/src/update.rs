@@ -1,11 +1,11 @@
 // A new version waits in the folder "update" beside the program until the user presses the
-// button or starts Rustgram again. Windows does not let a running file be replaced,
+// button or starts the program again. build.cmd or releases.rs puts it there. Windows does not let a running file be replaced,
 // but lets it be renamed.
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 const PROGRAM: &str = "Rustgram.exe";
-// build.cmd writes this file last, when the others are complete.
+// This file is written last, when the others are complete.
 const READY: &str = "ready";
 const FILES: [&str; 3] = [PROGRAM, "tdjson.dll", "WebView2Loader.dll"];
 
@@ -15,6 +15,20 @@ fn home() -> Option<PathBuf> {
 fn waiting(home: &Path) -> bool {
     let new = home.join("update");
     new.join(READY).is_file() && FILES.iter().all(|f| new.join(f).is_file())
+}
+// Takes the files of a release. Whatever was left there half-done is replaced.
+pub fn put(files: &[(String, Vec<u8>)]) -> Result<(), ()> {
+    put_in(&home().ok_or(())?, files)
+}
+fn put_in(home: &Path, files: &[(String, Vec<u8>)]) -> Result<(), ()> {
+    let new = home.join("update");
+    let _ = std::fs::remove_file(new.join(READY));
+    std::fs::create_dir_all(&new).map_err(|_| ())?;
+    for name in FILES {
+        let (_, bytes) = files.iter().find(|(n, _)| n == name).ok_or(())?;
+        std::fs::write(new.join(name), bytes).map_err(|_| ())?;
+    }
+    std::fs::write(new.join(READY), "").map_err(|_| ())
 }
 // Puts the new files in place of the old ones, or leaves everything as it was.
 fn swap(home: &Path) -> bool {
@@ -110,4 +124,13 @@ fn an_update_replaces_everything_or_nothing() {
     std::fs::remove_dir_all(blocked).unwrap();
     assert!(swap(home));
     assert!(FILES.iter().all(|f| read(f) == "new") && !waiting(home) && !new.exists());
+    // The files of a release: all of them, or the program does not see an update.
+    let mut files: Vec<_> = FILES
+        .map(|f| (f.to_owned(), b"newer".to_vec()))
+        .into_iter()
+        .collect();
+    assert!(put_in(home, &files[..2]).is_err() && !waiting(home));
+    files.push(("../stranger.exe".into(), vec![]));
+    assert!(put_in(home, &files).is_ok() && waiting(home) && swap(home));
+    assert!(FILES.iter().all(|f| read(f) == "newer") && !home.join("stranger.exe").exists());
 }

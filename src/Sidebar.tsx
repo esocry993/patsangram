@@ -7,7 +7,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { Virtuoso } from "react-virtuoso"
 import type { Dialog, View } from "./inbox"
 import { Avatar } from "./Avatar"
@@ -15,6 +14,7 @@ import { Badge } from "./Badge"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Shape } from "./Shapes"
+import { Update } from "./Update"
 import { quietly } from "./native"
 import { stamp } from "./when"
 import { change, clean, settings } from "./settings"
@@ -200,45 +200,6 @@ function ArchiveRow({ chats, open }: { chats: Dialog[]; open: () => void }) {
       <Icon name="box" />
       <b>Архив чатов</b>
       {unread > 0 && <em>{unread > 999 ? "999+" : unread}</em>}
-    </button>
-  )
-}
-
-// A new version waits in its folder until this button is pressed.
-function Update({ report }: { report: (text: string) => void }) {
-  const [ready, setReady] = useState(false)
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (ready) return
-    const look = () =>
-      void invoke<boolean>("update_ready")
-        .then((yes) => setReady(yes === true))
-        .catch(() => {})
-    look()
-    const timer = setInterval(look, 10_000)
-    window.addEventListener("focus", look)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener("focus", look)
-    }
-  }, [ready])
-  if (!ready) return null
-  return (
-    <button
-      className="update"
-      disabled={busy}
-      onClick={() => {
-        setBusy(true)
-        invoke("update").catch(() => {
-          setBusy(false)
-          report(
-            "Не удалось обновиться. Выйдите через значок у часов и откройте программу снова.",
-          )
-        })
-      }}
-    >
-      <Icon name="save" size={20} />
-      {busy ? "Обновляем…" : "Обновить Телеграм"}
     </button>
   )
 }

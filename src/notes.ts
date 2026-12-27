@@ -1,0 +1,19 @@
+// The list of changes of a release, as it is written on GitHub: headings, points, text.
+export type Line = { kind: "head" | "point" | "text"; text: string }
+export function notes(markdown: string): Line[] {
+  const lines: Line[] = []
+  for (const raw of markdown.replace(/<!--[\s\S]*?-->/g, "").split(/\r?\n/)) {
+    const [, head] = /^#{1,6}\s+(.+)/.exec(raw) ?? []
+    const [, point] = /^\s*[-*+]\s+(.+)/.exec(raw) ?? []
+    const text = (head ?? point ?? raw)
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/(\*\*|__|`)(.+?)\1/g, "$2")
+      .trim()
+    // Below a line there are only files and sums, they say nothing to a reader.
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(raw.trim())) break
+    if (text)
+      lines.push({ kind: head ? "head" : point ? "point" : "text", text })
+  }
+  return lines
+}

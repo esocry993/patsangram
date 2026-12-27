@@ -11,10 +11,12 @@ mod export;
 mod media;
 mod messages;
 mod pay;
+mod releases;
 mod search;
 mod session;
 mod telegram;
 mod update;
+mod web;
 use dispatcher::Service;
 use tauri::Manager;
 
@@ -119,6 +121,8 @@ fn main() {
             pay::pay_page,
             update::update_ready,
             update::update,
+            releases::release,
+            releases::fetch_release,
             desktop::summon,
             desktop::viewer,
             desktop::close_viewer,

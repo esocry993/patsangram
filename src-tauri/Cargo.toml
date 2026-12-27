@@ -20,6 +20,7 @@ tokio = { version = "1", features = ["sync","rt","time"] }
 rfd = { version = "0.15", default-features = false }
 tempfile = "3"
 imagesize = "0.14"
+miniz_oxide = { version = "0.8", features = ["with-alloc"] }
 mp4 = "0.14"
 sqlx = { version = "0.8", default-features = false, features = ["sqlite","runtime-tokio"] }
 zeroize = "1"
