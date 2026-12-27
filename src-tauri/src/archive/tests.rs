@@ -36,6 +36,102 @@ fn eligibility() {
 }
 
 #[test]
+fn a_picture_shown_once_leaves_only_its_name() {
+    let d = dialogs();
+    let mut m = message(42);
+    m["can_be_saved"] = json!(false);
+    m["self_destruct_type"] = json!({"@type":"messageSelfDestructTypeImmediately"});
+    m["content"] = json!({"@type":"messagePhoto","is_secret":true,"caption":{"text":"private words"},
+        "photo":{"minithumbnail":{"data":"AAAA"},"sizes":[{"photo":{"id":5}}]}});
+    let Some(Job::Record { content, .. }) = capture(&m, &d, 90) else {
+        panic!()
+    };
+    assert_eq!(content.text, "Одноразовое фото");
+    assert_eq!(
+        content.raw["content"],
+        json!({"@type":"messageExpiredPhoto"})
+    );
+    let all = serde_json::to_string(&content).unwrap();
+    assert!(!all.contains("private") && !all.contains("AAAA"));
+    // Protected chats leave nothing at all, and nothing is ever downloaded.
+    let mut closed = dialogs();
+    closed.items.get_mut(&42).unwrap().protected = true;
+    assert!(matches!(capture(&m, &closed, 90), Some(Job::Forget(..))));
+    let root = tempfile::tempdir().unwrap();
+    let worker = Archive::start(root.path().to_owned(), 1);
+    settle(&worker);
+    assert!(worker.wanted(&m, &d).is_none());
+    worker.observe(&json!({"@type":"updateNewMessage","message":m}), &d);
+    // The user has looked at it on the phone, later it was deleted.
+    worker.observe(
+        &json!({"@type":"updateMessageContent","chat_id":42,"message_id":7,"new_content":{"@type":"messageExpiredPhoto"}}),
+        &d,
+    );
+    worker.observe(
+        &json!({"@type":"updateDeleteMessages","chat_id":42,"message_ids":[7],"from_cache":false,"is_permanent":true}),
+        &d,
+    );
+    worker.load(42, 1, i64::MAX);
+    let kept = wait(&worker);
+    assert_eq!(kept.rows[0].raw["content"]["@type"], "messageExpiredPhoto");
+    assert!(kept.rows[0].file.is_none());
+}
+
+#[test]
+fn a_new_label_is_not_an_edited_message() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut db = Store::open(
+            SqliteConnectOptions::new()
+                .in_memory(true)
+                .foreign_keys(true),
+            std::env::temp_dir().join("rustgram-none"),
+        )
+        .await
+        .unwrap();
+        let track = |caption: &str| {
+            json!({"@type":"messageAudio","audio":{"performer":"A","title":"B"},"caption":{"text":caption}})
+        };
+        let poll = json!({"@type":"messagePoll","poll":{"question":{"text":"Q"},"options":[{"text":{"text":"1"},"voter_count":0}]}});
+        // Earlier versions of the program wrote other labels, and the oldest only a label.
+        let rows = [
+            (7, vec![("Аудио", track("")), ("A – B", track(""))]),
+            (8, vec![("Опрос", Value::Null), ("Опрос · Q", poll)]),
+            (9, vec![("A – B", track("")), ("A – B", track("new words"))]),
+            (10, vec![("old", Value::Null), ("new", json!({"@type":"messageText","text":{"text":"new"}}))]),
+        ];
+        for (id, versions) in rows {
+            for (text, content) in versions {
+                let raw = if content.is_null() { Value::Null } else { json!({ "content": content }) };
+                let content = Content { text: text.into(), raw, ..Default::default() };
+                // As the versions before this one saved it.
+                let sealed = seal(&content).unwrap();
+                sqlx::query("INSERT OR IGNORE INTO messages(chat,mid,sent,received) VALUES(42,?,80,90)")
+                    .bind(id).execute(&mut db.conn).await.unwrap();
+                let seq = sqlx::query("INSERT INTO versions(chat,mid,captured,sealed) VALUES(42,?,90,?)")
+                    .bind(id).bind(sealed).execute(&mut db.conn).await.unwrap().last_insert_rowid();
+                sqlx::query("UPDATE messages SET last_version=? WHERE mid=?")
+                    .bind(seq).bind(id).execute(&mut db.conn).await.unwrap();
+            }
+        }
+        let list = |view| Request::List { chat: None, before: None, view };
+        let ids = |p: Page| p.rows.iter().map(|r| (r.id, r.count)).collect::<Vec<_>>();
+        assert!(db.request(list(View::Deleted)).await.unwrap().rows.is_empty());
+        assert_eq!(ids(db.request(list(View::Edited)).await.unwrap()), [(10, 2), (9, 2)]);
+        assert_eq!(ids(db.request(list(View::All)).await.unwrap()), [(10, 2), (9, 2), (8, 1), (7, 1)]);
+        // The same track with a new label is not saved a second time.
+        let label = Content { text: "Музыка".into(), raw: json!({"content":track("")}), ..Default::default() };
+        db.save(42, 7, 95, Some(80), label).await.unwrap();
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM versions WHERE mid=7").fetch_one(&mut db.conn).await.unwrap(), 2);
+        db.request(Request::Forget { chat: 42, id: 9 }).await.unwrap();
+        assert_eq!(ids(db.request(list(View::Edited)).await.unwrap()), [(10, 2)]);
+    })
+}
+
+#[test]
 fn encrypted_versions_and_cleanup() {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -54,7 +150,7 @@ fn encrypted_versions_and_cleanup() {
         let list = || Request::List {
             chat: None,
             before: None,
-            changed: false,
+            view: View::All,
         };
         db.apply(capture(&message(42), &d, 90).unwrap())
             .await
@@ -104,7 +200,7 @@ fn encrypted_versions_and_cleanup() {
             .request(Request::List {
                 chat: None,
                 before: None,
-                changed: true,
+                view: View::Deleted,
             })
             .await
             .unwrap();
@@ -122,6 +218,13 @@ fn encrypted_versions_and_cleanup() {
             .unwrap();
         assert_eq!(history.rows[0].content.text, "second version");
         assert_eq!(history.rows[1].content.text, "first version");
+        // Deleted, so it is not among the edited ones.
+        let edited = || Request::List {
+            chat: None,
+            before: None,
+            view: View::Edited,
+        };
+        assert!(db.request(edited()).await.unwrap().rows.is_empty());
         db.request(Request::Clear { chat: Some(42) }).await.unwrap();
         assert_eq!(db.request(list()).await.unwrap().rows.len(), 1);
         db.request(Request::Clear { chat: None }).await.unwrap();
@@ -160,7 +263,7 @@ fn worker_reopens_and_ignores_cache_eviction() {
     let list = || Request::List {
         chat: None,
         before: None,
-        changed: false,
+        view: View::All,
     };
     let page = query(&worker, list());
     assert!(page.enabled);

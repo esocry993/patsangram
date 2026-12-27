@@ -75,6 +75,10 @@ pub fn body(content: &Value) -> String {
         "messageGroupCall" => "Групповой звонок",
         "messageGame" => "Игра",
         "messageInvoice" => "Счёт",
+        "messageExpiredPhoto" => "Одноразовое фото",
+        "messageExpiredVideo" => "Одноразовое видео",
+        "messageExpiredVoiceNote" => "Одноразовое голосовое",
+        "messageExpiredVideoNote" => "Одноразовый кружок",
         _ => "Сообщение не поддерживается",
     };
     let caption = string(&content["caption"]["text"]);
@@ -83,6 +87,25 @@ pub fn body(content: &Value) -> String {
     } else {
         format!("{label} · {caption}")
     }
+}
+
+// A picture, a video or a voice that Telegram shows once or for a few seconds. Its content
+// is never kept or shown here, only that there was one.
+pub fn once(m: &Value) -> Option<Value> {
+    let c = &m["content"];
+    let hidden = !m["self_destruct_type"].is_null() || c["is_secret"] == true;
+    let kind = match kind(c) {
+        "messagePhoto" if hidden => "messageExpiredPhoto",
+        "messageVideo" if hidden => "messageExpiredVideo",
+        "messageVoiceNote" if hidden => "messageExpiredVoiceNote",
+        "messageVideoNote" if hidden => "messageExpiredVideoNote",
+        k if expired(k) => k,
+        _ => return None,
+    };
+    Some(serde_json::json!({ "@type": kind }))
+}
+pub fn expired(kind: &str) -> bool {
+    kind.starts_with("messageExpired")
 }
 
 // The tiny picture that comes inside the message itself, as base64 JPEG.

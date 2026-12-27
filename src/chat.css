@@ -3164,7 +3164,6 @@ input[role="switch"]:disabled {
   margin-bottom: 10px;
 }
 .scope button,
-.archive-actions button,
 .records article button,
 .archive-top > button,
 .records > button:not(.hit),
@@ -3180,8 +3179,7 @@ input[role="switch"]:disabled {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.scope button[aria-pressed="true"],
-.archive-actions button[aria-pressed="true"] {
+.scope button[aria-pressed="true"] {
   background: var(--chosen);
   color: var(--text);
 }
@@ -3189,11 +3187,10 @@ input[role="switch"]:disabled {
   padding: 4px 18px 10px;
 }
 .archive-actions {
-  flex-wrap: wrap;
+  flex-direction: column;
 }
-.archive-actions select {
-  flex: 1;
-  min-width: 120px;
+.records article button.danger {
+  color: var(--danger);
 }
 .records {
   flex: 1;
@@ -3218,7 +3215,10 @@ input[role="switch"]:disabled {
   overflow-wrap: anywhere;
   user-select: text;
 }
-.records .deleted {
+.records article .deleted {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   color: var(--danger) !important;
 }
 .records .hit {

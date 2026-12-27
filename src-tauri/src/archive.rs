@@ -22,7 +22,12 @@ pub enum Request {
     List {
         chat: Option<i64>,
         before: Option<i64>,
-        changed: bool,
+        view: View,
+    },
+    // One record, with its file.
+    Forget {
+        chat: i64,
+        id: i64,
     },
     Toggle {
         enabled: bool,
@@ -40,6 +45,14 @@ pub enum Request {
         id: i64,
         before: Option<i64>,
     },
+}
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum View {
+    Deleted,
+    // Edited by the author, not deleted.
+    Edited,
+    All,
 }
 #[derive(Serialize, Default)]
 pub struct Page {
@@ -301,7 +314,9 @@ impl Archive {
                     .is_some_and(|d| !d.protected && d.ttl == 0) =>
             {
                 let c = &v["new_content"];
-                if supported(c) {
+                if expired(kind(c)) {
+                    // It was looked at. The mark that it was here stays as it is.
+                } else if supported(c) {
                     self.push(Job::Change {
                         chat,
                         id,
@@ -379,6 +394,10 @@ pub fn recordable(m: &Value, d: &Dialog) -> bool {
         || m["content"]["is_secret"] == true
         || !supported(&m["content"]))
 }
+// Of a message that is shown once only the fact is kept: no picture, no words.
+pub fn keepable(m: &Value, d: &Dialog) -> bool {
+    recordable(m, d) || (!d.protected && d.ttl == 0 && once(m).is_some())
+}
 fn capture(m: &Value, dialogs: &Dialogs, time: i64) -> Option<Job> {
     let chat = num(&m["chat_id"]);
     let id = num(&m["id"]);
@@ -386,9 +405,11 @@ fn capture(m: &Value, dialogs: &Dialogs, time: i64) -> Option<Job> {
     if id <= 0 || !m["sending_state"].is_null() || !m["scheduling_state"].is_null() {
         return None;
     }
-    if !recordable(m, d) {
+    if !keepable(m, d) {
         return Some(Job::Forget(chat, Some(id)));
     }
+    let hidden = once(m);
+    let content = hidden.as_ref().unwrap_or(&m["content"]);
     let sender = if m["is_outgoing"] == true {
         "Вы".into()
     } else {
@@ -406,12 +427,51 @@ fn capture(m: &Value, dialogs: &Dialogs, time: i64) -> Option<Job> {
         content: Content {
             title: d.title.clone(),
             sender,
-            text: body(&m["content"]),
+            text: body(content),
             raw: json!({"id":id,"chat_id":chat,"date":m["date"],"edit_date":m["edit_date"],
                 "is_outgoing":m["is_outgoing"],"sender_id":m["sender_id"],"reply_to":m["reply_to"],
-                "forward_info":m["forward_info"],"content":slim(&m["content"])}),
+                "forward_info":m["forward_info"],"content":slim(content)}),
         },
     })
+}
+
+// What a person wrote in a message. The label of a picture or a track is made by this
+// program and may be another one in the next version, that is not a change of the message.
+fn words(c: &Content) -> Option<String> {
+    let raw = &c.raw["content"];
+    match kind(raw) {
+        // Saved by the first version of the program, only with the label.
+        "" => None,
+        "messageText" => Some(string(&raw["text"]["text"]).into()),
+        "messagePoll" => {
+            let poll = &raw["poll"];
+            let options = list(&poll["options"])
+                .iter()
+                .map(|o| string(&o["text"]["text"]));
+            let question = string(&poll["question"]["text"]);
+            Some(
+                [question]
+                    .into_iter()
+                    .chain(options)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            )
+        }
+        _ => Some(string(&raw["caption"]["text"]).into()),
+    }
+}
+fn same(a: &Content, b: &Content) -> bool {
+    match (words(a), words(b)) {
+        (Some(a), Some(b)) => a == b,
+        // Only the first version knew nothing but the text: labels were short words then.
+        _ => {
+            a.text == b.text
+                || [a, b].iter().any(|c| {
+                    let k = kind(&c.raw["content"]);
+                    !k.is_empty() && k != "messageText"
+                })
+        }
+    }
 }
 
 type DbResult<T> = Result<T, sqlx::Error>;
@@ -663,7 +723,7 @@ impl Store {
                 return Ok(());
             }
             let previous = open_content(row.try_get(1)?)?;
-            if previous.text == content.text {
+            if same(&previous, &content) {
                 return Ok(());
             }
             if sent.is_none() {
@@ -713,7 +773,7 @@ impl Store {
             limit: self.limit,
             ..Default::default()
         };
-        let (chat, id, before, changed) = match req {
+        match req {
             Request::Toggle { enabled } => {
                 sqlx::query("UPDATE settings SET enabled=? WHERE id=1")
                     .bind(enabled)
@@ -751,28 +811,104 @@ impl Store {
                 self.erase(chat, None).await?;
                 return Ok(page);
             }
-            Request::List {
-                chat,
-                before,
-                changed,
-            } => (chat, None, before, changed),
-            Request::History { chat, id, before } => (Some(chat), Some(id), before, false),
-        };
+            Request::Forget { chat, id } => {
+                self.erase(Some(chat), Some(id)).await?;
+                return Ok(page);
+            }
+            Request::List { chat, before, view } => {
+                page.rows = self.records(chat, before, view).await?;
+                return Ok(page);
+            }
+            Request::History { chat, id, before } => {
+                let mut rows = self.versions(chat, id).await?;
+                rows.retain(|r| before.is_none_or(|b| r.seq < b));
+                rows.truncate(PAGE);
+                page.rows = rows;
+                return Ok(page);
+            }
+        }
+    }
+    // Newest first, 30 at a time. Whether a message was really edited is known only after
+    // its versions are opened, so the rows are read until there are enough of them.
+    async fn records(
+        &mut self,
+        chat: Option<i64>,
+        before: Option<i64>,
+        view: View,
+    ) -> DbResult<Vec<Entry>> {
+        let mut before = before.unwrap_or(i64::MAX);
+        let mut found = vec![];
+        loop {
+            let rows = self.rows(chat, before, view).await?;
+            let last = rows.len() < PAGE;
+            for mut row in rows {
+                before = row.seq;
+                if row.count > 1 {
+                    row.count = self.versions(row.chat, row.id).await?.len() as i64;
+                }
+                if view != View::Edited || row.count > 1 {
+                    found.push(row);
+                }
+                if found.len() == PAGE {
+                    return Ok(found);
+                }
+            }
+            if last {
+                return Ok(found);
+            }
+        }
+    }
+    // The versions of a message that differ from each other, newest first.
+    async fn versions(&mut self, chat: i64, id: i64) -> DbResult<Vec<Entry>> {
+        let rows = sqlx::query(
+            "SELECT m.chat,m.mid,v.seq,m.sent,m.received,m.deleted,v.captured,v.sealed,1 AS n
+            FROM versions v JOIN messages m ON m.chat=v.chat AND m.mid=v.mid
+            WHERE m.chat=? AND m.mid=? ORDER BY v.seq LIMIT 500",
+        )
+        .bind(chat)
+        .bind(id)
+        .fetch_all(&mut self.conn)
+        .await?;
+        let mut kept: Vec<Entry> = vec![];
+        for row in entries(rows)? {
+            match kept.last_mut() {
+                // The later one knows more, the time is that of the first.
+                Some(last) if same(&last.content, &row.content) => {
+                    let captured = last.captured;
+                    *last = Entry { captured, ..row };
+                }
+                _ => kept.push(row),
+            }
+        }
+        kept.reverse();
+        Ok(kept)
+    }
+    async fn rows(&mut self, chat: Option<i64>, before: i64, view: View) -> DbResult<Vec<Entry>> {
         let rows = sqlx::query(
             "SELECT m.chat,m.mid,v.seq,m.sent,m.received,m.deleted,v.captured,v.sealed,
         (SELECT count(*) FROM versions x WHERE x.chat=m.chat AND x.mid=m.mid) AS n
         FROM versions v JOIN messages m ON m.chat=v.chat AND m.mid=v.mid
-        WHERE (?1 IS NULL OR m.chat=?1) AND ((?2 IS NULL AND m.last_version=v.seq) OR m.mid=?2)
-        AND v.seq<?3 AND (?4=0 OR m.deleted IS NOT NULL OR n>1) ORDER BY v.seq DESC LIMIT 30",
+        WHERE (?1 IS NULL OR m.chat=?1) AND m.last_version=v.seq AND v.seq<?2
+        AND (?3=0 OR (?3=1 AND m.deleted IS NOT NULL) OR (?3=2 AND m.deleted IS NULL AND n>1))
+        ORDER BY v.seq DESC LIMIT 30",
         )
         .bind(chat)
-        .bind(id)
-        .bind(before.unwrap_or(i64::MAX))
-        .bind(changed)
+        .bind(before)
+        .bind(match view {
+            View::All => 0,
+            View::Deleted => 1,
+            View::Edited => 2,
+        })
         .fetch_all(&mut self.conn)
         .await?;
-        for row in rows {
-            page.rows.push(Entry {
+        entries(rows)
+    }
+}
+const PAGE: usize = 30;
+fn entries(rows: Vec<sqlx::sqlite::SqliteRow>) -> DbResult<Vec<Entry>> {
+    rows.into_iter()
+        .map(|row| {
+            Ok(Entry {
                 chat: row.try_get(0)?,
                 id: row.try_get(1)?,
                 seq: row.try_get(2)?,
@@ -782,10 +918,9 @@ impl Store {
                 captured: row.try_get(6)?,
                 content: open_content(row.try_get(7)?)?,
                 count: row.try_get(8)?,
-            });
-        }
-        Ok(page)
-    }
+            })
+        })
+        .collect()
 }
 #[tauri::command]
 pub async fn archive(

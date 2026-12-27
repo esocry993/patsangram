@@ -19,7 +19,16 @@ interface Page {
   failed: boolean
   rows: Entry[]
 }
-type Scope = { chat: number | null; changed: boolean; item?: Entry }
+const views = [
+  ["deleted", "Удалённые"],
+  ["edited", "Изменённые"],
+  ["all", "Все"],
+] as const
+type Scope = {
+  chat: number | null
+  view: (typeof views)[number][0]
+  item?: Entry
+}
 const date = (n: number) => new Date(n * 1000).toLocaleString("ru")
 const request = (request: object) => invoke<Page>("archive", { request })
 export function Archive({
@@ -32,12 +41,14 @@ export function Archive({
   const modal = useRef<HTMLDialogElement>(null)
   const [scope, setScope] = useState<Scope>({
     chat: selected?.id ?? null,
-    changed: true,
+    view: "deleted",
   })
   const [page, setPage] = useState<Page>()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  // The record whose removal has to be pressed once more.
+  const [doomed, setDoomed] = useState(0)
   const [more, setMore] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const version = useRef(0)
@@ -60,7 +71,7 @@ export function Archive({
               id: scope.item.id,
               before,
             }
-          : { kind: "list", chat: scope.chat, changed: scope.changed, before },
+          : { kind: "list", chat: scope.chat, view: scope.view, before },
       )
       if (seq !== version.current) return
       setMore(res.rows.length === 30)
@@ -77,6 +88,21 @@ export function Archive({
     setPage(undefined)
     void load()
   }, [scope, refresh])
+  async function forget(r: Entry) {
+    setDoomed(0)
+    try {
+      await request({ kind: "forget", chat: r.chat, id: r.id })
+      setPage(
+        (p) =>
+          p && {
+            ...p,
+            rows: p.rows.filter((x) => x.chat !== r.chat || x.id !== r.id),
+          },
+      )
+    } catch {
+      setFailed(true)
+    }
+  }
   async function update(action: object) {
     setBusy(true)
     try {
@@ -92,11 +118,11 @@ export function Archive({
       className="sheet box records-box"
       ref={modal}
       onCancel={close}
-      aria-label="Удалённые и изменённые"
+      aria-label="Удалённые сообщения"
     >
       <header>
         <strong>
-          {scope.changed ? "Удалённые и изменённые" : "Все сохранённые"}
+          {scope.item ? "Версии сообщения" : "Удалённые сообщения"}
         </strong>
         <button className="flat" onClick={close} aria-label="Закрыть">
           <Icon name="close" size={20} />
@@ -127,20 +153,24 @@ export function Archive({
                 <option value={scope.chat}>Выбранный диалог</option>
               )}
             </select>
-            <button
-              aria-pressed={scope.changed}
-              disabled={busy}
-              onClick={() => setScope({ ...scope, changed: !scope.changed })}
-            >
-              Только удалённые и изменённые
-            </button>
-            <button onClick={() => void load()} disabled={busy}>
-              Обновить
-            </button>
+            <div className="tabs">
+              {views.map(([view, label]) => (
+                <button
+                  key={view}
+                  aria-pressed={scope.view === view}
+                  onClick={() => setScope({ ...scope, view })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>
-      <div className="records" key={scope.item?.seq ?? scope.chat ?? "all"}>
+      <div
+        className="records"
+        key={scope.item?.seq ?? scope.view + (scope.chat ?? "")}
+      >
         {failed && (
           <p role="alert">
             Локальная база недоступна.{" "}
@@ -178,6 +208,15 @@ export function Archive({
                     Только этот диалог
                   </button>
                 )}
+                <button
+                  className={doomed === r.seq ? "danger" : undefined}
+                  onBlur={() => setDoomed(0)}
+                  onClick={() =>
+                    doomed === r.seq ? void forget(r) : setDoomed(r.seq)
+                  }
+                >
+                  {doomed === r.seq ? "Точно убрать?" : "Убрать"}
+                </button>
               </>
             )}
           </article>
@@ -185,7 +224,13 @@ export function Archive({
         {busy ? (
           <p>Загрузка…</p>
         ) : page && !page.rows.length ? (
-          <p>Записей пока нет</p>
+          <p>
+            {scope.view === "deleted"
+              ? "Удалённых сообщений нет"
+              : scope.view === "edited"
+                ? "Изменённых сообщений нет"
+                : "Записей пока нет"}
+          </p>
         ) : (
           more &&
           page && (

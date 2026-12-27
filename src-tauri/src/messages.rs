@@ -634,6 +634,14 @@ impl Model {
             }
             Command::Archive { request, answer } => {
                 if let Some(a) = &self.archive {
+                    // The open chat shows the same records.
+                    if let crate::archive::Request::Forget { chat, id } = request {
+                        let rows = &mut self.thread.rows;
+                        if chat == current && rows.get(&id).is_some_and(|m| m.deleted > 0) {
+                            rows.remove(&id);
+                            self.dirty = true;
+                        }
+                    }
                     a.query(request, answer)
                 } else {
                     let _ = reply.send(Err("storage"));
@@ -814,7 +822,7 @@ impl Model {
         let d = self.dialogs.items.get(&t.chat);
         let allowed = eligible(m) && d.is_some_and(|d| !d.protected && d.ttl == 0);
         let mut message = self.build(m, t.chat, failed, allowed);
-        message.keep = d.is_some_and(|d| crate::archive::recordable(m, d));
+        message.keep = d.is_some_and(|d| crate::archive::keepable(m, d));
         if failed {
             self.thread.rows.insert(id, message);
         } else {
@@ -911,7 +919,7 @@ impl Model {
             } else {
                 0
             },
-            text: body(&m["content"]),
+            text: body(once(m).as_ref().unwrap_or(&m["content"])),
             edited: num(&m["edit_date"]) > 0,
             state,
             sponsor: None,
@@ -1386,7 +1394,7 @@ mod tests {
                 request: crate::archive::Request::List {
                     chat: None,
                     before: None,
-                    changed: false,
+                    view: crate::archive::View::All,
                 },
                 answer,
             },
