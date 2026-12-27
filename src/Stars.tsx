@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { Avatar } from "./Avatar"
 import { cardReady, digits, price, type Card } from "./card"
 import { Icon } from "./icons"
 import { inspect, quietly } from "./native"
@@ -70,9 +71,12 @@ export const Stars = ({ n, size = 14 }: { n: number; size?: number }) => (
 export function TopUp({
   balance,
   need = 0,
+  friend,
   close,
 }: {
   balance: number
+  // Who gets the stars, when it is not the user.
+  friend?: { id: number; title: string; avatar: number }
   // How many stars the next purchase takes.
   need?: number
   close: () => void
@@ -97,7 +101,7 @@ export function TopUp({
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
-    quietly<Offer[] | Refusal>({ kind: "offers" })
+    quietly<Offer[] | Refusal>({ kind: "offers", friend: friend?.id ?? 0 })
       .then((r) => {
         if (!alive.current) return
         if (refused(r)) setError(explain(r))
@@ -108,7 +112,8 @@ export function TopUp({
       alive.current = false
     }
   }, [])
-  const arrived = before !== undefined && balance > before
+  // The stars of a friend are not seen in the own balance.
+  const arrived = before !== undefined && (friend ? !left : balance > before)
   useEffect(() => {
     if (before === undefined || arrived) return
     const timer = setTimeout(() => setSlow(true), 40_000)
@@ -128,6 +133,7 @@ export function TopUp({
     try {
       const r = await inspect<Form | Refusal>({
         kind: "checkout",
+        friend: friend?.id ?? 0,
         stars: next.stars,
         currency: next.currency,
         amount: next.amount,
@@ -236,19 +242,38 @@ export function TopUp({
         : !!way)
   return (
     <Sheet
-      title="Звёзды"
+      title={friend ? "Подарить звёзды" : "Звёзды"}
       busy={busy}
       close={() => (offer && before === undefined ? back() : close())}
       kind="light card"
     >
-      <div className="balance">
-        <span>Ваш баланс</span>
-        <Stars n={balance} />
-      </div>
+      {friend ? (
+        <div className="stars-for">
+          <Avatar chat={friend} />
+          <span>
+            <small>Кому</small>
+            <b dir="auto">{friend.title}</b>
+          </span>
+        </div>
+      ) : (
+        <div className="balance">
+          <span>Ваш баланс</span>
+          <Stars n={balance} />
+        </div>
+      )}
       {before !== undefined ? (
         <div className="pay-result">
           <Icon name={arrived ? "check" : "clock"} size={44} />
-          <b>{arrived ? "Звёзды на балансе" : "Ждём Telegram"}</b>
+          <b>
+            {!arrived
+              ? "Ждём Telegram"
+              : friend
+                ? "Звёзды подарены"
+                : "Звёзды на балансе"}
+          </b>
+          {arrived && friend && (
+            <p>В чате с этим человеком появится сообщение о подарке.</p>
+          )}
           {!arrived && (
             <p>
               {left

@@ -307,7 +307,7 @@ function Me({ id, card, open }: { id: number; card?: Card; open: () => void }) {
       onClick={open}
     >
       {card?.paint && (
-        <Backdrop paint={card.paint} unit={46} middle={45} left={47} />
+        <Backdrop paint={card.paint} unit={46} middle={45} left={47} whole />
       )}
       <Avatar
         large

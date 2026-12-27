@@ -195,23 +195,35 @@ impl Model {
                     Step::Ledger,
                 ))
             }
-            Inspect::Offers => Some(Query::Ask(
-                json!({"@type":"getStarPaymentOptions"}),
-                Step::Offers,
+            Inspect::Offers { friend } => Some(Query::Ask(
+                if friend == 0 {
+                    json!({"@type":"getStarPaymentOptions"})
+                } else {
+                    json!({"@type":"getStarGiftPaymentOptions","user_id":friend})
+                },
+                Step::Offers(friend),
             )),
             // The price must be the one that Telegram offered and the user has seen.
             Inspect::Checkout {
+                friend,
                 stars,
                 currency,
                 amount,
             } => {
-                if !self.offers.contains(&(stars, currency.clone(), amount))
+                if !self
+                    .offers
+                    .contains(&(friend, stars, currency.clone(), amount))
                     || self.checkout.as_ref().is_some_and(|c| c.paying)
                 {
                     return None;
                 }
-                let invoice = json!({"@type":"inputInvoiceTelegram","purpose":{"@type":"telegramPaymentPurposeStars",
-                    "currency":currency,"amount":amount,"star_count":stars,"chat_id":0}});
+                let mut purpose = json!({"@type":"telegramPaymentPurposeStars",
+                    "currency":currency,"amount":amount,"star_count":stars,"chat_id":0});
+                if friend != 0 {
+                    purpose = json!({"@type":"telegramPaymentPurposeGiftedStars",
+                        "currency":currency,"amount":amount,"star_count":stars,"user_id":friend});
+                }
+                let invoice = json!({"@type":"inputInvoiceTelegram","purpose":purpose});
                 Some(Query::Ask(
                     json!({"@type":"getPaymentForm","input_invoice":invoice,"theme":null}),
                     Step::Checkout(invoice, amount),
@@ -296,14 +308,14 @@ impl Model {
             Step::Unlock(pay) => return Some(Query::Ask(pay, Step::Pay)),
             Step::Market => self.market(v),
             Step::Ledger => self.ledger(v),
-            Step::Offers => {
+            Step::Offers(friend) => {
                 let offers: Vec<_> = list(&v["options"])
                     .iter()
                     .filter(|o| num(&o["star_count"]) > 0 && num(&o["amount"]) > 0)
                     .map(|o| {
                         let currency = string(&o["currency"]).to_owned();
                         self.offers
-                            .insert((num(&o["star_count"]), currency.clone(), num(&o["amount"])));
+                            .insert((friend, num(&o["star_count"]), currency.clone(), num(&o["amount"])));
                         json!({"stars":o["star_count"],"currency":currency,"amount":o["amount"],"more":o["is_additional"]})
                     })
                     .collect();

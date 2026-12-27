@@ -32,6 +32,20 @@ const rings = [
   [3.2, 18, 0.25, 0.14, 0],
   [4, 22, 0.22, 0.09, 8],
 ]
+// More rings, until the farthest corner has its symbols too.
+function filled(unit: number, y: number, x: number, w: number, h: number) {
+  const corner = Math.hypot(Math.max(x, w - x), Math.max(y, h - y)) / unit
+  const all = rings.map(([far, count, size, alpha, first]) => [
+    far,
+    count,
+    Math.max(size, 0.27),
+    Math.max(alpha, 0.17),
+    first,
+  ])
+  for (let far = 4.85, i = 0; far < corner + 0.5; far += 0.85, i++)
+    all.push([far, Math.round(far * 5.4), 0.27, 0.17, i % 2 ? 0 : 5])
+  return all
+}
 function draw(
   canvas: HTMLCanvasElement,
   shape: HTMLCanvasElement,
@@ -39,6 +53,7 @@ function draw(
   unit: number,
   middle: number,
   left?: number,
+  whole?: boolean,
 ) {
   const { offsetWidth: w, offsetHeight: h } = canvas
   if (!w || !h) return
@@ -56,7 +71,8 @@ function draw(
   const g = canvas.getContext("2d")!
   g.scale(scale, scale)
   g.imageSmoothingQuality = "high"
-  for (const [far, count, size, alpha, first] of rings) {
+  const all = whole ? filled(unit, middle, left ?? w / 2, w, h) : rings
+  for (const [far, count, size, alpha, first] of all) {
     const side = unit * size
     g.globalAlpha = alpha
     for (let i = 0; i < count; i++) {
@@ -73,10 +89,11 @@ export const wash = (
   p: Paint,
   middle?: number,
   left?: number,
+  whole?: boolean,
 ): CSSProperties => ({
   background: p.linear
     ? `linear-gradient(${p.center}, ${p.edge})`
-    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${p.center}, ${p.edge} 75%)`,
+    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${p.center}, ${p.edge} ${whole ? 125 : 75}%)`,
 })
 
 // Lies behind the content of a positioned box.
@@ -85,6 +102,7 @@ export function Backdrop({
   unit,
   middle,
   left,
+  whole,
 }: {
   paint: Paint
   // Half of the picture in the middle and its distance from the top, in pixels.
@@ -92,6 +110,8 @@ export function Backdrop({
   middle: number
   // The distance from the left, when the picture is not in the middle.
   left?: number
+  // The symbols go on to the very edges.
+  whole?: boolean
 }) {
   const [ref, near] = useNear<HTMLSpanElement>("200px")
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -104,7 +124,7 @@ export function Backdrop({
         if (!live) return
         watcher = new ResizeObserver(() => {
           if (canvas.current)
-            draw(canvas.current, shape, paint.symbol, unit, middle, left)
+            draw(canvas.current, shape, paint.symbol, unit, middle, left, whole)
         })
         watcher.observe(ref.current!)
       })
@@ -113,13 +133,13 @@ export function Backdrop({
       live = false
       watcher?.disconnect()
     }
-  }, [near, paint.pattern, paint.symbol, unit, middle, left])
+  }, [near, paint.pattern, paint.symbol, unit, middle, left, whole])
   return (
     <span
       className="backdrop"
       aria-hidden
       ref={ref}
-      style={wash(paint, middle, left)}
+      style={wash(paint, middle, left, whole)}
     >
       {paint.pattern && <canvas ref={canvas} />}
     </span>
