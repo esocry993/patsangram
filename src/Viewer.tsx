@@ -92,6 +92,8 @@ export function Viewer({ first }: { first: string }) {
   const close = () => {
     if (leaving) return
     setLeaving(true)
+    // What was not waited for is not loaded any further.
+    if (file && !ready) command({ kind: "cancel", key }).catch(() => {})
     // The window fades away and only then is closed.
     setTimeout(
       () => void invoke("close_viewer").catch(() => setLeaving(false)),

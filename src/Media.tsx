@@ -160,12 +160,19 @@ export function Media({
     if (a.ready) return
     setMine("wait")
     try {
+      halted.current = false
       await inspect({ kind: "fetch", key: a.key })
       setMine("ready")
     } catch (e) {
-      setMine("failed")
+      setMine(halted.current ? undefined : "failed")
       throw e
     }
+  }
+  const halted = useRef(false)
+  const stop = () => {
+    waiting.delete(a.key)
+    halted.current = true
+    void command({ kind: "cancel", key: a.key }).catch(() => {})
   }
   const load = () =>
     void (aside ? bring() : fetching(chat, id, a)).catch(() => {})
@@ -217,6 +224,7 @@ export function Media({
         bytes={a.size}
         busy={busy}
         start={a.ready ? undefined : load}
+        stop={stop}
       />
     )
   if (a.kind === "voice")
@@ -228,6 +236,7 @@ export function Media({
         waveform={a.waveform}
         busy={busy}
         start={a.ready ? undefined : load}
+        stop={stop}
         played={() => {
           if (!aside)
             void command({
@@ -243,8 +252,14 @@ export function Media({
     return (
       <button
         className="document"
-        title={a.ready ? "Сохранить файл" : "Скачать файл"}
-        onClick={() => use("save")}
+        title={
+          busy !== undefined
+            ? "Отменить загрузку"
+            : a.ready
+              ? "Сохранить файл"
+              : "Скачать файл"
+        }
+        onClick={() => (busy !== undefined ? stop() : use("save"))}
       >
         <span className="round-button">
           {busy !== undefined ? (
@@ -263,7 +278,10 @@ export function Media({
     )
   if (sticker)
     return !a.ready ? (
-      <button className="sticker-art placeholder" onClick={load}>
+      <button
+        className="sticker-art placeholder"
+        onClick={busy !== undefined ? stop : load}
+      >
         {busy !== undefined ? <Ring value={busy} /> : <Icon name="sticker" />}
       </button>
     ) : a.kind === "tgs" ? (
@@ -278,8 +296,15 @@ export function Media({
       <button
         className="round-video"
         style={{ backgroundImage: preview(a) }}
-        aria-label={sound ? "Выключить звук" : "Смотреть со звуком"}
+        aria-label={
+          busy !== undefined
+            ? "Отменить загрузку"
+            : sound
+              ? "Выключить звук"
+              : "Смотреть со звуком"
+        }
         onClick={() => {
+          if (busy !== undefined) return stop()
           if (!a.ready) return load()
           if (!sound && clip.current) clip.current.currentTime = 0
           setSound(!sound)
@@ -305,9 +330,22 @@ export function Media({
       className={"picture" + (a.spoiler && !a.ready ? " veiled" : "")}
       style={{ ...box, backgroundImage: preview(a) }}
       aria-label={
-        a.kind === "photo" ? "Открыть фото" : a.kind === "gif" ? "GIF" : "Видео"
+        busy !== undefined
+          ? "Отменить загрузку"
+          : a.kind === "photo"
+            ? "Открыть фото"
+            : a.kind === "gif"
+              ? "GIF"
+              : "Видео"
       }
-      onClick={() => (a.kind === "photo" && !a.ready ? load() : use("view"))}
+      title={busy !== undefined ? "Отменить загрузку" : undefined}
+      onClick={() =>
+        busy !== undefined
+          ? stop()
+          : a.kind === "photo" && !a.ready
+            ? load()
+            : use("view")
+      }
     >
       {a.ready && !broken ? (
         a.kind === "photo" ? (
@@ -329,7 +367,9 @@ export function Media({
       {a.kind !== "photo" && (
         <span className="length">
           {a.kind === "gif" ? "GIF" : length(a.duration)}
-          {!a.ready && a.size ? " · " + size(a.size) : ""}
+          {!a.ready && a.size
+            ? " · " + (busy === undefined ? "" : `${busy}% из `) + size(a.size)
+            : ""}
         </span>
       )}
       {overlay}
@@ -340,7 +380,7 @@ function Badge({ busy, play }: { busy?: number; play?: boolean }) {
   return (
     <span className="badge">
       {busy !== undefined ? (
-        <Ring value={busy} size={34} />
+        <Ring value={busy} size={40} />
       ) : (
         <Icon name={play ? "play" : "down"} size={28} />
       )}

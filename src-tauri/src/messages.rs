@@ -151,6 +151,10 @@ pub enum Command {
         id: i64,
         key: String,
     },
+    // Stops the loading of a file, whoever has asked for it.
+    Cancel {
+        key: String,
+    },
     Open {
         chat: i64,
     },
@@ -595,6 +599,30 @@ impl Model {
                     );
                 }
             }
+            Command::Cancel { key } => {
+                let rows = || self.thread.rows.values();
+                let loading = rows()
+                    .filter_map(|m| m.attachment.as_ref())
+                    .find(|a| a.key == key && a.progress.is_some())
+                    .or_else(|| self.shelf.items.get(&key).filter(|a| !a.ready))
+                    .map(|a| a.file);
+                let Some(file) = loading else {
+                    let _ = reply.send(Err("invalid"));
+                    return;
+                };
+                // The same file can be in several messages.
+                for a in self
+                    .thread
+                    .rows
+                    .values_mut()
+                    .filter_map(|m| m.attachment.as_mut())
+                    .filter(|a| a.file == file)
+                {
+                    a.progress = None;
+                }
+                self.dirty = true;
+                send(json!({"@type":"cancelDownloadFile","file_id":file,"only_if_pending":false}));
+            }
             Command::Archive { request, answer } => {
                 if let Some(a) = &self.archive {
                     a.query(request, answer)
@@ -985,6 +1013,10 @@ impl Model {
                     let Some(f) = m.attachment.as_mut().filter(|f| f.key == key) else {
                         return;
                     };
+                    // The user has stopped it, that is no failure.
+                    if f.progress.is_none() && kind(v) == "error" {
+                        return;
+                    }
                     f.update(v, true);
                     if m.out && f.ready {
                         f.selected = self
@@ -2006,6 +2038,62 @@ mod tests {
             |_| {},
         );
         assert!(m.thread.rows.is_empty() && m.thread.fetching);
+    }
+    #[test]
+    fn a_download_can_be_stopped() {
+        let mut m = model();
+        let clip = |id: i64| {
+            json!({"@type":"message","id":id,"chat_id":1,"can_be_saved":true,
+            "content":{"@type":"messageVideo","video":{"video":{"id":70,"size":100}}}})
+        };
+        m.event(
+            &json!({"@type":"updateNewMessage","message":clip(3)}),
+            |_| {},
+        );
+        m.event(
+            &json!({"@type":"updateNewMessage","message":clip(4)}),
+            |_| {},
+        );
+        let file = |m: &Model, id: i64| m.thread.rows[&id].attachment.clone().unwrap();
+        let key = file(&m, 3).key;
+        let run = |m: &mut Model, c| {
+            let (mut out, (tx, mut rx)) = (vec![], oneshot::channel());
+            m.command((c, tx), |q| out.push(q));
+            (out, rx.try_recv())
+        };
+        let stop = || Command::Cancel { key: key.clone() };
+        // Nothing is being loaded yet.
+        assert_eq!(run(&mut m, stop()).1, Ok(Err("invalid")));
+        let load = || Command::Fetch {
+            chat: 1,
+            id: 3,
+            key: key.clone(),
+        };
+        let ask = run(&mut m, load()).0.remove(0);
+        m.event(
+            &json!({"@type":"updateFile","file":{"id":70,"local":{"downloaded_size":40}}}),
+            |_| {},
+        );
+        assert_eq!(file(&m, 3).progress, Some(40));
+        let (sent, answer) = run(&mut m, stop());
+        assert_eq!(answer, Ok(Ok(())));
+        assert_eq!(
+            sent[0],
+            json!({"@type":"cancelDownloadFile","file_id":70,"only_if_pending":false})
+        );
+        m.event(
+            &json!({"@type":"error","code":400,"message":"Canceled","@extra":ask["@extra"]}),
+            |_| {},
+        );
+        let a = file(&m, 3);
+        assert!(a.progress.is_none() && !a.failed && !a.ready);
+        // It can be started again, and a real refusal is still told.
+        let ask = run(&mut m, load()).0.remove(0);
+        m.event(
+            &json!({"@type":"error","code":400,"@extra":ask["@extra"]}),
+            |_| {},
+        );
+        assert!(file(&m, 3).failed);
     }
     #[test]
     fn a_jump_leads_to_the_end_of_the_chat() {

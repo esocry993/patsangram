@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
 import { showGallery } from "./gallery"
 import { Icon } from "./icons"
-import { explain, set } from "./inbox"
+import { command, explain, set } from "./inbox"
 import { saveAs, source, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { copyImage, quietly } from "./native"
 import type { Point } from "./Picker"
-import { Track, Voice } from "./player"
+import { Ring, Track, Voice } from "./player"
 import { useNear } from "./Stickers"
 import { day, length, size, status, type Presence } from "./when"
 
@@ -25,6 +25,8 @@ type Item = {
 }
 type Page = { items: Item[]; total: number; next: number }
 export const fetchFile = (key: string) => quietly({ kind: "fetch", key })
+const halt = (key: string) =>
+  void command({ kind: "cancel", key }).catch(() => {})
 
 // A picture that is loaded when it comes near the screen.
 export function Thumb({ file, mini }: { file: string; mini?: string }) {
@@ -122,13 +124,20 @@ export function Shared({
     const at = shots.findIndex((s) => s.file.key === item.file!.key)
     showGallery(shots, at).catch(() => report("Не удалось открыть окно."))
   }
+  const halted = useRef("")
   async function save(file: Attachment) {
+    // The second press on the same file stops it.
+    if (busy === file.key) {
+      halted.current = file.key
+      return halt(file.key)
+    }
+    halted.current = ""
     setBusy(file.key)
     try {
       await fetchFile(file.key)
       await saveAs(file.key)
     } catch {
-      report("Не удалось сохранить файл.")
+      if (halted.current !== file.key) report("Не удалось сохранить файл.")
     } finally {
       if (alive.current) setBusy("")
     }
@@ -198,7 +207,11 @@ export function Shared({
                     {...context(m)}
                   >
                     <span className="round-button">
-                      <Icon name={busy === m.file!.key ? "clock" : "file"} />
+                      {busy === m.file!.key ? (
+                        <Ring value={30} />
+                      ) : (
+                        <Icon name="file" />
+                      )}
                     </span>
                     <span>
                       <b dir="auto">{m.file!.name}</b>
@@ -323,6 +336,7 @@ function Sound({ item, music }: { item: Item; music: boolean }) {
             .catch(() => {})
             .finally(() => setBusy(false))
         },
+    stop: () => halt(a.key),
   }
   return music ? (
     <Track

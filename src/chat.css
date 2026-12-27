@@ -837,10 +837,17 @@ input[type="search"]::-webkit-search-cancel-button {
   background: rgb(0 0 0 / 50%);
   color: #fff;
 }
-.ring {
+.loading {
+  display: grid;
+}
+.loading > * {
+  grid-area: 1 / 1;
+  place-self: center;
+}
+.loading > svg:first-child {
   animation: spin 1.6s linear infinite;
 }
-.ring circle {
+.loading circle {
   fill: none;
   stroke: currentColor;
   stroke-width: 2.4;

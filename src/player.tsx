@@ -148,6 +148,8 @@ type Sound = {
   busy?: number
   // Called instead of playing when the file is not here yet.
   start?: () => void
+  // Stops the download.
+  stop?: () => void
   played?: () => void
 }
 export function Voice({
@@ -157,6 +159,7 @@ export function Voice({
   waveform,
   busy,
   start,
+  stop,
   played,
 }: Sound & { waveform?: string }) {
   const now = useTrack(id)
@@ -169,8 +172,15 @@ export function Voice({
     <div className="voice">
       <button
         className="round-button"
-        aria-label={mine && now.playing ? "Пауза" : "Слушать"}
+        aria-label={
+          busy !== undefined
+            ? "Отменить загрузку"
+            : mine && now.playing
+              ? "Пауза"
+              : "Слушать"
+        }
         onClick={() => {
+          if (busy !== undefined) return stop?.()
           if (start) return start()
           if (!mine) played?.()
           toggle(id, src)
@@ -232,6 +242,7 @@ export function Track({
   bytes,
   busy,
   start,
+  stop,
 }: Sound & {
   name: string
   song?: { title: string; artist: string; cover: boolean }
@@ -261,8 +272,16 @@ export function Track({
         className="song-art"
         data-cover={!!(art || blur) || undefined}
         style={blur ? { backgroundImage: blur } : undefined}
-        aria-label={mine && now.playing ? "Пауза" : "Слушать"}
-        onClick={() => (start ? start() : toggle(id, src))}
+        aria-label={
+          busy !== undefined
+            ? "Отменить загрузку"
+            : mine && now.playing
+              ? "Пауза"
+              : "Слушать"
+        }
+        onClick={() =>
+          busy !== undefined ? stop?.() : start ? start() : toggle(id, src)
+        }
       >
         {art && <img src={art} alt="" onError={() => setArt("")} />}
         <span>
@@ -309,16 +328,20 @@ export function Track({
   )
 }
 
-export function Ring({ value, size = 26 }: { value: number; size?: number }) {
+// How much has come. The cross inside stops it.
+export function Ring({ value, size = 30 }: { value: number; size?: number }) {
   const around = 2 * Math.PI * 10
   return (
-    <svg className="ring" width={size} height={size} viewBox="0 0 24 24">
-      <circle
-        cx="12"
-        cy="12"
-        r="10"
-        strokeDasharray={`${around * Math.max(0.06, value / 100)} ${around}`}
-      />
-    </svg>
+    <span className="loading" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox="0 0 24 24">
+        <circle
+          cx="12"
+          cy="12"
+          r="10"
+          strokeDasharray={`${around * Math.max(0.06, value / 100)} ${around}`}
+        />
+      </svg>
+      <Icon name="close" size={Math.round(size * 0.56)} />
+    </span>
   )
 }
