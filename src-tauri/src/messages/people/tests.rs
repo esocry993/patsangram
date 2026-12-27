@@ -490,3 +490,50 @@ fn the_list_shows_whether_a_message_is_read() {
     assert_eq!(last(text(8, json!({})), 8), "checks");
     assert_eq!(last(text(8, json!({"is_outgoing":false})), 8), "");
 }
+
+#[test]
+fn the_cover_of_a_track_is_found_where_it_is() {
+    let mut m = model();
+    let track = |id: i64, more: Value| {
+        let mut audio = json!({"title":"Песня","audio":{"id":id + 100,"size":9}});
+        audio
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        json!({"@type":"messages","messages":[{"id":id,"chat_id":5,"can_be_saved":true,"content":{"@type":"messageAudio","audio":audio}}]})
+    };
+    let open = command(&mut m, json!({"kind":"open","chat":5})).0;
+    let page = open
+        .iter()
+        .find(|q| q["@type"] == "getChatHistory")
+        .unwrap()
+        .clone();
+    let mut both = track(1, json!({"album_cover_thumbnail":{"file":{"id":9}}}));
+    let bare = track(2, json!({}))["messages"][0].clone();
+    both["messages"].as_array_mut().unwrap().push(bare);
+    reply(&mut m, &page, both);
+    let key = |m: &Model, id: i64| m.thread.rows[&id].attachment.as_ref().unwrap().key.clone();
+    let first = json!({"kind":"art","key":key(&m, 1)});
+    let done = json!({"@type":"file","id":9,"local":{"is_downloading_completed":true,"path":"a"}});
+    let (sent, mut got) = inspect(&mut m, first.clone());
+    assert_eq!(sent[0]["file_id"], 9);
+    reply(&mut m, &sent[0], done);
+    assert_eq!(got.try_recv().unwrap().unwrap()["path"], "a");
+    // Telegram gives nothing: the beginning of the track itself is looked through.
+    let (sent, mut got) = inspect(&mut m, first);
+    let next = reply(&mut m, &sent[0], json!({"@type":"error","code":400}));
+    assert_eq!(
+        (num(&next[0]["file_id"]), num(&next[0]["limit"])),
+        (101, crate::cover::HEAD)
+    );
+    let part =
+        json!({"@type":"file","id":101,"local":{"is_downloading_completed":false,"path":"part"}});
+    reply(&mut m, &next[0], part);
+    assert_eq!(got.try_recv().unwrap().unwrap()["tags"], "part");
+    let second = json!({"kind":"art","key":key(&m, 2)});
+    let (sent, mut got) = inspect(&mut m, second);
+    assert_eq!(sent[0]["file_id"], 102);
+    // Nothing came at all.
+    reply(&mut m, &sent[0], json!({"@type":"error","code":400}));
+    assert!(got.try_recv().is_err());
+}

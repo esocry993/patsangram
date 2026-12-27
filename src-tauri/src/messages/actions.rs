@@ -167,6 +167,9 @@ pub(super) enum Step {
     Custom,
     Preview(bool),
     Cover,
+    // The file of a track and whether it is here: its picture did not come from Telegram.
+    Art(i64, bool),
+    Head,
     Forwards,
     Posts,
     Stickers,
@@ -204,6 +207,10 @@ pub async fn inspect(
         request,
         Inspect::Preview { .. } | Inspect::Custom { .. } | Inspect::Art { .. }
     );
+    let song = match &request {
+        Inspect::Art { key } => Some(key.clone()),
+        _ => None,
+    };
     let (answer, result) = oneshot::channel();
     let (tx, rx) = oneshot::channel();
     service
@@ -217,6 +224,17 @@ pub async fn inspect(
     }
     let root = app.path().app_local_data_dir().map_err(|_| ())?;
     tauri::async_runtime::spawn_blocking(move || {
+        if !value["tags"].is_null() {
+            // A complete file is found by its key, a beginning lies among the files of TDLib.
+            let own = song.and_then(|key| crate::downloads::resolve(&app, &key));
+            let part = || {
+                let p = std::path::Path::new(value["tags"].as_str()?);
+                let p = p.canonicalize().ok()?;
+                p.starts_with(root.canonicalize().ok()?).then_some(p)
+            };
+            let path = own.map(|(_, p)| p).or_else(part).ok_or(())?;
+            return crate::cover::from_file(&path).map(Value::String).ok_or(());
+        }
         let p = std::path::Path::new(string(&value["path"]));
         // Some emoji are only a shape and take the colour of the text.
         let mark = if value["tint"] == true { "tint:" } else { "" };
@@ -318,6 +336,16 @@ fn thumbnail(s: &Value) -> i64 {
         0
     }
 }
+// The cover inside a track: from the file that is here, or from its beginning.
+fn inner(file: i64, here: bool) -> Query {
+    if here {
+        return Query::Ready(json!({"tags":""}));
+    }
+    Query::Ask(
+        json!({"@type":"downloadFile","file_id":file,"priority":3,"offset":0,"limit":crate::cover::HEAD,"synchronous":true}),
+        Step::Head,
+    )
+}
 impl Model {
     pub(super) fn inspect_query(&mut self, request: Inspect) -> Option<Query> {
         let t = &self.thread;
@@ -373,12 +401,15 @@ impl Model {
                 let art = rows
                     .filter_map(|m| m.attachment.as_ref())
                     .find(|a| a.key == key)
-                    .or_else(|| self.shelf.items.get(&key))?
-                    .art()?;
-                Query::Ask(
-                    json!({"@type":"downloadFile","file_id":art,"priority":4,"synchronous":true}),
-                    Step::Preview(false),
-                )
+                    .or_else(|| self.shelf.items.get(&key))
+                    .filter(|a| a.is_song())?;
+                match art.art() {
+                    Some(id) => Query::Ask(
+                        json!({"@type":"downloadFile","file_id":id,"priority":4,"synchronous":true}),
+                        Step::Art(art.file, art.ready),
+                    ),
+                    None => inner(art.file, art.ready),
+                }
             }
             request @ (Inspect::Market { .. }
             | Inspect::Offers
@@ -427,6 +458,14 @@ impl Model {
             }
             Step::Preview(tint) if v["local"]["is_downloading_completed"] == true => {
                 ready(json!({"path":v["local"]["path"],"tint":tint}))
+            }
+            Step::Art(..) if v["local"]["is_downloading_completed"] == true => {
+                ready(json!({"path":v["local"]["path"]}))
+            }
+            // Telegram has no picture after all.
+            Step::Art(file, here) => Some(inner(file, here)),
+            Step::Head if !string(&v["local"]["path"]).is_empty() => {
+                ready(json!({"tags":v["local"]["path"]}))
             }
             Step::Stickers if matches!(kind(v), "stickers" | "foundStickers" | "stickerSet") => {
                 let mut items = vec![];

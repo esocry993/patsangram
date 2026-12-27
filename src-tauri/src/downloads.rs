@@ -16,6 +16,7 @@ use tauri::{
 pub struct Song {
     title: String,
     artist: String,
+    // Whether it makes sense to ask for the cover: it can also be inside the file.
     cover: bool,
     #[serde(skip)]
     art: i64,
@@ -139,7 +140,7 @@ impl Song {
         Self {
             title: string(&a["title"]).into(),
             artist: string(&a["performer"]).into(),
-            cover: art > 0,
+            cover: true,
             art,
         }
     }
@@ -148,6 +149,9 @@ impl Attachment {
     // The file with the cover of a track.
     pub fn art(&self) -> Option<i64> {
         self.song.as_ref().map(|s| s.art).filter(|id| *id > 0)
+    }
+    pub fn is_song(&self) -> bool {
+        self.song.is_some() && !self.lost
     }
     // A deleted message: only the local copy is left.
     pub fn saved(c: &Value, path: Option<PathBuf>) -> Option<Self> {
@@ -158,7 +162,7 @@ impl Attachment {
         // File numbers live only as long as the session, so the cover cannot be asked for.
         if let Some(song) = &mut a.song {
             song.art = 0;
-            song.cover = false;
+            song.cover = a.ready;
         }
         Some(a)
     }

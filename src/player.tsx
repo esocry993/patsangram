@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react"
 import { Icon } from "./icons"
-import { quietly } from "./native"
+import { picture, quietly } from "./native"
 import { length, size } from "./when"
 import { bars } from "./wave"
 
@@ -220,18 +220,46 @@ export function Voice({
   )
 }
 
+// The cover as a small round picture. Large ones from the files are made smaller at once.
 const covers = new Map<string, Promise<string>>()
-function cover(key: string) {
+function cover(id: string, here: boolean) {
+  const key = id + here
   let found = covers.get(key)
   if (!found) {
     if (covers.size >= 300) covers.delete(covers.keys().next().value!)
-    found = quietly<string>({ kind: "art", key })
-    found.catch(() => covers.delete(key))
+    found = quietly<string>({ kind: "art", key: id })
+      .then(async (src) => {
+        const image = await picture(src)
+        const side = Math.round(46 * Math.max(1, devicePixelRatio || 1) * 1.5)
+        const { naturalWidth: w, naturalHeight: h } = image
+        const cut = Math.min(w, h)
+        const canvas = document.createElement("canvas")
+        canvas.width = canvas.height = side
+        const g = canvas.getContext("2d")!
+        g.imageSmoothingQuality = "high"
+        g.drawImage(
+          image,
+          (w - cut) / 2,
+          (h - cut) / 2,
+          cut,
+          cut,
+          0,
+          0,
+          side,
+          side,
+        )
+        return canvas.toDataURL("image/jpeg", 0.88)
+      })
+      .catch(() => {
+        // Many tracks have none. Asked again only after a while.
+        setTimeout(() => covers.delete(key), 60_000)
+        return ""
+      })
     covers.set(key, found)
   }
   return found
 }
-// A track with its cover, which is also the button.
+// A track: a round button on its cover, the name and one line below.
 export function Track({
   id,
   src,
@@ -254,22 +282,21 @@ export function Track({
   const mine = now.id === id
   const whole = (mine && now.duration) || duration
   const share = mine && whole ? Math.min(1, now.time / whole) : 0
+  const here = !start
   const [art, setArt] = useState("")
   useEffect(() => {
-    if (!song?.cover) return
+    if (!song?.cover || art) return
     let live = true
-    cover(id)
-      .then((s) => live && setArt(s))
-      .catch(() => {})
+    void cover(id, here).then((s) => live && setArt(s))
     return () => {
       live = false
     }
-  }, [id])
+  }, [id, here])
   const blur = mini && !art ? `url("data:image/jpeg;base64,${mini}")` : ""
   return (
     <div className="song">
       <button
-        className="song-art"
+        className="round-button song-art"
         data-cover={!!(art || blur) || undefined}
         style={blur ? { backgroundImage: blur } : undefined}
         aria-label={
@@ -286,11 +313,11 @@ export function Track({
         {art && <img src={art} alt="" onError={() => setArt("")} />}
         <span>
           {busy !== undefined ? (
-            <Ring value={busy} size={24} />
+            <Ring value={busy} size={30} />
           ) : (
             <Icon
               name={start ? "down" : mine && now.playing ? "pause" : "play"}
-              size={21}
+              size={24}
             />
           )}
         </span>
@@ -299,28 +326,22 @@ export function Track({
         <b dir="auto" title={song?.title || name}>
           {song?.title || name.replace(/\.\w+$/, "")}
         </b>
-        <small dir="auto">{song?.artist || "Неизвестный исполнитель"}</small>
         {mine && !now.failed ? (
           <div className="song-line">
-            <small>{length(now.time)}</small>
             <Seek id={id} duration={duration} className="seek">
               <i style={{ width: share * 100 + "%" }} />
             </Seek>
-            <small>{length(whole)}</small>
+            <small>{length(now.time || whole)}</small>
           </div>
         ) : (
-          <small className="song-line">
+          <small className="song-line" dir="auto" title={song?.artist}>
             {mine
               ? "Ошибка файла"
-              : [
-                  whole && length(whole),
-                  bytes &&
-                    (busy === undefined
-                      ? size(bytes)
-                      : `${busy}% из ${size(bytes)}`),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+              : busy !== undefined
+                ? `${busy}% из ${size(bytes)}`
+                : [whole && length(whole), song?.artist]
+                    .filter(Boolean)
+                    .join(" · ") || size(bytes)}
           </small>
         )}
       </div>

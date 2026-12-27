@@ -960,45 +960,40 @@ input[type="search"]::-webkit-search-cancel-button {
 .song {
   display: flex;
   align-items: center;
-  gap: 12px;
-  width: 330px;
+  gap: 11px;
+  width: 272px;
   max-width: 100%;
   padding: 3px 0;
 }
 .song-art {
   position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 58px;
-  height: 58px;
   overflow: hidden;
-  border-radius: 11px;
-  background: var(--accent) center / cover;
-  color: var(--in);
-}
-.out .song-art:not([data-cover]) {
-  background-color: var(--out-dim);
-  color: var(--out);
+  background-position: center;
+  background-size: cover;
 }
 .song-art img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  border-radius: 50%;
 }
 .song-art span {
   position: relative;
-  display: grid;
-  place-items: center;
 }
-.song-art[data-cover] span {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: rgb(0 0 0 / 52%);
+/* The sign is seen on a light cover as well. */
+.song-art[data-cover] {
   color: #fff;
+}
+.song-art[data-cover]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 34%);
+}
+.song-art[data-cover] > span {
+  z-index: 1;
 }
 .song-body {
   flex: 1;
@@ -1012,24 +1007,20 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .song-body b {
   font-weight: 600;
-}
-.song-body small {
   line-height: 1.35;
 }
 .out .song small {
   color: var(--out-dim);
 }
-.song-body > .song-line {
-  height: 17px;
+.song-line {
+  height: 19px;
+  font-variant-numeric: tabular-nums;
 }
 .song-body > div.song-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   overflow: visible;
-}
-.song-line small {
-  font-variant-numeric: tabular-nums;
 }
 .song-line .seek {
   flex: 1;

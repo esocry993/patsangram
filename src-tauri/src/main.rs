@@ -2,6 +2,7 @@
 mod alerts;
 mod archive;
 mod auth;
+mod cover;
 mod desktop;
 mod dialogs;
 mod dispatcher;
