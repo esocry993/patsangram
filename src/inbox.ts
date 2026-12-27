@@ -1,0 +1,428 @@
+import type { Paint } from "./Backdrop"
+import type { Entity } from "./format"
+import { invoke } from "@tauri-apps/api/core"
+import { useEffect, useState } from "react"
+import type { Presence } from "./when"
+
+export interface Dialog {
+  kind: "user" | "group" | "channel"
+  peer: number
+  online: boolean
+  // The emoji status, the badge of Premium and of a verified account.
+  emoji: string
+  premium: boolean
+  verified: boolean
+  muted: boolean
+  marked: boolean
+  write: boolean
+  member: boolean
+  admin: boolean
+  contact: boolean
+  blocked: boolean
+  avatar: number
+  id: number
+  title: string
+  date: number
+  preview: string
+  unread: number
+  pinned: boolean
+  channel: boolean
+  saved: boolean
+  read: number
+  // The state of the last message when it is the own one.
+  tick: "" | "clock" | "warn" | "check" | "checks"
+  // The message with a tiny picture, 0 without it.
+  thumb: number
+  archived: boolean
+}
+export type Action =
+  | { kind: "edit"; text: string; entities: Entity[] }
+  | { kind: "delete"; revoke: boolean }
+  | { kind: "forward"; target: number }
+  | { kind: "react"; emoji: string; custom: string | null; remove: boolean }
+  | { kind: "listen" }
+  | { kind: "pin"; on: boolean; both: boolean }
+  | { kind: "forget" }
+
+// A reaction: a usual emoji or a custom one by its identifier.
+export type Emote = { emoji: string; custom: string | null }
+
+export interface Message {
+  entities: Entity[]
+  plain: boolean
+  caption: string | null
+  reactions: (Emote & { paid: boolean; count: number; chosen: boolean })[]
+  attachment: import("./Media").Attachment | null
+  avatar: number
+  reply: number
+  id: number
+  date: number
+  sender: string
+  emoji: string
+  premium: boolean
+  views: number
+  // How many times it was forwarded.
+  shares: number
+  call: Past | null
+  gift: Present | null
+  poll: Poll | null
+  text: string
+  out: boolean
+  edited: boolean
+  state: "pending" | "sent" | "failed"
+  sponsor: string | null
+  from: number
+  forward: string
+  album: string
+  service: boolean
+  deleted: number
+}
+// A gift, its picture is the attachment of the message.
+export type Present = {
+  kind: "gift" | "unique" | "premium" | "stars"
+  title: string
+  from: string
+  to: string
+  note: string
+  entities: Entity[]
+  stars: number
+  months: number
+  days: number
+  paint: Paint | null
+  refunded: boolean
+}
+export type Past = {
+  video: boolean
+  reason: "" | "missed" | "declined" | "lost"
+  duration: number
+}
+export type Call = {
+  id: number
+  user: number
+  title: string
+  avatar: number
+  out: boolean
+  video: boolean
+  state: "calling" | "ringing" | "incoming" | "exchanging" | "ready" | "ended"
+  reason: string
+  emojis: string[]
+}
+export type Wall = {
+  kind: "image" | "pattern" | "fill"
+  key: string
+  ready: boolean
+  colors: string[]
+  angle: number
+  blur: boolean
+  dim: number
+  intensity: number
+  inverted: boolean
+}
+export type DialogAction =
+  | { kind: "pin" | "read" | "archive"; on: boolean }
+  | { kind: "mute"; seconds: number }
+  | { kind: "clear" | "delete"; revoke: boolean }
+  | { kind: "leave" | "join" }
+export type Account =
+  | { kind: "name"; first: string; last: string }
+  | { kind: "username"; name: string }
+  | { kind: "bio"; text: string }
+  | { kind: "photo"; image: string }
+  | { kind: "unphoto"; id: string }
+  | { kind: "status"; emoji: string | null }
+  | { kind: "birthday"; day: number; month: number; year: number }
+
+export interface Inbox {
+  wall: Wall | null
+  call: Call | null
+  stars: number
+  // Whether a gift is offered beside the message field, and the birthday.
+  giving: { button: boolean; day: number; month: number } | null
+  me: number
+  presence: Presence
+  typing: { name: string; action: string } | null
+  alerts_ready: boolean | null
+  current: Dialog | null
+  anchor: number
+  revision: number
+  dialogs: Dialog[]
+  active: number
+  loading: boolean
+  more: boolean
+  failed: boolean
+  messages: Message[]
+  ads: Message[]
+  fetching: boolean
+  older: boolean
+  problem: boolean
+  // Whether there may be more archived chats.
+  stowed: boolean
+  // Pinned messages of the open chat, the newest first.
+  pins: Pin[]
+}
+export type NewPoll = {
+  question: string
+  options: string[]
+  anonymous: boolean
+  multiple: boolean
+  right: number | null
+}
+export type Poll = {
+  question: string
+  options: {
+    text: string
+    votes: number
+    percent: number
+    chosen: boolean
+    busy: boolean
+    right: boolean
+  }[]
+  total: number
+  anonymous: boolean
+  multiple: boolean
+  quiz: boolean
+  again: boolean
+  closed: boolean
+  seen: boolean
+  note: string
+}
+export type Pin = { id: number; text: string; mini: string }
+type Command =
+  | { kind: "act"; chat: number; id: number; action: Action }
+  | { kind: "sticker"; chat: number; file: number; answer?: number }
+  | {
+      kind: "voice"
+      chat: number
+      audio: string
+      duration: number
+      waveform: string
+      answer?: number
+    }
+  | {
+      kind: "round"
+      chat: number
+      video: string
+      duration: number
+      length: number
+      answer?: number
+    }
+  | { kind: "dialog"; chat: number; action: DialogAction }
+  | {
+      kind: "contact"
+      user: number
+      first: string
+      last: string
+      phone: string
+      share: boolean
+    }
+  | { kind: "uncontact"; user: number }
+  | { kind: "block"; user: number; on: boolean }
+  | {
+      kind: "gift"
+      user: number
+      gift: string
+      stars: number
+      text: string
+      private: boolean
+    }
+  | {
+      kind: "resold"
+      user: number
+      name: string
+      stars: number
+      text: string
+      private: boolean
+    }
+  | { kind: "account"; edit: Account }
+  | {
+      kind: "wall"
+      chat: number
+      image: string | null
+      blur: boolean
+      dim: number
+      both: boolean
+    }
+  | {
+      kind: "call"
+      action:
+        | { kind: "start"; user: number; video: boolean }
+        | { kind: "accept"; call: number }
+        | { kind: "signal"; call: number; data: string }
+        | {
+            kind: "end"
+            call: number
+            duration: number
+            video: boolean
+            lost: boolean
+          }
+        | { kind: "clear" }
+    }
+  | { kind: "jump"; chat: number; id: number }
+  | { kind: "fetch"; chat: number; id: number; key: string }
+  | { kind: "more" | "back" | "stowed" }
+  // One of the methods listed in manage.rs.
+  | { kind: "set"; name: string; args: object }
+  | { kind: "chatPhoto"; chat: number; image: string | null }
+  | {
+      kind: "story"
+      // Who will see it, for the own stories.
+      who?: "all" | "contacts" | "close"
+      chat: number
+      image: string
+      caption: string
+      hours: number
+      keep: boolean
+    }
+  | { kind: "poll"; chat: number; poll: NewPoll }
+  | { kind: "visit"; chat: number }
+  | { kind: "chat"; user: number }
+  | { kind: "terminate"; session: string }
+  | { kind: "open" | "older"; chat: number }
+  | {
+      kind: "send"
+      entities: Entity[]
+      chat: number
+      text: string
+      answer?: number
+      attachment?: string
+    }
+  | { kind: "discard"; chat: number }
+  | { kind: "seen"; chat: number; ids: number[] }
+  | { kind: "sponsor"; chat: number; id: number }
+
+export const command = (command: Command) =>
+  invoke<void>("messaging", { command })
+
+export const set = (name: string, args: object) =>
+  command({ kind: "set", name, args })
+
+// What to say when Telegram refuses.
+const reasons: Record<string, string> = {
+  limit: "Telegram просит подождать. Попробуйте позже.",
+  premium: "Для этого нужен Telegram Premium.",
+  privacy: "Не разрешено настройками приватности этого человека.",
+  occupied: "Это имя уже занято.",
+  name: "Такое имя не подходит.",
+  stars: "Не хватает звёзд.",
+  sold: "Этот подарок уже раскупили.",
+  price: "Цена выросла, подарок не куплен. Список обновлён.",
+  invalid: "Действие сейчас недоступно.",
+}
+export const explain = (e: unknown) =>
+  reasons[String(e)] ?? "Telegram не подтвердил действие. Проверьте соединение."
+
+export type View = Inbox & { first: number }
+// The list grows upwards, so its first index has to move back with every older page.
+export function merge(old: View | null, next: Inbox): View {
+  const { messages } = next
+  let first = 1_000_000
+  if (
+    old?.active === next.active &&
+    old.anchor === next.anchor &&
+    old.messages.length
+  ) {
+    const added = messages.findIndex((m) => m.id === old.messages[0].id)
+    first = old.first - Math.max(0, added)
+  }
+  return { ...next, first }
+}
+export function useInbox() {
+  const [data, setData] = useState<View | null>(null)
+  const [error, setError] = useState("")
+  useEffect(() => {
+    let live = true
+    async function observe() {
+      let after: number | null = null
+      while (live) {
+        const next: Inbox = await invoke("inbox", { after })
+        if (!live) return
+        after = next.revision
+        setData((old) => merge(old, next))
+      }
+    }
+    observe().catch(() => {
+      if (live)
+        setError("Связь с приложением прервана. Перезапустите программу.")
+    })
+    return () => {
+      live = false
+    }
+  }, [])
+  function act(action: Command) {
+    setError("")
+    command(action).catch(() =>
+      setError("Не удалось выполнить действие. Повторите попытку."),
+    )
+  }
+  return { data, error, act }
+}
+
+// Only report messages actually visible in a focused window, including after Alt+Tab.
+export function useReadReceipts(chat: number) {
+  useEffect(() => {
+    const seen = new Set<number>()
+    const visible = new Set<number>()
+    let timer: number | undefined
+    function flush() {
+      if (
+        document.hidden ||
+        !document.hasFocus() ||
+        document.querySelector("dialog[open]")
+      )
+        return
+      const ids = [...visible].filter((id) => !seen.has(id)).slice(0, 100)
+      if (!ids.length) return
+      ids.forEach((id) => seen.add(id))
+      command({ kind: "seen", chat, ids }).catch(() =>
+        ids.forEach((id) => seen.delete(id)),
+      )
+    }
+    function schedule() {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(flush, 180)
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = Number((entry.target as HTMLElement).dataset.mid)
+          const ad = entry.target.hasAttribute("data-ad")
+          if (entry.isIntersecting && (!ad || entry.intersectionRatio >= 0.999))
+            visible.add(id)
+          else visible.delete(id)
+        }
+        schedule()
+      },
+      { threshold: [0, 0.999, 1] },
+    )
+    const root = document.getElementById("timeline")!
+    function visit(node: Node, add: boolean) {
+      if (!(node instanceof HTMLElement)) return
+      const handle = (el: HTMLElement) => {
+        if (add) observer.observe(el)
+        else {
+          observer.unobserve(el)
+          visible.delete(Number(el.dataset.mid))
+        }
+      }
+      if (node.matches("[data-mid]")) handle(node)
+      node.querySelectorAll<HTMLElement>("[data-mid]").forEach(handle)
+    }
+    visit(root, true)
+    const changes = new MutationObserver((records) => {
+      records.forEach((record) => {
+        record.removedNodes.forEach((n) => visit(n, false))
+        record.addedNodes.forEach((n) => visit(n, true))
+      })
+    })
+    changes.observe(root, { childList: true, subtree: true })
+    window.addEventListener("focus", schedule)
+    document.addEventListener("visibilitychange", schedule)
+    return () => {
+      observer.disconnect()
+      changes.disconnect()
+      window.clearTimeout(timer)
+      window.removeEventListener("focus", schedule)
+      document.removeEventListener("visibilitychange", schedule)
+    }
+  }, [chat])
+}

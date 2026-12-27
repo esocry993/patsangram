@@ -1,0 +1,12 @@
+.tools/
+.env*
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.dll
+*.db*
+*.log
+*.dpapi
+*.sqlite*
+Rustgram/

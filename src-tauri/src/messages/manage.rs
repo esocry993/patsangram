@@ -1,0 +1,441 @@
+use super::*;
+use people::{picture, short};
+
+// Settings of the account and of own channels. The interface may name only these methods,
+// their answers hold no files and no messages.
+const GET: &[&str] = &[
+    "getUserPrivacySettingRules",
+    "getBlockedMessageSenders",
+    "getReadDatePrivacySettings",
+    "getAccountTtl",
+    "getPremiumState",
+    "getMessageStatistics",
+    "getChatStatistics",
+    "getStatisticalGraph",
+    "getPremiumFeatures",
+    "getBusinessChatLinks",
+    "getTimeZones",
+    "getChatBoostStatus",
+    "getAvailableChatBoostSlots",
+    "getChatBoostLink",
+    "canPostStory",
+    "getSuitablePersonalChats",
+];
+const SET: &[&str] = &[
+    "setUserPrivacySettingRules",
+    "setMessageSenderBlockList",
+    "setReadDatePrivacySettings",
+    "setAccountTtl",
+    "setPersonalChat",
+    "setBusinessLocation",
+    "setBusinessOpeningHours",
+    "setBusinessStartPage",
+    "setBusinessGreetingMessageSettings",
+    "setBusinessAwayMessageSettings",
+    "createBusinessChatLink",
+    "deleteBusinessChatLink",
+    "addQuickReplyShortcutMessage",
+    "deleteQuickReplyShortcut",
+    "boostChat",
+    "setChatTitle",
+    "setChatDescription",
+    "setSupergroupUsername",
+    "toggleSupergroupSignMessages",
+    "toggleChatHasProtectedContent",
+    "setPollAnswer",
+    "deleteStory",
+];
+fn named(list: &[&str], name: &str, mut args: Value) -> Option<Value> {
+    if !list.contains(&name) || !args.is_object() {
+        return None;
+    }
+    args["@type"] = json!(name);
+    Some(args)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewPoll {
+    question: String,
+    options: Vec<String>,
+    anonymous: bool,
+    multiple: bool,
+    // The number of the right answer makes it a quiz.
+    right: Option<usize>,
+}
+impl NewPoll {
+    pub(super) fn content(&self) -> Option<Value> {
+        let text = |s: &str| json!({"@type":"formattedText","text":s.trim(),"entities":[]});
+        let fits = |s: &String, limit| !s.trim().is_empty() && short(s, limit);
+        if !fits(&self.question, 255)
+            || !(1..=12).contains(&self.options.len())
+            || !self.options.iter().all(|o| fits(o, 100))
+            || self.right.is_some_and(|i| i >= self.options.len())
+        {
+            return None;
+        }
+        let kind = match self.right {
+            Some(i) => {
+                json!({"@type":"inputPollTypeQuiz","correct_option_ids":[i],"explanation":text("")})
+            }
+            None => json!({"@type":"inputPollTypeRegular","allow_adding_options":false}),
+        };
+        let options: Vec<_> = self
+            .options
+            .iter()
+            .map(|o| json!({"@type":"inputPollOption","text":text(o)}))
+            .collect();
+        Some(
+            json!({"@type":"inputMessagePoll","question":text(&self.question),"options":options,"description":text(""),
+            "is_anonymous":self.anonymous,"allows_multiple_answers":self.multiple && self.right.is_none(),
+            "allows_revoting":self.right.is_none(),"members_only":false,"country_codes":[],"shuffle_options":false,
+            "hide_results_until_closes":false,"type":kind,"open_period":0,"close_date":0,"is_closed":false}),
+        )
+    }
+}
+// Who will see an own story.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Who {
+    #[default]
+    All,
+    Contacts,
+    Close,
+}
+impl Who {
+    fn rule(self) -> Value {
+        match self {
+            Who::All => json!({"@type":"storyPrivacySettingsEveryone","except_user_ids":[]}),
+            Who::Contacts => json!({"@type":"storyPrivacySettingsContacts","except_user_ids":[]}),
+            Who::Close => json!({"@type":"storyPrivacySettingsCloseFriends"}),
+        }
+    }
+}
+// A poll in a message, as the interface draws it.
+pub(super) fn poll(c: &Value) -> Option<Value> {
+    if kind(c) != "messagePoll" {
+        return None;
+    }
+    let p = &c["poll"];
+    let quiz = kind(&p["type"]) == "pollTypeQuiz";
+    let right: Vec<i64> = list(&p["type"]["correct_option_ids"])
+        .iter()
+        .map(num)
+        .collect();
+    let options: Vec<_> = list(&p["options"])
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            json!({"text":o["text"]["text"],"votes":o["voter_count"],"percent":o["vote_percentage"],
+            "chosen":o["is_chosen"]==true,"busy":o["is_being_chosen"]==true,"right":right.contains(&(i as i64))})
+        })
+        .collect();
+    Some(
+        json!({"question":p["question"]["text"],"options":options,"total":num(&p["total_voter_count"]),
+        "anonymous":p["is_anonymous"]==true,"multiple":p["allows_multiple_answers"]==true,"quiz":quiz,
+        "again":p["allows_revoting"]==true,"closed":p["is_closed"]==true,"seen":p["can_see_results"]==true,
+        "note":string(&p["type"]["explanation"]["text"])}),
+    )
+}
+
+impl Model {
+    pub(super) fn read(&self, name: &str, args: Value) -> Option<Query> {
+        Some(Query::Ask(named(GET, name, args)?, Step::Plain))
+    }
+    // Changes that Telegram answers only with success or a refusal.
+    pub(super) fn manage(&mut self, cmd: Command) -> Option<Value> {
+        let input = |path: String| json!({"@type":"inputFileLocal","path":path});
+        Some(match cmd {
+            Command::Set { name, args } => {
+                let chat = &args["chat_id"];
+                // 0 takes the channel away from the own profile.
+                let none = name == "setPersonalChat" && num(chat) == 0;
+                if chat.is_number() && !none && !self.dialogs.items.contains_key(&num(chat)) {
+                    return None;
+                }
+                named(SET, &name, args)?
+            }
+            Command::ChatPhoto { chat, image } if self.dialogs.rights(chat).info => {
+                let photo = match image {
+                    Some(image) => {
+                        let path = self.hold(picture(&image)?)?;
+                        json!({"@type":"inputChatPhotoStatic","photo":input(path)})
+                    }
+                    None => Value::Null,
+                };
+                json!({"@type":"setChatPhoto","chat_id":chat,"photo":photo})
+            }
+            Command::Story {
+                chat,
+                image,
+                caption,
+                hours,
+                keep,
+                who,
+            } if self.dialogs.rights(chat).story
+                && [6, 12, 24, 48].contains(&hours)
+                && short(&caption, 2048) =>
+            {
+                let path = self.hold(picture(&image)?)?;
+                json!({"@type":"postStory","chat_id":chat,"content":{"@type":"inputStoryContentPhoto","photo":input(path),"added_sticker_file_ids":[]},
+                    "caption":{"@type":"formattedText","text":caption.trim(),"entities":[]},
+                    "privacy_settings":who.rule(),
+                    "album_ids":[],"active_period":hours * 3600,"is_posted_to_chat_page":keep,"protect_content":false})
+            }
+            _ => return None,
+        })
+    }
+    // What the menu of a chat can offer.
+    pub(super) fn tools(&self, chat: i64) -> Option<Query> {
+        let d = self.dialogs.items.get(&chat)?;
+        if chat < -1_000_000_000_000 {
+            return Some(Query::Ask(
+                json!({"@type":"getSupergroupFullInfo","supergroup_id":d.peer}),
+                Step::Tools(chat),
+            ));
+        }
+        Some(Query::Ready(self.toolbox(chat, &Value::Null)?))
+    }
+    fn toolbox(&self, chat: i64, full: &Value) -> Option<Value> {
+        let d = self.dialogs.items.get(&chat)?;
+        let r = self.dialogs.rights(chat);
+        let big = chat < -1_000_000_000_000;
+        // A direct chat of a channel leads back to the channel, which is of no use here.
+        let direct = if d.channel {
+            num(&full["direct_messages_chat_id"])
+        } else {
+            0
+        };
+        Some(
+            json!({"info":r.info,"story":big && r.story,"stories":big && r.stories,"owner":r.owner,"boost":big && !r.direct,
+            "group":big.then_some(d.peer),"poll":self.dialogs.writable(chat) && !r.direct && (d.kind != "user" || d.saved || self.dialogs.status(chat).kind == "bot"),
+            "discussion":num(&full["linked_chat_id"]),"direct":direct,"export":!d.protected && d.ttl == 0,
+            "stats":full["can_get_statistics"] == true,"protected":d.protected,"sign":r.sign,"clear":d.erase.0 || d.erase.1,"revoke":d.erase.1,
+            "title":d.title,"avatar":d.avatar,"username":r.username,"about":string(&full["description"]),
+            "link":string(&full["invite_link"]["invite_link"]),"admins":num(&full["administrator_count"]),
+            "members":num(&full["member_count"])}),
+        )
+    }
+    pub(super) fn managed(&mut self, step: Step, v: &Value) -> Option<Query> {
+        if kind(v) == "error" {
+            return None;
+        }
+        Some(Query::Ready(match step {
+            Step::Plain => v.clone(),
+            Step::Tools(chat) => self.toolbox(chat, v)?,
+            Step::Forwards => self.forwards(v),
+            Step::Posts => list(&v["messages"])
+                .iter()
+                .filter(|m| m.is_object())
+                .map(|m| json!({"id":m["id"],"date":m["date"],"text":body(&m["content"])}))
+                .collect(),
+            Step::Replies => self.replies.values().cloned().collect(),
+            Step::Stories => {
+                let items: Vec<_> = list(&v["stories"])
+                    .iter()
+                    .filter_map(|s| self.story(s))
+                    .collect();
+                let next = list(&v["stories"]).last().map_or(0, |s| num(&s["id"]));
+                json!({"items":items,"total":v["total_count"],"next":next})
+            }
+            _ => return None,
+        }))
+    }
+    // An old story looks like a message with a photo or a video.
+    fn story(&mut self, s: &Value) -> Option<Value> {
+        let c = match kind(&s["content"]) {
+            "storyContentPhoto" => json!({"@type":"messagePhoto","photo":s["content"]["photo"]}),
+            "storyContentVideo" => json!({"@type":"messageVideo","video":s["content"]["video"]}),
+            _ => return None,
+        };
+        let file = self.shelf.put(Attachment::parse(&c)?);
+        let thumb = people::small(&c).map(|a| self.shelf.put(a));
+        Some(
+            json!({"id":s["id"],"date":s["date"],"out":true,"sender":"","file":file,"thumb":thumb.map(|t| t.key),
+            "text":string(&s["caption"]["text"]),"links":[],"views":num(&s["interaction_info"]["view_count"]),"kept":s["is_posted_to_chat_page"]}),
+        )
+    }
+    // Who shared a post where everybody can see it.
+    fn forwards(&self, v: &Value) -> Value {
+        let items: Vec<_> = list(&v["forwards"])
+            .iter()
+            .filter_map(|f| {
+                let story = kind(f) == "publicForwardStory";
+                let m = &f[if story { "story" } else { "message" }];
+                let chat = num(&m[if story { "poster_chat_id" } else { "chat_id" }]);
+                let who = self.names(&[chat]);
+                let who = list(&who).first()?;
+                Some(json!({"chat":chat,"id":if story {0} else {num(&m["id"])},"story":story,"title":who["title"],"avatar":who["avatar"],
+                    "date":m["date"],"views":num(&m["interaction_info"]["view_count"])}))
+            })
+            .collect();
+        json!({"items":items,"total":v["total_count"],"next":v["next_offset"]})
+    }
+    pub(super) fn names(&self, ids: &[i64]) -> Value {
+        ids.iter()
+            .filter_map(|&id| {
+                if id > 0 {
+                    return self.dialogs.person(id);
+                }
+                let d = self.dialogs.dialog(id)?;
+                Some(json!({"id":id,"title":d.title,"avatar":d.avatar,"emoji":d.emoji,"premium":false,"username":self.dialogs.rights(id).username,"status":self.dialogs.status(id)}))
+            })
+            .collect()
+    }
+    // Ready answers of a business account arrive as updates.
+    pub(super) fn reply_event(&mut self, v: &Value) {
+        match kind(v) {
+            "updateQuickReplyShortcut" => {
+                let s = &v["shortcut"];
+                self.replies.insert(
+                    num(&s["id"]),
+                    json!({"id":s["id"],"name":s["name"],"text":body(&s["first_message"]["content"]),"count":s["message_count"]}),
+                );
+            }
+            "updateQuickReplyShortcutDeleted" => {
+                self.replies.remove(&num(&v["shortcut_id"]));
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn only_listed_methods_are_called() {
+    let mut m = Model::default();
+    assert!(m.read("getPremiumState", json!({})).is_some());
+    for name in ["deleteAccount", "setPersonalChat", "getMe"] {
+        assert!(m.read(name, json!({})).is_none());
+    }
+    let mut set = |name: &str, args: Value| {
+        m.manage(Command::Set {
+            name: name.into(),
+            args,
+        })
+    };
+    assert!(set("deleteAccount", json!({})).is_none());
+    assert!(set("logOut", json!({})).is_none());
+    // The name of the method cannot be replaced from inside, a chat has to be known.
+    let q = set(
+        "setPersonalChat",
+        json!({"chat_id":0,"@type":"deleteAccount"}),
+    );
+    assert_eq!(q.unwrap()["@type"], "setPersonalChat");
+    assert!(set("setPersonalChat", json!({"chat_id":-5})).is_none());
+}
+#[test]
+fn tools_follow_the_rights_in_a_channel() {
+    let mut m = Model::default();
+    let chat = -1_000_000_000_044i64;
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":chat,"title":"Канал","can_be_deleted_for_all_users":true,"has_protected_content":false,
+        "type":{"@type":"chatTypeSupergroup","supergroup_id":44,"is_channel":true},"positions":[{"list":{"@type":"chatListMain"},"order":"8"}]}}));
+    let status = |s: Value| json!({"@type":"updateSupergroup","supergroup":{"id":44,"is_channel":true,"sign_messages":true,"status":s}});
+    let full = json!({"@type":"supergroupFullInfo","linked_chat_id":-7,"direct_messages_chat_id":-9,"description":"О канале","administrator_count":2});
+    m.dialogs.update(&status(
+        json!({"@type":"chatMemberStatusCreator","is_member":true}),
+    ));
+    let own = m.toolbox(chat, &full).unwrap();
+    for name in [
+        "info", "story", "stories", "owner", "poll", "export", "clear", "sign",
+    ] {
+        assert_eq!(own[name], true, "{name}");
+    }
+    assert_eq!((num(&own["discussion"]), num(&own["direct"])), (-7, -9));
+    m.dialogs
+        .update(&status(json!({"@type":"chatMemberStatusMember"})));
+    let seen = m.toolbox(chat, &full).unwrap();
+    for name in ["info", "story", "stories", "owner", "poll"] {
+        assert_eq!(seen[name], false, "{name}");
+    }
+    // A subscriber cannot change anything even by asking directly.
+    let photo = Command::ChatPhoto { chat, image: None };
+    assert!(m.manage(photo).is_none());
+}
+#[test]
+fn own_stories_and_public_shares() {
+    let mut m = Model::default();
+    m.dialogs.own(7);
+    assert!(m.dialogs.rights(7).story && !m.dialogs.rights(8).story && !m.dialogs.rights(7).info);
+    let close = serde_json::to_value(Who::Close.rule()).unwrap();
+    assert_eq!(close["@type"], "storyPrivacySettingsCloseFriends");
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":-1_000_000_000_050i64,"title":"Сосед","type":{"@type":"chatTypeSupergroup","supergroup_id":50,"is_channel":true},"positions":[]}}));
+    let v = json!({"@type":"publicForwards","total_count":2,"next_offset":"more","forwards":[
+        {"@type":"publicForwardMessage","message":{"id":31,"chat_id":-1_000_000_000_050i64,"date":5,"interaction_info":{"view_count":12}}},
+        {"@type":"publicForwardStory","story":{"id":3,"poster_chat_id":-1_000_000_000_050i64,"date":6}}]});
+    let shown = m.forwards(&v);
+    assert_eq!(
+        (&shown["total"], &shown["next"]),
+        (&json!(2), &json!("more"))
+    );
+    assert_eq!(
+        (
+            &shown["items"][0]["title"],
+            &shown["items"][0]["id"],
+            &shown["items"][0]["views"]
+        ),
+        (&json!("Сосед"), &json!(31), &json!(12))
+    );
+    assert_eq!(shown["items"][1]["story"], true);
+}
+#[test]
+fn polls_are_made_and_shown() {
+    let new = |options: &[&str], right| NewPoll {
+        question: "Куда идём?".into(),
+        options: options.iter().map(|s| s.to_string()).collect(),
+        anonymous: true,
+        multiple: true,
+        right,
+    };
+    let c = new(&["Горы", "Море"], None).content().unwrap();
+    assert_eq!(c["options"][1]["text"]["text"], "Море");
+    assert_eq!(c["allows_multiple_answers"], true);
+    let quiz = new(&["Горы", "Море"], Some(1)).content().unwrap();
+    assert_eq!(quiz["type"]["correct_option_ids"], json!([1]));
+    assert_eq!(quiz["allows_multiple_answers"], false);
+    assert!(new(&["Горы", " "], None).content().is_none());
+    assert!(new(&["Горы"], Some(1)).content().is_none());
+    let shown = poll(&json!({"@type":"messagePoll","poll":{"question":{"text":"Куда?"},"total_voter_count":3,"is_anonymous":true,
+        "options":[{"text":{"text":"Горы"},"voter_count":2,"vote_percentage":67,"is_chosen":true},{"text":{"text":"Море"},"voter_count":1,"vote_percentage":33}],
+        "type":{"@type":"pollTypeQuiz","correct_option_ids":[1]}}})).unwrap();
+    assert_eq!(shown["options"][0]["chosen"], true);
+    assert_eq!(shown["options"][1]["right"], true);
+    assert!(poll(&json!({"@type":"messageText"})).is_none());
+}
+#[test]
+fn the_page_is_understood() {
+    let command = |v: Value| serde_json::from_value::<Command>(v).is_ok();
+    assert!(command(json!({"kind":"set","name":"boostChat","args":{}})));
+    assert!(command(json!({"kind":"chatPhoto","chat":1,"image":null})));
+    assert!(command(
+        json!({"kind":"story","chat":1,"image":"","caption":"","hours":24,"keep":false})
+    ));
+    assert!(command(
+        json!({"kind":"poll","chat":1,"poll":{"question":"","options":[],"anonymous":true,"multiple":false,"right":null}})
+    ));
+    assert!(command(json!({"kind":"visit","chat":-5})));
+    assert!(command(
+        json!({"kind":"dialog","chat":1,"action":{"kind":"clear","revoke":true}})
+    ));
+    let inspect = |v: Value| serde_json::from_value::<super::Inspect>(v).is_ok();
+    assert!(inspect(
+        json!({"kind":"get","name":"getPremiumState","args":{}})
+    ));
+    assert!(inspect(json!({"kind":"tools","chat":1})));
+    assert!(inspect(json!({"kind":"names","ids":[1,-2]})));
+    assert!(inspect(json!({"kind":"replies"})));
+    assert!(inspect(json!({"kind":"cover","id":"9"})));
+    assert!(inspect(json!({"kind":"posts","chat":1,"ids":[2]})));
+    assert!(inspect(json!({"kind":"art","key":"0"})));
+    assert!(inspect(
+        json!({"kind":"forwards","chat":1,"id":2,"offset":""})
+    ));
+    assert!(command(
+        json!({"kind":"story","chat":1,"who":"close","image":"","caption":"","hours":24,"keep":false})
+    ));
+    assert!(command(
+        json!({"kind":"act","chat":1,"id":2,"action":{"kind":"react","emoji":"","custom":"5","remove":false}})
+    ));
+    assert!(inspect(json!({"kind":"stories","chat":1,"from":0})));
+    assert!(inspect(json!({"kind":"peek","chat":1,"from":0})));
+    assert!(inspect(json!({"kind":"fetch","key":"0"})));
+}

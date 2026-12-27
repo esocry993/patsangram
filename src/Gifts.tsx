@@ -1,0 +1,565 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Backdrop, type Paint } from "./Backdrop"
+import { command, explain, type Message } from "./inbox"
+import { Icon } from "./icons"
+import { Media } from "./Media"
+import { quietly } from "./native"
+import { Sheet } from "./Picker"
+import { RichText } from "./RichText"
+import { Stars, TopUp } from "./Stars"
+import { load, useNear, type Sticker } from "./Stickers"
+import { StickerArt } from "./StickerArt"
+import { StarIcon } from "./Shapes"
+import { day, plural } from "./when"
+
+type Gift = {
+  id: string
+  stars: number
+  sticker: Sticker
+  premium: boolean
+  birthday: boolean
+  // Telegram itself still sells it.
+  direct: boolean
+  // How many of them their owners sell, and the lowest price.
+  resale: number
+  floor: number
+  title: string
+  total: number
+  left: number
+}
+export function Art({ file, still }: { file: number; still?: boolean }) {
+  const [ref, near] = useNear<HTMLSpanElement>("80px")
+  const [src, setSrc] = useState("")
+  useEffect(() => {
+    if (!near || src) return
+    let live = true
+    load(file)
+      .then((s) => live && setSrc(s))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [near])
+  return (
+    <span className="gift-art" ref={ref}>
+      {near && src && <StickerArt src={src} alt="" still={still} />}
+    </span>
+  )
+}
+const stars = (n: number) => <Stars n={n} />
+
+// A gift in the chat.
+export function Present({
+  message: m,
+  chat,
+  personal,
+  person,
+}: {
+  message: Message
+  chat: number
+  personal: boolean
+  person: (id: number) => void
+}) {
+  const g = m.gift!
+  const from = g.from || (m.out ? "" : m.sender)
+  const time = g.months
+    ? plural(g.months, "месяц", "месяца", "месяцев")
+    : g.days
+      ? plural(g.days, "день", "дня", "дней")
+      : ""
+  return (
+    <div
+      className="present"
+      style={g.paint ? { color: g.paint.ink } : undefined}
+    >
+      {g.paint && <Backdrop paint={g.paint} unit={62} middle={80} />}
+      {m.attachment && !m.attachment.lost ? (
+        <Media
+          key={m.attachment.key}
+          chat={chat}
+          id={m.id}
+          file={m.attachment}
+        />
+      ) : (
+        <span className="present-icon">
+          {g.kind === "stars" ? (
+            <StarIcon size={96} />
+          ) : (
+            <Icon name="gift" size={64} />
+          )}
+        </span>
+      )}
+      <b dir="auto">
+        {/* In a private chat it is clear who gave it to whom. */}
+        {personal
+          ? m.out
+            ? "Ваш подарок"
+            : "Вам подарок"
+          : from
+            ? `Подарок от ${from}`
+            : "Подарок"}
+      </b>
+      {g.kind === "premium" ? (
+        <span>Telegram Premium{time && ` на ${time}`}</span>
+      ) : g.title ? (
+        <span dir="auto">{g.title}</span>
+      ) : (
+        g.stars > 0 && <Stars n={g.stars} />
+      )}
+      {g.note && (
+        <div className="present-note">
+          <RichText
+            person={person}
+            value={{ text: g.note, entities: g.entities }}
+          />
+        </div>
+      )}
+      {g.refunded && <small>Возвращён</small>}
+    </div>
+  )
+}
+
+// A unique gift that its owner sells.
+type Resold = {
+  name: string
+  title: string
+  number: number
+  stars: number
+  sticker: Sticker
+  model: string
+  backdrop: string
+  symbol: string
+  paint: Paint | null
+}
+type Choice = { gift: Gift } | { resold: Resold }
+
+// Choosing and sending a gift. Nothing is paid before the last button.
+export function SendGift({
+  user,
+  title,
+  balance,
+  report,
+  close,
+}: {
+  user: number
+  title: string
+  balance: number
+  report: (text: string) => void
+  close: () => void
+}) {
+  const [gifts, setGifts] = useState<Gift[]>()
+  const [failed, setFailed] = useState(false)
+  const [tab, setTab] = useState<"all" | "market">("all")
+  const [market, setMarket] = useState<Gift>()
+  const [fresh, setFresh] = useState(0)
+  const [chosen, choose] = useState<Choice>()
+  const [text, setText] = useState("")
+  const [hide, setHide] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [top, setTop] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
+  // Where every list was left: all gifts and the sales of one of them.
+  const left = useRef([0, 0])
+  const level = chosen ? 2 : market ? 1 : 0
+  useEffect(() => {
+    quietly<Gift[]>({ kind: "gifts" })
+      .then(setGifts)
+      .catch(() => setFailed(true))
+  }, [])
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = left.current[level] ?? 0
+  }, [level])
+  function enter(next: () => void) {
+    left.current[level] = body.current?.scrollTop ?? 0
+    left.current[level + 1] = 0
+    setError("")
+    next()
+  }
+  function back() {
+    setError("")
+    if (chosen) choose(undefined)
+    else setMarket(undefined)
+  }
+  async function send(choice: Choice) {
+    setBusy(true)
+    setError("")
+    try {
+      await command(
+        "gift" in choice
+          ? {
+              kind: "gift",
+              user,
+              gift: choice.gift.id,
+              stars: choice.gift.stars,
+              text,
+              private: hide,
+            }
+          : {
+              kind: "resold",
+              user,
+              name: choice.resold.name,
+              stars: choice.resold.stars,
+              text,
+              private: hide,
+            },
+      )
+      report("Подарок отправлен.")
+      close()
+    } catch (e) {
+      setError(explain(e))
+      setBusy(false)
+      if ("resold" in choice && (e === "price" || e === "sold")) {
+        choose(undefined)
+        setFresh((n) => n + 1)
+      }
+    }
+  }
+  const unique = chosen && "resold" in chosen ? chosen.resold : undefined
+  const item = unique ?? (chosen && "gift" in chosen ? chosen.gift : undefined)
+  const shown = gifts?.filter((g) => tab === "all" || g.resale > 0)
+  return (
+    <Sheet
+      title={
+        unique
+          ? `${unique.title} #${unique.number}`
+          : chosen
+            ? "Подарок"
+            : market
+              ? market.title || "Маркет"
+              : `Подарок: ${title}`
+      }
+      busy={busy}
+      body={body}
+      close={() => (level ? back() : close())}
+      kind={"light card gifting" + (level ? " inner" : "")}
+    >
+      {level > 0 && (
+        <button className="flat step-back" aria-label="Назад" onClick={back}>
+          <Icon name="back" />
+        </button>
+      )}
+      <div className="balance">
+        <span>Ваш баланс</span>
+        {stars(balance)}
+        <button className="link" onClick={() => setTop(true)}>
+          Пополнить
+        </button>
+      </div>
+      {chosen && item && (
+        <div className="gift-view">
+          <div className={"gift-stage" + (unique ? " unique" : "")}>
+            {unique?.paint && (
+              <Backdrop paint={unique.paint} unit={65} middle={100} />
+            )}
+            <Art file={item.sticker.file} />
+          </div>
+          {unique && (
+            <dl className="traits">
+              {[
+                ["Модель", unique.model],
+                ["Фон", unique.backdrop],
+                ["Узор", unique.symbol],
+              ].map(
+                ([name, value]) =>
+                  value && (
+                    <div key={name}>
+                      <dt>{name}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ),
+              )}
+            </dl>
+          )}
+          <textarea
+            placeholder="Пожелание (необязательно)"
+            maxLength={255}
+            rows={3}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+          />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={hide}
+              onChange={(e) => setHide(e.target.checked)}
+            />
+            Скрыть имя и текст от всех, кроме получателя
+          </label>
+          {error && <p role="alert">{error}</p>}
+          {balance < item.stars ? (
+            <button className="primary wide" onClick={() => setTop(true)}>
+              Не хватает {(item.stars - balance).toLocaleString("ru")}{" "}
+              <StarIcon size={18} /> Пополнить
+            </button>
+          ) : (
+            <button
+              className="primary wide"
+              disabled={busy}
+              onClick={() => void send(chosen)}
+            >
+              Подарить за {item.stars.toLocaleString("ru")}{" "}
+              <StarIcon size={18} />
+            </button>
+          )}
+        </div>
+      )}
+      {/* The list stays as it was while one of its gifts is looked at. */}
+      {market && (
+        <Market
+          key={market.id + "/" + fresh}
+          gift={market}
+          hidden={!!chosen}
+          error={error}
+          pick={(resold) => enter(() => choose({ resold }))}
+        />
+      )}
+      {level === 0 &&
+        (failed ? (
+          <p role="alert">Telegram не отдал список подарков.</p>
+        ) : !shown ? (
+          <p>Загрузка…</p>
+        ) : (
+          <>
+            {gifts!.some((g) => g.resale > 0) && (
+              <div className="tabs">
+                {(["all", "market"] as const).map((t) => (
+                  <button
+                    key={t}
+                    aria-pressed={tab === t}
+                    onClick={() => setTab(t)}
+                  >
+                    {t === "all" ? "Все" : "Маркет"}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="gifts">
+              {shown.map((g) => {
+                // Sold out by Telegram, but owners may still sell theirs.
+                const resale = g.resale > 0 && (tab === "market" || !g.direct)
+                return (
+                  <button
+                    key={g.id}
+                    disabled={!g.direct && !resale}
+                    onClick={() =>
+                      enter(() => (resale ? setMarket(g) : choose({ gift: g })))
+                    }
+                  >
+                    {(resale || g.total > 0) && (
+                      <em>
+                        {resale
+                          ? tab === "market"
+                            ? g.resale.toLocaleString("ru") + " шт."
+                            : "на маркете"
+                          : g.direct
+                            ? `осталось ${g.left.toLocaleString("ru")}`
+                            : "раскуплен"}
+                      </em>
+                    )}
+                    <Art file={g.sticker.file} still />
+                    {resale ? (
+                      <span className="floor">от {stars(g.floor)}</span>
+                    ) : (
+                      stars(g.stars)
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+          </>
+        ))}
+      {top && (
+        <TopUp
+          balance={balance}
+          need={item?.stars}
+          close={() => setTop(false)}
+        />
+      )}
+    </Sheet>
+  )
+}
+
+const orders = [
+  ["price", "Сначала дешёвые"],
+  ["date", "Сначала новые"],
+  ["number", "По номеру"],
+] as const
+// Unique gifts of one kind that people sell.
+function Market({
+  gift,
+  hidden,
+  error,
+  pick,
+}: {
+  gift: Gift
+  hidden: boolean
+  error: string
+  pick: (g: Resold) => void
+}) {
+  const [query, setQuery] = useState("")
+  const [order, setOrder] = useState<(typeof orders)[number][0]>("price")
+  const [items, setItems] = useState<Resold[]>([])
+  const [next, setNext] = useState("")
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
+  const end = useRef<HTMLDivElement>(null)
+  // Only the answer to the latest question is shown.
+  const turn = useRef(0)
+  function more(offset: string) {
+    const mine = ++turn.current
+    setState("loading")
+    quietly<{ items: Resold[]; next: string } | { error: string }>({
+      kind: "market",
+      gift: gift.id,
+      query,
+      order,
+      offset,
+    })
+      .then((p) => {
+        if (mine !== turn.current) return
+        if ("error" in p) return setState("failed")
+        setItems((old) => {
+          // A gift can move to the next page while the list is being read.
+          const seen = new Set(offset ? old.map((g) => g.name) : [])
+          return (offset ? old : []).concat(
+            p.items.filter((g) => !seen.has(g.name)),
+          )
+        })
+        setNext(p.next)
+        setState("ready")
+      })
+      .catch(() => mine === turn.current && setState("failed"))
+  }
+  const latest = useRef(more)
+  latest.current = more
+  const first = useRef(true)
+  useEffect(() => {
+    // The next page belongs to the previous question.
+    setNext("")
+    setState("loading")
+    const timer = setTimeout(() => latest.current(""), first.current ? 0 : 300)
+    first.current = false
+    return () => {
+      clearTimeout(timer)
+      turn.current++
+    }
+  }, [query, order])
+  useEffect(() => {
+    if (state !== "ready" || !next || hidden) return
+    const watcher = new IntersectionObserver(
+      ([e]) => e.isIntersecting && latest.current(next),
+      { rootMargin: "300px" },
+    )
+    watcher.observe(end.current!)
+    return () => watcher.disconnect()
+  }, [state, next, hidden, items])
+  return (
+    <div className="market" hidden={hidden}>
+      <div className="market-find">
+        <input
+          type="search"
+          placeholder="Модель, фон или узор"
+          maxLength={64}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <select
+          aria-label="Порядок"
+          value={order}
+          onChange={(e) => setOrder(e.target.value as typeof order)}
+        >
+          {orders.map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="gifts">
+        {items.map((g) => (
+          <button
+            key={g.name}
+            className="unique"
+            title={[g.model, g.backdrop, g.symbol].filter(Boolean).join(" · ")}
+            onClick={() => pick(g)}
+          >
+            {g.paint && <Backdrop paint={g.paint} unit={36} middle={56} />}
+            <em>#{g.number}</em>
+            <Art file={g.sticker.file} still />
+            {stars(g.stars)}
+          </button>
+        ))}
+      </div>
+      <div ref={end} />
+      {state === "loading" ? (
+        <p>Загрузка…</p>
+      ) : state === "failed" ? (
+        <p>
+          <button className="link" onClick={() => more(next)}>
+            Не загрузилось. Повторить
+          </button>
+        </p>
+      ) : (
+        !items.length && !next && <p>Ничего не продаётся</p>
+      )}
+    </div>
+  )
+}
+
+type Received = {
+  sticker: Sticker
+  date: number
+  from: string
+  text: string
+  stars: number
+  title: string | null
+  paint: Paint | null
+}
+export function ReceivedGifts({ id }: { id: number }) {
+  const [list, setList] = useState<Received[]>([])
+  const [next, setNext] = useState("")
+  const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
+  function more(offset: string) {
+    setState("loading")
+    quietly<{ items: Received[]; next: string }>({
+      kind: "received",
+      id,
+      offset,
+    })
+      .then((p) => {
+        setList((old) => old.concat(p.items))
+        setNext(p.next)
+        setState("ready")
+      })
+      .catch(() => setState("failed"))
+  }
+  useEffect(() => more(""), [id])
+  return (
+    <>
+      <div className="gifts">
+        {list.map((g, i) => (
+          <span
+            key={i}
+            title={[g.title, g.from && "От: " + g.from, g.text, day(g.date)]
+              .filter(Boolean)
+              .join("\n")}
+            className={g.paint ? "unique" : undefined}
+          >
+            {g.paint && <Backdrop paint={g.paint} unit={36} middle={56} />}
+            <Art file={g.sticker.file} still />
+            {g.title ? <small>{g.title}</small> : stars(g.stars)}
+          </span>
+        ))}
+      </div>
+      {state === "loading" && <p>Загрузка…</p>}
+      {state === "failed" && <p role="alert">Не удалось загрузить подарки.</p>}
+      {state === "ready" && next && (
+        <button className="wide" onClick={() => more(next)}>
+          Показать ещё
+        </button>
+      )}
+      {state === "ready" && !list.length && <p>Подарков нет</p>}
+    </>
+  )
+}

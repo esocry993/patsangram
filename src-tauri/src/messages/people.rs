@@ -1,0 +1,595 @@
+use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::io::Write;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum DialogAction {
+    Pin { on: bool },
+    // To the archive or back to the main list.
+    Archive { on: bool },
+    // Seconds, 0 turns the sound on.
+    Mute { seconds: i64 },
+    Read { on: bool },
+    Clear { revoke: bool },
+    Delete { revoke: bool },
+    Leave,
+    Join,
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Account {
+    Name { first: String, last: String },
+    Username { name: String },
+    Bio { text: String },
+    // A square JPEG prepared by the interface.
+    Photo { image: String },
+    Unphoto { id: String },
+    Status { emoji: Option<String> },
+    // All zeros remove the birthday, the year may be unknown.
+    Birthday { day: u8, month: u8, year: u16 },
+}
+
+// A short reason that the interface can explain.
+pub fn reason(v: &Value) -> &'static str {
+    let text = string(&v["message"]).to_uppercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if v["code"] == 429 || has(&["FLOOD", "TOO MANY REQUESTS"]) {
+        "limit"
+    } else if has(&["PREMIUM"]) {
+        "premium"
+    } else if has(&["PRIVACY", "NOT_ALLOWED"]) {
+        "privacy"
+    } else if has(&["OCCUPIED", "PURCHASE_AVAILABLE"]) {
+        "occupied"
+    } else if has(&["USERNAME_INVALID", "NOT_MODIFIED"]) {
+        "name"
+    } else if has(&["BALANCE_TOO_LOW", "STARS"]) {
+        "stars"
+    } else if has(&["USAGE_LIMITED", "SOLD"]) {
+        "sold"
+    } else {
+        "rejected"
+    }
+}
+pub(super) fn short(text: &str, limit: usize) -> bool {
+    text.encode_utf16().count() <= limit && !text.contains('\0')
+}
+pub(super) fn picture(data: &str) -> Option<tempfile::NamedTempFile> {
+    if data.len() > 14_000_000 {
+        return None;
+    }
+    let bytes = STANDARD.decode(data).ok()?;
+    if !bytes.starts_with(&[255, 216, 255]) {
+        return None;
+    }
+    let mut f = tempfile::Builder::new().suffix(".jpg").tempfile().ok()?;
+    f.write_all(&bytes).ok()?;
+    let size = imagesize::size(f.path()).ok()?;
+    (size.width > 0 && size.height > 0).then_some(f)
+}
+
+impl Model {
+    // Requests whose only answer is success or an error.
+    pub(super) fn request(&mut self, cmd: Command) -> Option<Value> {
+        let user = |id: i64| json!({"@type":"messageSenderUser","user_id":id});
+        Some(match cmd {
+            Command::Dialog { chat, action } => {
+                let d = self.dialogs.dialog(chat)?;
+                match action {
+                    DialogAction::Pin { on } => {
+                        let list = if d.archived {
+                            "chatListArchive"
+                        } else {
+                            "chatListMain"
+                        };
+                        json!({"@type":"toggleChatIsPinned","chat_list":{"@type":list},"chat_id":chat,"is_pinned":on})
+                    }
+                    DialogAction::Archive { on } if !d.saved => {
+                        let list = if on {
+                            "chatListArchive"
+                        } else {
+                            "chatListMain"
+                        };
+                        json!({"@type":"addChatToList","chat_id":chat,"chat_list":{"@type":list}})
+                    }
+                    DialogAction::Mute { seconds } if seconds >= 0 => {
+                        let mut settings = d.notify;
+                        if !settings.is_object() {
+                            return None;
+                        }
+                        settings["use_default_mute_for"] = json!(false);
+                        settings["mute_for"] = json!(seconds.min(i64::from(i32::MAX)));
+                        json!({"@type":"setChatNotificationSettings","chat_id":chat,"notification_settings":settings})
+                    }
+                    DialogAction::Read { on: true } if d.unread > 0 && d.last > 0 => {
+                        json!({"@type":"viewMessages","chat_id":chat,"message_ids":[d.last],
+                            "source":{"@type":"messageSourceChatList"},"force_read":true})
+                    }
+                    DialogAction::Read { on } => {
+                        json!({"@type":"toggleChatIsMarkedAsUnread","chat_id":chat,"is_marked_as_unread":!on})
+                    }
+                    DialogAction::Clear { revoke } => {
+                        json!({"@type":"deleteChatHistory","chat_id":chat,"remove_from_chat_list":false,"revoke":revoke})
+                    }
+                    DialogAction::Delete { revoke } if !d.saved => {
+                        json!({"@type":"deleteChatHistory","chat_id":chat,"remove_from_chat_list":true,"revoke":revoke})
+                    }
+                    DialogAction::Leave if d.kind != "user" => {
+                        json!({"@type":"leaveChat","chat_id":chat})
+                    }
+                    DialogAction::Join if d.kind != "user" => {
+                        json!({"@type":"joinChat","chat_id":chat})
+                    }
+                    _ => return None,
+                }
+            }
+            Command::Contact {
+                user,
+                first,
+                last,
+                phone,
+                share,
+            } if self.dialogs.users.contains_key(&user)
+                && !first.trim().is_empty()
+                && short(&first, 64)
+                && short(&last, 64)
+                && short(&phone, 32) =>
+            {
+                json!({"@type":"addContact","user_id":user,"share_phone_number":share,
+                    "contact":{"@type":"importedContact","phone_number":phone,"first_name":first.trim(),"last_name":last.trim()}})
+            }
+            Command::Uncontact { user } => json!({"@type":"removeContacts","user_ids":[user]}),
+            Command::Block { user: id, on } if self.dialogs.users.contains_key(&id) => {
+                json!({"@type":"setMessageSenderBlockList","sender_id":user(id),
+                    "block_list":on.then(||json!({"@type":"blockListMain"}))})
+            }
+            Command::Gift {
+                user: id,
+                gift,
+                stars,
+                text,
+                private,
+            } if self.dialogs.users.contains_key(&id)
+                && stars > 0
+                && self.gifts.get(&gift) == Some(&stars)
+                && short(&text, 255) =>
+            {
+                json!({"@type":"sendGift","gift_id":gift,"owner_id":user(id),"is_private":private,"pay_for_upgrade":false,
+                    "text":{"@type":"formattedText","text":text.trim(),"entities":[]}})
+            }
+            Command::Resold {
+                user: id,
+                name,
+                stars,
+                text,
+                private,
+            } if self.dialogs.users.contains_key(&id)
+                && stars > 0
+                && self.market.get(&name) == Some(&stars)
+                && short(&text, 255) =>
+            {
+                json!({"@type":"sendResoldGift","gift_name":name,"owner_id":user(id),"is_private":private,
+                    "price":{"@type":"giftResalePriceStar","star_count":stars},
+                    "text":{"@type":"formattedText","text":text.trim(),"entities":[]}})
+            }
+            Command::Wall {
+                chat,
+                image,
+                blur,
+                dim,
+                both,
+            } if self.dialogs.items.get(&chat)?.kind == "user" => match image {
+                Some(data) => {
+                    let path = self.hold(picture(&data)?)?;
+                    json!({"@type":"setChatBackground","chat_id":chat,
+                        "background":{"@type":"inputBackgroundLocal","background":{"@type":"inputFileLocal","path":path}},
+                        "type":{"@type":"backgroundTypeWallpaper","is_blurred":blur,"is_moving":false},
+                        "dark_theme_dimming":dim.min(100),"only_for_self":!both})
+                }
+                None => {
+                    json!({"@type":"deleteChatBackground","chat_id":chat,"restore_previous":false})
+                }
+            },
+            Command::Account { edit } => match edit {
+                Account::Name { first, last }
+                    if !first.trim().is_empty() && short(&first, 64) && short(&last, 64) =>
+                {
+                    json!({"@type":"setName","first_name":first.trim(),"last_name":last.trim()})
+                }
+                Account::Username { name } if short(&name, 32) => {
+                    json!({"@type":"setUsername","username":name.trim()})
+                }
+                Account::Bio { text } if short(&text, 140) => {
+                    json!({"@type":"setBio","bio":text.trim()})
+                }
+                Account::Photo { image } => {
+                    let path = self.hold(picture(&image)?)?;
+                    json!({"@type":"setProfilePhoto","is_public":false,
+                        "photo":{"@type":"inputChatPhotoStatic","photo":{"@type":"inputFileLocal","path":path}}})
+                }
+                Account::Unphoto { id } => {
+                    json!({"@type":"deleteProfilePhoto","profile_photo_id":id})
+                }
+                Account::Status { emoji } => {
+                    json!({"@type":"setEmojiStatus","emoji_status":emoji.map(|id|json!({"@type":"emojiStatus",
+                        "type":{"@type":"emojiStatusTypeCustomEmoji","custom_emoji_id":id},"expiration_date":0}))})
+                }
+                Account::Birthday {
+                    day: 0,
+                    month: 0,
+                    year: 0,
+                } => json!({"@type":"setBirthdate","birthdate":null}),
+                Account::Birthday { day, month, year }
+                    if (1..=31).contains(&day)
+                        && (1..=12).contains(&month)
+                        && (year == 0 || (1900..2100).contains(&year)) =>
+                {
+                    json!({"@type":"setBirthdate","birthdate":{"@type":"birthdate","day":day,"month":month,"year":year}})
+                }
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+
+    // The private chat with a user has the same identifier, but it may not exist yet.
+    fn in_chat(&self, id: i64, query: Value, step: Step) -> Option<Query> {
+        if self.dialogs.items.contains_key(&id) {
+            Some(Query::Ask(query, step))
+        } else if self.dialogs.users.contains_key(&id) {
+            Some(Query::Ask(
+                json!({"@type":"createPrivateChat","user_id":id,"force":false}),
+                Step::Then(query, Box::new(step)),
+            ))
+        } else {
+            None
+        }
+    }
+    pub(super) fn people_query(&mut self, request: Inspect) -> Option<Query> {
+        let ask = |q: Value, step: Step| Some(Query::Ask(q, step));
+        match request {
+            Inspect::Photos { id } if self.dialogs.users.contains_key(&id) => ask(
+                json!({"@type":"getUserProfilePhotos","user_id":id,"offset":0,"limit":100}),
+                Step::Photos,
+            ),
+            // A group has only its current photo.
+            Inspect::Photos { id } => ask(self.dialogs.full_info(id)?, Step::Photos),
+            Inspect::Counts { id } => {
+                let filters: Vec<_> = [
+                    "Photo",
+                    "Video",
+                    "Document",
+                    "Url",
+                    "VoiceAndVideoNote",
+                    "Audio",
+                    "Animation",
+                ]
+                .iter()
+                .map(|f| json!({"@type":format!("searchMessagesFilter{f}")}))
+                .collect();
+                self.in_chat(
+                    id,
+                    json!({"@type":"getChatMessageCounts","chat_id":id,"filters":filters,"return_local":false}),
+                    Step::Counts,
+                )
+            }
+            Inspect::Shared { id, filter, from } if from >= 0 => {
+                let filter = match filter.as_str() {
+                    "photos" => "Photo",
+                    "videos" => "Video",
+                    "files" => "Document",
+                    "links" => "Url",
+                    "voice" => "VoiceAndVideoNote",
+                    "music" => "Audio",
+                    "gifs" => "Animation",
+                    _ => return None,
+                };
+                self.in_chat(
+                    id,
+                    json!({"@type":"searchChatMessages","chat_id":id,"query":"","from_message_id":from,"offset":0,"limit":60,
+                        "filter":{"@type":format!("searchMessagesFilter{filter}")}}),
+                    Step::Shared(id),
+                )
+            }
+            Inspect::Common { id } => ask(
+                json!({"@type":"getGroupsInCommon","user_id":id,"offset_chat_id":0,"limit":100}),
+                Step::Chats,
+            ),
+            Inspect::Contacts => ask(json!({"@type":"getContacts"}), Step::People),
+            Inspect::Packs { custom } => ask(
+                json!({"@type":"getInstalledStickerSets","sticker_type":sticker_type(custom)}),
+                Step::Packs,
+            ),
+            Inspect::Pack { id } => {
+                ask(json!({"@type":"getStickerSet","set_id":id}), Step::Stickers)
+            }
+            Inspect::Cover { id } => ask(json!({"@type":"getStickerSet","set_id":id}), Step::Cover),
+            Inspect::Posts { chat, ids } if ids.len() <= 100 && self.dialogs.items.contains_key(&chat) => ask(
+                json!({"@type":"getMessages","chat_id":chat,"message_ids":ids}),
+                Step::Posts,
+            ),
+            Inspect::Forwards { chat, id, offset } if offset.len() <= 512 => ask(
+                json!({"@type":"getMessagePublicForwards","chat_id":chat,"message_id":id,"offset":offset,"limit":50}),
+                Step::Forwards,
+            ),
+            Inspect::Recent => ask(
+                json!({"@type":"getRecentStickers","is_attached":false}),
+                Step::Stickers,
+            ),
+            Inspect::Favorites => ask(json!({"@type":"getFavoriteStickers"}), Step::Stickers),
+            Inspect::Known { ids } if !ids.is_empty() && ids.len() <= 200 => ask(
+                json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":ids}),
+                Step::Stickers,
+            ),
+            Inspect::Gifts => ask(json!({"@type":"getAvailableGifts"}), Step::Gifts),
+            Inspect::Received { id, offset } => ask(
+                json!({"@type":"getReceivedGifts","owner_id":{"@type":"messageSenderUser","user_id":id},
+                    "collection_id":0,"exclude_unsaved":true,"offset":offset,"limit":60}),
+                Step::Received,
+            ),
+            Inspect::Username { name } => ask(
+                json!({"@type":"checkChatUsername","chat_id":self.dialogs.me(),"username":name}),
+                Step::Username,
+            ),
+            Inspect::Fetch { key } => {
+                let a = self.shelf.items.get(&key)?;
+                if a.ready {
+                    return Some(Query::Ready(json!(true)));
+                }
+                ask(
+                    json!({"@type":"downloadFile","file_id":a.file,"priority":17,"synchronous":true}),
+                    Step::Shelf(key),
+                )
+            }
+            Inspect::Get { name, args } => self.read(&name, args),
+            Inspect::Tools { chat } => self.tools(chat),
+            Inspect::Names { ids } if ids.len() <= 500 => Some(Query::Ready(self.names(&ids))),
+            Inspect::Replies => ask(json!({"@type":"loadQuickReplyShortcuts"}), Step::Replies),
+            Inspect::Stories { chat, from } if self.dialogs.rights(chat).stories => ask(
+                json!({"@type":"getChatArchivedStories","chat_id":chat,"from_story_id":from,"limit":60}),
+                Step::Stories,
+            ),
+            Inspect::Line { call } => Some(Query::Ready(self.line(call)?)),
+            _ => None,
+        }
+    }
+
+    fn photos(&mut self, v: &Value) -> Vec<Value> {
+        let one = std::slice::from_ref(&v["photo"]);
+        let photos = if kind(v) == "chatPhotos" {
+            list(&v["photos"])
+        } else {
+            one
+        };
+        photos
+            .iter()
+            .filter_map(|p| {
+                let moving = &p["animation"];
+                let a = if num(&moving["file"]["id"]) > 0 {
+                    let side = &moving["length"];
+                    let media = json!({"width":side,"height":side,"minithumbnail":p["minithumbnail"]});
+                    Attachment::of("gif", &moving["file"], &media, "avatar.mp4")?
+                } else {
+                    let size = crate::downloads::largest(&p["sizes"])?;
+                    let media = json!({"width":size["width"],"height":size["height"],"minithumbnail":p["minithumbnail"]});
+                    Attachment::of("photo", &size["photo"], &media, "avatar.jpg")?
+                };
+                let mut item = serde_json::to_value(self.shelf.put(a)).ok()?;
+                item["id"] = p["id"].clone();
+                item["date"] = p["added_date"].clone();
+                Some(item)
+            })
+            .collect()
+    }
+    fn shared(&mut self, chat: i64, v: &Value) -> Value {
+        let open = self
+            .dialogs
+            .items
+            .get(&chat)
+            .is_some_and(|d| !d.protected && d.ttl == 0);
+        let items: Vec<_> = list(&v["messages"])
+            .iter()
+            .map(|m| {
+                let c = &m["content"];
+                let file = Attachment::parse(c)
+                    .filter(|_| open && eligible(m))
+                    .map(|a| self.shelf.put(a));
+                // A grid needs only small pictures.
+                let thumb = file.as_ref().and_then(|_| small(c)).map(|a| self.shelf.put(a));
+                json!({"id":m["id"],"date":m["date"],"out":m["is_outgoing"],"sender":self.dialogs.name(&m["sender_id"]),
+                    "file":file,"thumb":thumb.map(|t|t.key),"text":body(c),"links":links(c)})
+            })
+            .collect();
+        json!({"items":items,"total":v["total_count"],"next":v["next_from_message_id"]})
+    }
+    // What the interface needs to draw a sticker, and the right to load and send it.
+    pub(super) fn sticker(&mut self, s: &Value) -> Option<Value> {
+        let file = num(&s["sticker"]["id"]);
+        if file <= 0 {
+            return None;
+        }
+        if self.stickers.len() > 20_000 {
+            self.stickers.clear();
+        }
+        let custom = &s["full_type"]["custom_emoji_id"];
+        self.stickers.insert(
+            file,
+            json!({"sticker":{"id":file},"thumbnail":{"file":{"id":s["thumbnail"]["file"]["id"]}},
+                "format":s["format"],"width":s["width"],"height":s["height"],"emoji":s["emoji"],
+                "tint":s["full_type"]["needs_repainting"]==true}),
+        );
+        Some(json!({"file":file,"emoji":s["emoji"],"custom":custom}))
+    }
+    fn packs(&mut self, v: &Value) -> Vec<Value> {
+        list(&v["sets"])
+            .iter()
+            .filter_map(|set| {
+                let cover = self.cover(set);
+                Some(json!({"id":set["id"].as_str()?,"title":set["title"],"size":set["size"],"cover":cover}))
+            })
+            .collect()
+    }
+    fn cover(&mut self, set: &Value) -> Option<Value> {
+        let t = &set["thumbnail"];
+        let format = match kind(&t["format"]) {
+            "thumbnailFormatTgs" => "stickerFormatTgs",
+            "thumbnailFormatWebm" => "stickerFormatWebm",
+            "thumbnailFormatWebp" | "thumbnailFormatPng" | "thumbnailFormatJpeg" => {
+                "stickerFormatWebp"
+            }
+            _ => "",
+        };
+        let cover = if format.is_empty() {
+            // A whole pack lists its stickers, a short description only the first ones.
+            let first = |row: &str| list(&set[row]).first().cloned();
+            first("covers").or_else(|| first("stickers"))?
+        } else {
+            json!({"sticker":t["file"],"format":{"@type":format},"width":t["width"],"height":t["height"],
+                        "full_type":{"needs_repainting":set["needs_repainting"]}})
+        };
+        self.sticker(&cover).map(|s| s["file"].clone())
+    }
+    fn gifts(&mut self, v: &Value) -> Vec<Value> {
+        list(&v["gifts"])
+            .iter()
+            .filter_map(|offer| {
+                let g = &offer["gift"];
+                let id = g["id"].as_str()?;
+                let stars = num(&g["star_count"]);
+                let limits = &g["overall_limits"];
+                let resale = num(&offer["resale_count"]);
+                let floor = num(&offer["min_resale_star_count"]);
+                // Telegram sells it for the usual price: no auction, and some are left.
+                let direct = g["auction_info"].is_null()
+                    && (limits.is_null() || num(&limits["remaining_count"]) > 0);
+                if direct {
+                    self.gifts.insert(id.into(), stars);
+                } else if !g["auction_info"].is_null() && resale == 0 {
+                    return None;
+                }
+                Some(json!({"id":id,"stars":stars,"sticker":self.sticker(&g["sticker"])?,"premium":g["is_premium"],
+                    "birthday":g["is_for_birthday"],"direct":direct,"resale":resale,"floor":floor,"title":offer["title"],"total":num(&limits["total_count"]),"left":num(&limits["remaining_count"])}))
+            })
+            .collect()
+    }
+    fn received(&mut self, v: &Value) -> Value {
+        let gifts: Vec<_> = list(&v["gifts"])
+            .iter()
+            .filter_map(|r| {
+                let g = &r["gift"]["gift"];
+                let unique = kind(&r["gift"]) == "sentGiftUpgraded";
+                let art = if unique { &g["model"]["sticker"] } else { &g["sticker"] };
+                Some(json!({"sticker":self.sticker(art)?,"date":r["date"],"from":self.dialogs.name(&r["sender_id"]),
+                    "text":r["text"]["text"],"stars":g["star_count"],"title":if unique {json!(format!("{} #{}",string(&g["title"]),num(&g["number"])))}else{Value::Null},
+                    "paint":unique.then(||Paint::unique(g))}))
+            })
+            .collect();
+        json!({"items":gifts,"next":v["next_offset"],"total":v["total_count"]})
+    }
+    pub(super) fn people_result(&mut self, step: Step, v: &Value) -> Option<Query> {
+        let ready = |v: Value| Some(Query::Ready(v));
+        if kind(v) == "error" {
+            return None;
+        }
+        match step {
+            Step::Then(query, next) => Some(Query::Ask(query, *next)),
+            Step::Photos => ready(self.photos(v).into()),
+            Step::Counts => ready(v["counts"].clone()),
+            Step::Shared(chat) => ready(self.shared(chat, v)),
+            Step::Chats => ready(
+                list(&v["chat_ids"])
+                    .iter()
+                    .filter_map(|id| self.dialogs.dialog(num(id)))
+                    .map(|d| json!({"id":d.id,"title":d.title,"avatar":d.avatar,"status":self.dialogs.status(d.id)}))
+                    .collect(),
+            ),
+            Step::People => {
+                let mut people: Vec<_> = list(&v["user_ids"])
+                    .iter()
+                    .filter_map(|id| self.dialogs.person(num(id)))
+                    .collect();
+                people.sort_by_key(|p| string(&p["title"]).to_lowercase());
+                ready(people.into())
+            }
+            Step::Packs => ready(self.packs(v).into()),
+            Step::Cover => ready(self.cover(v)?),
+            Step::Gifts => ready(self.gifts(v).into()),
+            Step::Received => ready(self.received(v)),
+            Step::Username => ready(json!(match kind(v) {
+                "checkChatUsernameResultOk" => "ok",
+                "checkChatUsernameResultUsernameInvalid" => "invalid",
+                "checkChatUsernameResultUsernameOccupied" => "occupied",
+                "checkChatUsernameResultUsernamePurchasable" => "sale",
+                _ => "limit",
+            })),
+            Step::Shelf(key) => {
+                self.dirty = true;
+                self.shelf.arrived(&key, v).then_some(())?;
+                ready(json!(true))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn sticker_type(custom: bool) -> Value {
+    json!({"@type":if custom {"stickerTypeCustomEmoji"} else {"stickerTypeRegular"}})
+}
+pub(super) fn small(c: &Value) -> Option<Attachment> {
+    let (file, media) = match kind(c) {
+        "messagePhoto" => {
+            let size = list(&c["photo"]["sizes"])
+                .iter()
+                .filter(|s| num(&s["width"]).max(num(&s["height"])) >= 200)
+                .min_by_key(|s| num(&s["width"]))?;
+            (&size["photo"], size)
+        }
+        "messageVideo" => {
+            let t = &c["video"]["thumbnail"];
+            (&t["file"], t)
+        }
+        _ => return None,
+    };
+    Attachment::of("photo", file, media, "thumb.jpg")
+}
+// Addresses in a message, in the order of the text.
+fn links(c: &Value) -> Vec<Value> {
+    let text = if kind(c) == "messageText" {
+        &c["text"]
+    } else {
+        &c["caption"]
+    };
+    let units: Vec<u16> = string(&text["text"]).encode_utf16().collect();
+    let mut found: Vec<Value> = vec![];
+    for e in list(&text["entities"]) {
+        let url = match kind(&e["type"]) {
+            "textEntityTypeTextUrl" => string(&e["type"]["url"]).to_owned(),
+            "textEntityTypeUrl" => {
+                let from = num(&e["offset"]).max(0) as usize;
+                let to = from + num(&e["length"]).max(0) as usize;
+                String::from_utf16_lossy(units.get(from..to).unwrap_or_default())
+            }
+            _ => continue,
+        };
+        let url = if url.contains("://") {
+            url
+        } else {
+            format!("https://{url}")
+        };
+        let known = |v: &Value| v["url"] == url.as_str();
+        if (url.starts_with("https://") || url.starts_with("http://")) && !found.iter().any(known) {
+            let preview = &c["link_preview"];
+            let title = if found.is_empty() {
+                string(&preview["title"])
+            } else {
+                ""
+            };
+            found.push(json!({"url":url,"title":title}));
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,308 @@
+use super::*;
+use serde_json::json;
+fn dialogs() -> Dialogs {
+    let mut d = Dialogs::default();
+    for id in [42, 43] {
+        d.update(&json!({"@type":"updateNewChat","chat":{"id":id,"title":"Test","has_protected_content":false,"type":{"@type":"chatTypePrivate"}}}));
+    }
+    d
+}
+fn message(chat: i64) -> Value {
+    json!({"chat_id":chat,"id":7,"date":80,"can_be_saved":true,"content":{"@type":"messageText","text":{"text":"first version"}}})
+}
+
+#[test]
+fn eligibility() {
+    let mut d = dialogs();
+    for (field, value) in [
+        ("can_be_saved", json!(false)),
+        ("self_destruct_type", json!({})),
+        ("self_destruct_in", json!(0.25)),
+        ("auto_delete_in", json!(50)),
+        ("ephemeral_content", json!({})),
+        ("restriction_info", json!({})),
+    ] {
+        let mut m = message(42);
+        m[field] = value;
+        assert!(matches!(capture(&m, &d, 90), Some(Job::Forget(..))));
+    }
+    d.update(&json!({"@type":"updateNewChat","chat":{"id":44,"type":{"@type":"chatTypeSecret"}}}));
+    assert!(capture(&message(44), &d, 90).is_none());
+    d.items.get_mut(&42).unwrap().protected = true;
+    assert!(matches!(
+        capture(&message(42), &d, 90),
+        Some(Job::Forget(..))
+    ));
+}
+
+#[test]
+fn encrypted_versions_and_cleanup() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let d = dialogs();
+        let mut db = Store::open(
+            SqliteConnectOptions::new()
+                .in_memory(true)
+                .foreign_keys(true),
+            std::env::temp_dir().join("rustgram-none"),
+        )
+        .await
+        .unwrap();
+        let list = || Request::List {
+            chat: None,
+            before: None,
+            changed: false,
+        };
+        db.apply(capture(&message(42), &d, 90).unwrap())
+            .await
+            .unwrap();
+        // Saving is on from the start, but can be switched off.
+        assert_eq!(db.request(list()).await.unwrap().rows.len(), 1);
+        db.request(Request::Clear { chat: None }).await.unwrap();
+        db.request(Request::Toggle { enabled: false })
+            .await
+            .unwrap();
+        db.apply(capture(&message(42), &d, 90).unwrap())
+            .await
+            .unwrap();
+        assert!(db.request(list()).await.unwrap().rows.is_empty());
+        db.request(Request::Toggle { enabled: true }).await.unwrap();
+        for id in [42, 42, 43] {
+            db.apply(capture(&message(id), &d, 90).unwrap())
+                .await
+                .unwrap();
+        }
+        let bytes: Vec<u8> = sqlx::query_scalar("SELECT sealed FROM versions LIMIT 1")
+            .fetch_one(&mut db.conn)
+            .await
+            .unwrap();
+        assert!(!bytes.windows(5).any(|b| b == b"first"));
+        db.apply(Job::Change {
+            chat: 42,
+            id: 7,
+            time: 91,
+            text: "second version".into(),
+            content: json!({"@type":"messageText","text":{"text":"second version"}}),
+        })
+        .await
+        .unwrap();
+        db.apply(Job::Delete {
+            chat: 42,
+            ids: vec![7, 8],
+            time: 92,
+            permanent: true,
+        })
+        .await
+        .unwrap();
+        db.apply(capture(&message(42), &d, 93).unwrap())
+            .await
+            .unwrap();
+        let page = db
+            .request(Request::List {
+                chat: None,
+                before: None,
+                changed: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.rows.len(), 1);
+        assert_eq!(page.rows[0].count, 2);
+        assert_eq!(page.rows[0].deleted, Some(92));
+        assert_eq!(page.rows[0].received, 90);
+        let history = db
+            .request(Request::History {
+                chat: 42,
+                id: 7,
+                before: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(history.rows[0].content.text, "second version");
+        assert_eq!(history.rows[1].content.text, "first version");
+        db.request(Request::Clear { chat: Some(42) }).await.unwrap();
+        assert_eq!(db.request(list()).await.unwrap().rows.len(), 1);
+        db.request(Request::Clear { chat: None }).await.unwrap();
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM versions")
+                .fetch_one(&mut db.conn)
+                .await
+                .unwrap(),
+            0
+        );
+    })
+}
+
+#[test]
+fn worker_reopens_and_ignores_cache_eviction() {
+    let dir = std::env::temp_dir().join(format!("rustgram-test-{}", getrandom::u64().unwrap()));
+    std::fs::create_dir(&dir).unwrap();
+    let query = |worker: &Archive, req| {
+        let (tx, rx) = oneshot::channel();
+        worker.query(req, tx);
+        rx.blocking_recv().unwrap().unwrap()
+    };
+    let d = dialogs();
+    let worker = Archive::start(dir.clone(), 1);
+    query(&worker, Request::Toggle { enabled: true });
+    worker.observe(
+        &json!({"@type":"updateNewMessage","message":message(42)}),
+        &d,
+    );
+    worker.observe(
+        &json!({"@type":"updateDeleteMessages","chat_id":42,"message_ids":[7],"from_cache":true}),
+        &d,
+    );
+    drop(worker);
+    let worker = Archive::start(dir.clone(), 1);
+    let list = || Request::List {
+        chat: None,
+        before: None,
+        changed: false,
+    };
+    let page = query(&worker, list());
+    assert!(page.enabled);
+    assert_eq!(page.rows[0].deleted, None);
+    let other = Archive::start(dir.clone(), 2);
+    assert!(query(&other, list()).rows.is_empty());
+    drop(other);
+    drop(worker);
+    for id in [1, 2] {
+        std::fs::remove_file(dir.join(format!("archive-{id}.sqlite"))).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+fn wait(worker: &Archive) -> Kept {
+    for _ in 0..200 {
+        if let Some(k) = worker.next() {
+            return k;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("no answer from the worker")
+}
+fn settle(worker: &Archive) -> Page {
+    let (tx, rx) = oneshot::channel();
+    worker.query(Request::Info, tx);
+    rx.blocking_recv().unwrap().unwrap()
+}
+
+#[test]
+fn deleted_message_keeps_its_file() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().to_owned();
+    let cache = dir.join("files/voice");
+    std::fs::create_dir_all(&cache).unwrap();
+    let original = cache.join("voice.ogg");
+    std::fs::write(&original, b"OggS voice").unwrap();
+    let mut voice = message(42);
+    voice["content"] = json!({"@type":"messageVoiceNote","voice_note":{"duration":4,"waveform":"AAAA","voice":{"id":3,"size":10}}});
+    let file =
+        json!({"@type":"file","id":3,"local":{"is_downloading_completed":true,"path":original}});
+    let d = dialogs();
+    let worker = Archive::start(dir.clone(), 1);
+    settle(&worker);
+    let q = worker.wanted(&voice, &d).unwrap();
+    assert_eq!(q["file_id"], 3);
+    assert_eq!(q["@extra"], json!({"keep":7,"chat":42}));
+    worker.observe(&json!({"@type":"updateNewMessage","message":voice}), &d);
+    worker.keep(42, 7, &file);
+    settle(&worker);
+    // This is what TDLib does with the files of a deleted message.
+    std::fs::remove_file(&original).unwrap();
+    worker.observe(
+        &json!({"@type":"updateDeleteMessages","chat_id":42,"message_ids":[7],"from_cache":false,"is_permanent":true}),
+        &d,
+    );
+    drop(worker);
+
+    let worker = Archive::start(dir.clone(), 1);
+    worker.load(42, 1, i64::MAX);
+    let kept = wait(&worker);
+    assert_eq!((kept.chat, kept.rows.len()), (42, 1));
+    let row = &kept.rows[0];
+    assert!(row.deleted > 0);
+    assert_eq!(row.raw["content"]["voice_note"]["duration"], 4);
+    let copy = row.file.clone().unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), b"OggS voice");
+    assert_eq!(settle(&worker).count, 1);
+    // Removing the record removes the copy.
+    worker.forget(42, 7);
+    assert_eq!(settle(&worker).count, 0);
+    assert!(!copy.exists());
+    // Large files are not fetched and nothing is fetched when media is off.
+    voice["content"]["voice_note"]["voice"]["size"] = json!(30 << 20);
+    assert!(worker.wanted(&voice, &d).is_none());
+    voice["content"]["voice_note"]["voice"]["size"] = json!(10);
+    let (tx, rx) = oneshot::channel();
+    worker.query(Request::Media { limit: 0 }, tx);
+    rx.blocking_recv().unwrap().unwrap();
+    settle(&worker);
+    assert!(worker.wanted(&voice, &d).is_none() && worker.enabled());
+}
+
+#[test]
+fn deletions_missed_while_closed_are_found() {
+    let root = tempfile::tempdir().unwrap();
+    let d = dialogs();
+    let worker = Archive::start(root.path().to_owned(), 1);
+    for id in [5, 6, 7, 8] {
+        let mut m = message(42);
+        m["id"] = json!(id);
+        worker.observe(&json!({"@type":"updateNewMessage","message":m}), &d);
+    }
+    worker.observe(
+        &json!({"@type":"updateNewMessage","message":message(43)}),
+        &d,
+    );
+    // The server returned 6 only for the range from 6. Nothing is known about 5 yet.
+    worker.compare(42, 6, i64::MAX, vec![6]);
+    worker.load(42, 1, i64::MAX);
+    let ids: Vec<_> = wait(&worker).rows.iter().map(|r| r.id).collect();
+    assert_eq!(ids, [8, 7]);
+    // The other chat is untouched.
+    assert_eq!(settle(&worker).count, 2);
+}
+
+#[test]
+fn first_version_of_the_archive_is_upgraded() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("archive-1.sqlite");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true);
+        let mut c = SqliteConnection::connect_with(&opts).await.unwrap();
+        sqlx::raw_sql(include_str!("../../migrations/001_archive.sql"))
+            .execute(&mut c)
+            .await
+            .unwrap();
+        let mut old = br#"{"title":"Test","sender":"\u0412\u044b","text":"old text"}"#.to_vec();
+        let sealed = dpapi(&mut old, true).unwrap().to_vec();
+        sqlx::query("INSERT INTO messages VALUES(42,9,80,81,82,1)")
+            .execute(&mut c)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO versions VALUES(1,42,9,81,?)")
+            .bind(sealed)
+            .execute(&mut c)
+            .await
+            .unwrap();
+        c.close().await.unwrap();
+    });
+    let worker = Archive::start(root.path().to_owned(), 1);
+    let page = settle(&worker);
+    assert!(page.enabled && page.limit > 0);
+    worker.load(42, 1, 100);
+    let row = &wait(&worker).rows[0];
+    assert_eq!(row.raw["content"]["text"]["text"], "old text");
+    assert_eq!(row.raw["date"], 80);
+    assert_eq!(row.raw["is_outgoing"], true);
+}

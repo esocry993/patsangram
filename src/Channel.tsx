@@ -1,0 +1,503 @@
+import { useEffect, useRef, useState } from "react"
+import { Avatar } from "./Avatar"
+import { Icon } from "./icons"
+import { command, explain, set } from "./inbox"
+import { get, inspect, quietly } from "./native"
+import { Switch } from "./Options"
+import { choosePicture, Crop, storyPicture } from "./PicturePick"
+import { Sheet } from "./Picker"
+import { Shared } from "./Shared"
+import { plural } from "./when"
+
+// What the user may do with a chat, see manage.rs.
+export type Tools = {
+  info: boolean
+  story: boolean
+  stories: boolean
+  owner: boolean
+  boost: boolean
+  poll: boolean
+  export: boolean
+  protected: boolean
+  sign: boolean
+  stats: boolean
+  clear: boolean
+  revoke: boolean
+  group: number | null
+  discussion: number
+  direct: number
+  title: string
+  avatar: number
+  username: string
+  about: string
+  link: string
+  admins: number
+  members: number
+}
+export const tools = (chat: number) => inspect<Tools>({ kind: "tools", chat })
+
+type Props = {
+  chat: { id: number; kind: string; title: string }
+  report: (text: string) => void
+  close: () => void
+}
+export function Manage({ chat, report, close }: Props) {
+  const [data, setData] = useState<Tools>()
+  const [title, setTitle] = useState("")
+  const [about, setAbout] = useState("")
+  const [name, setName] = useState("")
+  const [sign, setSign] = useState(false)
+  const [closed, setClosed] = useState(false)
+  const [source, setSource] = useState("")
+  const [taken, setTaken] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const channel = chat.kind === "channel"
+  const load = () =>
+    void tools(chat.id)
+      .then((t) => {
+        setData(t)
+        setTitle(t.title)
+        setAbout(t.about)
+        setName(t.username)
+        setSign(t.sign)
+        setClosed(t.protected)
+      })
+      .catch(() => setError("Telegram не прислал настройки."))
+  useEffect(load, [])
+  useEffect(() => {
+    setTaken("")
+    if (!name || name === data?.username) return
+    let live = true
+    const timer = setTimeout(() => {
+      quietly<string>({ kind: "username", name })
+        .then((r) => live && setTaken(r === "ok" || r === "limit" ? "" : r))
+        .catch(() => {})
+    }, 500)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [name])
+  async function save() {
+    if (!data) return
+    setBusy(true)
+    setError("")
+    const at = { chat_id: chat.id }
+    try {
+      if (title.trim() !== data.title)
+        await set("setChatTitle", { ...at, title: title.trim() })
+      if (about.trim() !== data.about)
+        await set("setChatDescription", { ...at, description: about.trim() })
+      if (name !== data.username)
+        await set("setSupergroupUsername", {
+          supergroup_id: data.group,
+          username: name,
+        })
+      if (sign !== data.sign)
+        await set("toggleSupergroupSignMessages", {
+          supergroup_id: data.group,
+          sign_messages: sign,
+          show_message_sender: false,
+        })
+      if (closed !== data.protected)
+        await set("toggleChatHasProtectedContent", {
+          ...at,
+          has_protected_content: closed,
+        })
+      report("Сохранено.")
+      close()
+    } catch (e) {
+      setError(explain(e))
+      setBusy(false)
+    }
+  }
+  if (source)
+    return (
+      <Sheet title="Фото" busy={busy} close={() => setSource("")}>
+        {error && <p role="alert">{error}</p>}
+        <Crop
+          src={source}
+          busy={busy}
+          cancel={() => setSource("")}
+          save={(image) => {
+            setBusy(true)
+            command({ kind: "chatPhoto", chat: chat.id, image })
+              .then(() => {
+                setSource("")
+                setTimeout(load, 600)
+              })
+              .catch((e) => setError(explain(e)))
+              .finally(() => setBusy(false))
+          }}
+        />
+      </Sheet>
+    )
+  return (
+    <Sheet
+      title={channel ? "Настройки канала" : "Настройки группы"}
+      busy={busy}
+      close={close}
+      kind="manage"
+    >
+      {!data && !error && <p>Загрузка…</p>}
+      {data && (
+        <form
+          className="stack"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save()
+          }}
+        >
+          <div className="manage-head">
+            <button
+              type="button"
+              aria-label="Сменить фото"
+              title="Сменить фото"
+              onClick={() =>
+                void choosePicture().then((src) => src && setSource(src))
+              }
+            >
+              <Avatar
+                chat={{ id: chat.id, title: data.title, avatar: data.avatar }}
+              />
+            </button>
+            <label>
+              Название
+              <input
+                maxLength={128}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
+          </div>
+          <label>
+            Описание
+            <textarea
+              rows={3}
+              maxLength={255}
+              value={about}
+              onChange={(e) => setAbout(e.target.value)}
+            />
+          </label>
+          {data.owner && data.group && (
+            <label>
+              Публичная ссылка t.me/{name || "…"}
+              <input
+                maxLength={32}
+                spellCheck={false}
+                placeholder="Пусто, если канал закрытый"
+                value={name}
+                onChange={(e) =>
+                  setName(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))
+                }
+              />
+              {taken && (
+                <small className="bad">Эта ссылка занята или не подходит</small>
+              )}
+            </label>
+          )}
+          {channel && (
+            <Switch label="Подписывать авторов" on={sign} set={setSign} />
+          )}
+          {data.owner && (
+            <Switch
+              label="Запретить копирование"
+              note="Нельзя пересылать и сохранять"
+              on={closed}
+              set={setClosed}
+            />
+          )}
+          {(data.members > 0 || data.admins > 0) && (
+            <small>
+              {[
+                data.members &&
+                  (channel
+                    ? plural(
+                        data.members,
+                        "подписчик",
+                        "подписчика",
+                        "подписчиков",
+                      )
+                    : plural(
+                        data.members,
+                        "участник",
+                        "участника",
+                        "участников",
+                      )),
+                data.admins &&
+                  plural(
+                    data.admins,
+                    "администратор",
+                    "администратора",
+                    "администраторов",
+                  ),
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </small>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <div className="buttons">
+            <button type="button" onClick={close}>
+              Отмена
+            </button>
+            <button
+              className="primary"
+              disabled={!title.trim() || !!taken || busy}
+            >
+              Сохранить
+            </button>
+          </div>
+        </form>
+      )}
+      {!data && error && <p role="alert">{error}</p>}
+    </Sheet>
+  )
+}
+
+const refusals: Record<string, string> = {
+  PremiumNeeded: "Для историй нужен Telegram Premium.",
+  BoostNeeded: "Каналу не хватает бустов, чтобы публиковать истории.",
+  ActiveStoryLimitExceeded: "Слишком много активных историй.",
+  WeeklyLimitExceeded: "На этой неделе историй уже достаточно.",
+  MonthlyLimitExceeded: "В этом месяце историй уже достаточно.",
+  LiveStoryIsActive: "Сейчас идёт трансляция.",
+}
+export function StoryMaker({ chat, report, close }: Props) {
+  const [shot, setShot] = useState<{ src: string; image: string }>()
+  const [caption, setCaption] = useState("")
+  const [hours, setHours] = useState(24)
+  const [keep, setKeep] = useState(false)
+  // Own stories can be shown to a part of the people, those of a channel are for all.
+  const own = chat.id > 0
+  const [who, setWho] = useState<"all" | "contacts" | "close">("all")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [allowed, setAllowed] = useState<boolean>()
+  useEffect(() => {
+    get<{ "@type": string }>("canPostStory", { chat_id: chat.id })
+      .then((r) => {
+        const why = refusals[r["@type"].replace("canPostStoryResult", "")]
+        setAllowed(!why)
+        if (why) setError(why)
+      })
+      // The check can be out of reach, the answer to the story itself decides.
+      .catch(() => setAllowed(true))
+  }, [])
+  const choose = () =>
+    void choosePicture()
+      .then((src) => (src ? storyPicture(src) : null))
+      .then((made) => made && setShot(made))
+      .catch(() => setError("Эту картинку открыть не удалось."))
+  return (
+    <Sheet title="Новая история" busy={busy} close={close}>
+      {shot ? (
+        <button className="story-shot" title="Выбрать другую" onClick={choose}>
+          <img src={shot.src} alt="История" />
+        </button>
+      ) : (
+        <button className="story-shot" disabled={!allowed} onClick={choose}>
+          <Icon name="photo" size={40} />
+          Выбрать фото
+        </button>
+      )}
+      <div className="stack">
+        <label>
+          Подпись
+          <input
+            maxLength={200}
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+          />
+        </label>
+        <label>
+          Сколько показывать
+          <select
+            value={hours}
+            onChange={(e) => setHours(Number(e.target.value))}
+          >
+            {[6, 12, 24, 48].map((h) => (
+              <option key={h} value={h}>
+                {plural(h, "час", "часа", "часов")}
+              </option>
+            ))}
+          </select>
+        </label>
+        {own && (
+          <label>
+            Кто увидит
+            <select
+              value={who}
+              onChange={(e) => setWho(e.target.value as typeof who)}
+            >
+              <option value="all">Все</option>
+              <option value="contacts">Контакты</option>
+              <option value="close">Близкие друзья</option>
+            </select>
+          </label>
+        )}
+        <Switch
+          label={own ? "Оставить в профиле" : "Оставить на странице"}
+          on={keep}
+          set={setKeep}
+        />
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <div className="buttons">
+        <button onClick={close}>Отмена</button>
+        <button
+          className="primary"
+          disabled={!shot || !allowed}
+          onClick={() => {
+            setBusy(true)
+            command({
+              kind: "story",
+              chat: chat.id,
+              ...(own && { who }),
+              image: shot!.image,
+              caption,
+              hours,
+              keep,
+            })
+              .then(() => {
+                report("История отправлена.")
+                close()
+              })
+              .catch((e) => {
+                setError(explain(e))
+                setBusy(false)
+              })
+          }}
+        >
+          Опубликовать
+        </button>
+      </div>
+    </Sheet>
+  )
+}
+
+export function StoryArchive({ chat, report, close }: Props) {
+  return (
+    <Sheet
+      title={chat.id > 0 ? "Мои истории" : "Архив историй"}
+      busy={false}
+      close={close}
+      kind="light card profile"
+    >
+      <Shared
+        id={chat.id}
+        kind="stories"
+        title="История"
+        jump={() => {}}
+        report={report}
+      />
+    </Sheet>
+  )
+}
+
+type Boosts = {
+  boost_url: string
+  applied_slot_ids: number[]
+  level: number
+  boost_count: number
+  current_level_boost_count: number
+  next_level_boost_count: number
+}
+type Slot = {
+  slot_id: number
+  currently_boosted_chat_id: number
+  cooldown_until_date: number
+}
+export function Boost({ chat, report, close }: Props) {
+  const [data, setData] = useState<Boosts>()
+  const [slots, setSlots] = useState<Slot[]>()
+  const [error, setError] = useState("")
+  const alive = useRef(true)
+  const load = () => {
+    get<Boosts>("getChatBoostStatus", { chat_id: chat.id })
+      .then((b) => alive.current && setData(b))
+      .catch(() => alive.current && setError("Telegram не прислал бусты."))
+    get<{ slots: Slot[] }>("getAvailableChatBoostSlots")
+      .then((r) => alive.current && setSlots(r.slots))
+      .catch(() => alive.current && setSlots([]))
+  }
+  useEffect(() => {
+    load()
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  const now = Date.now() / 1000
+  const ready = (s: Slot) => s.cooldown_until_date <= now
+  const free =
+    slots?.find((s) => !s.currently_boosted_chat_id && ready(s)) ??
+    slots?.find((s) => s.currently_boosted_chat_id !== chat.id && ready(s))
+  const moved = !!free?.currently_boosted_chat_id
+  const done = data
+    ? data.next_level_boost_count > data.current_level_boost_count
+      ? (data.boost_count - data.current_level_boost_count) /
+        (data.next_level_boost_count - data.current_level_boost_count)
+      : 1
+    : 0
+  return (
+    <Sheet title="Бусты" busy={false} close={close} kind="light">
+      {!data && !error && <p>Загрузка…</p>}
+      {data && (
+        <div className="boost">
+          <Icon name="rocket" size={46} />
+          <b>Уровень {data.level}</b>
+          <div className="boost-line">
+            <i style={{ width: `${Math.round(done * 100)}%` }} />
+          </div>
+          <small>
+            {plural(data.boost_count, "буст", "буста", "бустов")}
+            {data.next_level_boost_count > data.boost_count &&
+              `, до следующего уровня ${data.next_level_boost_count - data.boost_count}`}
+          </small>
+          {data.applied_slot_ids.length > 0 && (
+            <small>
+              Ваших: {data.applied_slot_ids.length.toLocaleString("ru")}
+            </small>
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {slots && !slots.length && (
+        <p className="note">Бусты дают вместе с Telegram Premium.</p>
+      )}
+      {moved && (
+        <p className="note">
+          Свободных бустов нет. Один перейдёт сюда с другого канала.
+        </p>
+      )}
+      <div className="buttons">
+        {data && (
+          <button
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(data.boost_url)
+                .then(() => report("Ссылка скопирована."))
+            }
+          >
+            Скопировать ссылку
+          </button>
+        )}
+        <button
+          className="primary"
+          disabled={!free}
+          onClick={() =>
+            void set("boostChat", {
+              chat_id: chat.id,
+              slot_ids: [free!.slot_id],
+            })
+              .then(() => setTimeout(load, 400))
+              .catch((e) => setError(explain(e)))
+          }
+        >
+          Забустить
+        </button>
+      </div>
+    </Sheet>
+  )
+}

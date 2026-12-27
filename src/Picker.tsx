@@ -1,0 +1,115 @@
+import { useEffect, useRef, type ReactNode, type RefObject } from "react"
+import { createPortal } from "react-dom"
+import { Icon } from "./icons"
+import { useFarewell } from "./motion"
+
+export type Point = { x: number; y: number }
+// Grow away from the nearest edge, so that late rows do not move the menu.
+function place({ x, y }: Point) {
+  const left = Math.max(8, Math.min(x, window.innerWidth - 258))
+  return y > window.innerHeight / 2
+    ? { left, top: "auto", bottom: window.innerHeight - y, maxHeight: y - 8 }
+    : { left, top: y, bottom: "auto", maxHeight: window.innerHeight - y - 8 }
+}
+// With a point the sheet is a context menu, otherwise a centered dialog.
+export function Sheet({
+  title,
+  close,
+  busy,
+  at,
+  kind = "",
+  body,
+  cover,
+  children,
+}: {
+  title: string
+  close: () => void
+  busy: boolean
+  at?: Point
+  kind?: string
+  // The part that scrolls.
+  body?: RefObject<HTMLDivElement | null>
+  // The content reaches under the title, which appears only when it is scrolled.
+  cover?: { edge?: string; ink?: string }
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useFarewell(ref)
+  useEffect(() => {
+    ref.current?.showModal()
+  }, [])
+  return createPortal(
+    <dialog
+      ref={ref}
+      className={
+        "sheet " +
+        (at
+          ? "context " + kind + (at.y > window.innerHeight / 2 ? " up" : "")
+          : "box " + kind + (cover ? " covered" : ""))
+      }
+      style={
+        at
+          ? place(at)
+          : cover
+            ? ({
+                "--cover": cover.edge ?? "var(--sheet)",
+                "--ink": cover.ink ?? "var(--text)",
+              } as React.CSSProperties)
+            : undefined
+      }
+      aria-label={title}
+      onMouseDown={(e) => {
+        // Lists and cards close with a press outside, unfinished input does not.
+        if (
+          (at || kind.includes("light")) &&
+          !busy &&
+          e.target === e.currentTarget
+        )
+          close()
+      }}
+      onContextMenu={(e) => {
+        if (at) e.preventDefault()
+      }}
+      onCancel={(e) => {
+        // React bubbles this event from a nested sheet through the portal.
+        if (e.target !== e.currentTarget) return
+        e.preventDefault()
+        if (!busy) close()
+      }}
+      onClose={(e) => {
+        // A repeated Escape closes the dialog without a cancel event.
+        if (e.target !== e.currentTarget) return
+        if (busy) e.currentTarget.showModal()
+        else close()
+      }}
+    >
+      {!at && (
+        <header>
+          <strong>{title}</strong>
+          <button
+            className="flat"
+            disabled={busy}
+            onClick={close}
+            aria-label="Закрыть"
+          >
+            <Icon name="close" size={20} />
+          </button>
+        </header>
+      )}
+      <div
+        className="sheet-body"
+        ref={body}
+        onScroll={(e) => {
+          if (cover && e.target === e.currentTarget)
+            ref.current?.toggleAttribute(
+              "data-scrolled",
+              e.currentTarget.scrollTop > 60,
+            )
+        }}
+      >
+        <fieldset disabled={busy}>{children}</fieldset>
+      </div>
+    </dialog>,
+    document.body,
+  )
+}

@@ -1,0 +1,209 @@
+@import "tailwindcss";
+/* Apple pictures in one font: they work in messages, names and text fields alike.
+   Letters, digits and signs such as © stay with the main font. */
+@font-face {
+  font-family: "Rustgram Emoji";
+  src: url("./assets/emoji.ttf");
+  font-display: swap;
+  unicode-range:
+    U+200D, U+203C, U+2049, U+20E3, U+2139, U+2194-2199, U+21A9-21AA,
+    U+2300-27BF, U+2934-2935, U+2B00-2BFF, U+3030, U+303D, U+3297, U+3299,
+    U+FE0F, U+1F000-1FAFF, U+E0020-E007F;
+}
+/* Only for keycaps, where the digit belongs to the picture. */
+@font-face {
+  font-family: "Rustgram Keycaps";
+  src: url("./assets/emoji.ttf");
+  font-display: swap;
+}
+/* The input draws its italics by slanting this face: a real italic has other widths. */
+@font-face {
+  font-family: "Rustgram Input";
+  src: local("Segoe UI"), local("DejaVu Sans");
+}
+:root {
+  color-scheme: dark;
+  --sheet: #0f1821;
+  --card: #1b2733;
+  --line: rgb(150 172 194 / 13%);
+  --chat: #0e1621;
+  --side: #17212b;
+  --edge: #0d151d;
+  --hover: #202b36;
+  --chosen: #2b5278;
+  --in: #182533;
+  --out: #2b5278;
+  --text: #f5f7f9;
+  --dim: #8393a3;
+  --out-dim: #8fb8dc;
+  --accent: #5eb5f7;
+  --button: #2f6ea5;
+  --field: #242f3d;
+  --menu: #1c2733;
+  --danger: #ec6d6d;
+  --quote: rgb(94 181 247 / 10%);
+  --font: 15px;
+  --radius: 16px;
+  font-family: "Rustgram Emoji", "Segoe UI", sans-serif, "Rustgram Keycaps";
+  background: var(--chat);
+  color: var(--text);
+}
+:root[data-theme="violet"] {
+  --sheet: #12131b;
+  --card: #1f2030;
+  --chat: #10111a;
+  --side: #171823;
+  --edge: #0f1018;
+  --hover: #232437;
+  --chosen: #463a80;
+  --in: #25273a;
+  --out: #5941ab;
+  --dim: #9395b0;
+  --out-dim: #c5b8f5;
+  --accent: #ab97ff;
+  --button: #7255c9;
+  --field: #232438;
+  --menu: #1f2031;
+  --quote: rgb(171 151 255 / 12%);
+}
+:root[data-theme="black"] {
+  --sheet: #0a0a0c;
+  --card: #1c1c1e;
+  --line: rgb(255 255 255 / 10%);
+  --chat: #000;
+  --side: #000;
+  --edge: #1c1c1f;
+  --hover: #17171a;
+  --chosen: #2a2a2f;
+  --in: #1a1a1d;
+  --out: #2c2c33;
+  --dim: #8b8b93;
+  --out-dim: #a5a5b0;
+  --accent: #6db7ff;
+  --button: #2b6cb0;
+  --field: #19191c;
+  --menu: #141416;
+  --quote: rgb(255 255 255 / 7%);
+}
+:root[data-theme="light"] {
+  --sheet: #eff1f4;
+  --card: #fff;
+  --line: rgb(0 0 0 / 9%);
+  color-scheme: light;
+  --chat: #dfe7ee;
+  --side: #fff;
+  --edge: #dfe3e8;
+  --hover: #f1f3f5;
+  --chosen: #cfe4f7;
+  --in: #fff;
+  --out: #e3f3d3;
+  --text: #111;
+  --dim: #75808b;
+  --out-dim: #5fa04b;
+  --accent: #1f86d2;
+  --button: #3390ec;
+  --field: #eff2f5;
+  --menu: #fff;
+  --danger: #d8453b;
+  --quote: rgb(31 134 210 / 9%);
+}
+body {
+  overflow: hidden;
+  /* Only messages and input fields can be selected, not the interface. */
+  user-select: none;
+}
+input,
+textarea {
+  user-select: text;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+[role="alert"] {
+  color: var(--danger);
+}
+/* While the program starts there is only its icon. */
+.splash {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  background: #0e1621;
+}
+.splash img {
+  width: 112px;
+  height: 112px;
+  /* A window that opens at once does not show it. */
+  animation: arrive 0.3s 0.15s backwards;
+}
+.splash.shown img {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    scale: 0.92;
+  }
+}
+@keyframes breathe {
+  50% {
+    opacity: 0.72;
+    scale: 0.94;
+  }
+}
+:root[data-still] .splash img {
+  animation: none !important;
+}
+/* Sign-in */
+.login {
+  background: radial-gradient(ellipse at top, #1d3750, transparent 70%);
+  overflow: auto;
+  height: 100dvh;
+}
+.login section {
+  background: var(--side);
+  border-radius: 20px;
+  padding: clamp(22px, 5vw, 38px);
+}
+.login p,
+.login footer,
+.login small {
+  color: var(--dim);
+}
+.login [role="alert"] {
+  color: var(--danger);
+}
+.eyebrow {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.login label {
+  font-size: 14px;
+  font-weight: 500;
+}
+.login input,
+.login button {
+  width: 100%;
+  padding: 13px 16px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+.login input {
+  display: block;
+  margin-top: 8px;
+  background: var(--field);
+}
+.login button {
+  background: var(--button);
+  color: #fff;
+  font-weight: 600;
+}

@@ -1,0 +1,343 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import { convertFileSrc, invoke } from "@tauri-apps/api/core"
+import { Animation } from "./StickerArt"
+import { command, type Message } from "./inbox"
+import { showGallery } from "./gallery"
+import { Icon } from "./icons"
+import { inspect } from "./native"
+import { Ring, Track, Voice } from "./player"
+import { length, size } from "./when"
+
+export interface Attachment {
+  key: string
+  kind:
+    | "photo"
+    | "video"
+    | "file"
+    | "voice"
+    | "audio"
+    | "sticker"
+    | "clip"
+    | "tgs"
+    | "gif"
+    | "round"
+  name: string
+  size: number
+  duration: number
+  width: number
+  height: number
+  waveform: string
+  mini: string
+  // Only for music.
+  song?: { title: string; artist: string; cover: boolean }
+  lost: boolean
+  spoiler: boolean
+  progress: number | null
+  ready: boolean
+  failed: boolean
+}
+export const source = (key: string) => convertFileSrc(key, "rgmedia")
+export const isSticker = (a: Attachment) =>
+  ["sticker", "clip", "tgs"].includes(a.kind)
+const view = (key: string) => invoke("viewer", { key })
+
+// Files that are saved or opened as soon as they arrive.
+const waiting = new Map<string, "save" | "view">()
+export async function saveAs(key: string) {
+  await invoke<boolean>("save_attachment", { key })
+}
+const fetching = (chat: number, id: number, file: Attachment) =>
+  command({ kind: "fetch", chat, id, key: file.key })
+export async function act(
+  chat: number,
+  id: number,
+  file: Attachment,
+  what: "save" | "view",
+) {
+  if (file.ready) return what === "save" ? saveAs(file.key) : view(file.key)
+  waiting.set(file.key, what)
+  if (file.progress === null) await fetching(chat, id, file)
+}
+// Called with every new state of the chat, also for messages that are off the screen.
+export function arrived(messages: Message[], problem: (text: string) => void) {
+  if (!waiting.size) return
+  for (const { attachment: a } of messages) {
+    if (!a || !waiting.has(a.key) || !(a.ready || a.failed)) continue
+    const what = waiting.get(a.key)
+    waiting.delete(a.key)
+    if (a.failed) problem("Telegram не отдал файл. Попробуйте ещё раз.")
+    else
+      (what === "save" ? saveAs(a.key) : view(a.key)).catch(() =>
+        problem(
+          what === "save"
+            ? "Не удалось сохранить файл. Выберите другое место."
+            : "Не удалось открыть окно просмотра.",
+        ),
+      )
+  }
+}
+
+// A chat that is only looked at: its files are loaded by key, and nothing about them
+// is told to Telegram.
+export const Aside = createContext(false)
+
+const AUTO = 10 * 1024 * 1024
+export function Media({
+  file,
+  chat,
+  id,
+  fallback,
+  overlay,
+}: {
+  file: Attachment
+  chat: number
+  id: number
+  fallback?: ReactNode
+  overlay?: ReactNode
+}) {
+  const aside = useContext(Aside)
+  const [mine, setMine] = useState<"wait" | "ready" | "failed">()
+  const a: Attachment = aside
+    ? {
+        ...file,
+        ready: file.ready || mine === "ready",
+        failed: mine === "failed",
+        progress: mine === "wait" ? 0 : null,
+      }
+    : file
+  const [broken, setBroken] = useState(false)
+  const [sound, setSound] = useState(false)
+  const clip = useRef<HTMLVideoElement>(null)
+  const src = source(a.key)
+  const sticker = isSticker(a)
+  const bring = async () => {
+    if (a.ready) return
+    setMine("wait")
+    try {
+      await inspect({ kind: "fetch", key: a.key })
+      setMine("ready")
+    } catch (e) {
+      setMine("failed")
+      throw e
+    }
+  }
+  const load = () =>
+    void (aside ? bring() : fetching(chat, id, a)).catch(() => {})
+  const use = (what: "save" | "view") =>
+    void (
+      aside
+        ? bring().then(() =>
+            what === "save"
+              ? saveAs(a.key)
+              : showGallery([{ file: a, title: "", date: 0 }], 0),
+          )
+        : act(chat, id, a, what)
+    ).catch(() => {})
+  useEffect(() => {
+    if (
+      !a.ready &&
+      !a.lost &&
+      !a.spoiler &&
+      !a.failed &&
+      a.progress === null &&
+      (sticker || ["photo", "voice", "gif", "round"].includes(a.kind)) &&
+      a.size <= AUTO
+    )
+      load()
+  }, [a.key])
+  const busy = a.progress ?? undefined
+  // A single emoji stays readable while its animation loads or cannot be played.
+  if (fallback && (!a.ready || broken)) return <>{fallback}</>
+  if (a.lost)
+    return (
+      <div className="lost">
+        <Icon name="ghost" size={18} />
+        {a.kind === "voice"
+          ? "Голосовое не успело сохраниться"
+          : a.kind === "photo"
+            ? "Фото не успело сохраниться"
+            : "Файл не успел сохраниться"}
+      </div>
+    )
+  if (a.kind === "audio")
+    return (
+      <Track
+        id={a.key}
+        src={src}
+        duration={a.duration}
+        name={a.name}
+        song={a.song}
+        mini={a.mini}
+        bytes={a.size}
+        busy={busy}
+        start={a.ready ? undefined : load}
+      />
+    )
+  if (a.kind === "voice")
+    return (
+      <Voice
+        id={a.key}
+        src={src}
+        duration={a.duration}
+        waveform={a.waveform}
+        busy={busy}
+        start={a.ready ? undefined : load}
+        played={() => {
+          if (!aside)
+            void command({
+              kind: "act",
+              chat,
+              id,
+              action: { kind: "listen" },
+            }).catch(() => {})
+        }}
+      />
+    )
+  if (a.kind === "file")
+    return (
+      <button
+        className="document"
+        title={a.ready ? "Сохранить файл" : "Скачать файл"}
+        onClick={() => use("save")}
+      >
+        <span className="round-button">
+          {busy !== undefined ? (
+            <Ring value={busy} />
+          ) : (
+            <Icon name={a.ready ? "file" : "down"} size={24} />
+          )}
+        </span>
+        <span className="document-name">
+          <b>{a.name}</b>
+          <small>
+            {busy !== undefined ? `${busy}% из ${size(a.size)}` : size(a.size)}
+          </small>
+        </span>
+      </button>
+    )
+  if (sticker)
+    return !a.ready ? (
+      <button className="sticker-art placeholder" onClick={load}>
+        {busy !== undefined ? <Ring value={busy} /> : <Icon name="sticker" />}
+      </button>
+    ) : a.kind === "tgs" ? (
+      <Animation file={a.key} fail={() => setBroken(true)} />
+    ) : a.kind === "clip" ? (
+      <video
+        className="sticker-art"
+        muted
+        autoPlay
+        loop
+        playsInline
+        src={src}
+      />
+    ) : (
+      <img className="sticker-art" alt="Стикер" src={src} />
+    )
+  if (a.kind === "round")
+    return (
+      <button
+        className="round-video"
+        style={{ backgroundImage: preview(a) }}
+        aria-label={sound ? "Выключить звук" : "Смотреть со звуком"}
+        onClick={() => {
+          if (!a.ready) return load()
+          if (!sound && clip.current) clip.current.currentTime = 0
+          setSound(!sound)
+        }}
+      >
+        {a.ready ? (
+          <video
+            ref={clip}
+            src={src}
+            autoPlay
+            loop
+            playsInline
+            muted={!sound}
+          />
+        ) : (
+          <Badge busy={busy} />
+        )}
+        {!sound && (
+          <span className="length">
+            <Icon name="mute" size={13} /> {length(a.duration)}
+          </span>
+        )}
+        {overlay}
+      </button>
+    )
+  // A photo, a video or a GIF: the same frame, opened in its own window.
+  const box = fit(a.width || 320, a.height || 240)
+  return (
+    <button
+      className={"picture" + (a.spoiler && !a.ready ? " veiled" : "")}
+      style={{ ...box, backgroundImage: preview(a) }}
+      aria-label={
+        a.kind === "photo" ? "Открыть фото" : a.kind === "gif" ? "GIF" : "Видео"
+      }
+      onClick={() => (a.kind === "photo" && !a.ready ? load() : use("view"))}
+    >
+      {a.ready && !broken ? (
+        a.kind === "photo" ? (
+          <img src={src} alt="" onError={() => setBroken(true)} />
+        ) : a.kind === "gif" ? (
+          <video
+            src={src}
+            autoPlay
+            loop
+            muted
+            playsInline
+            onError={() => setBroken(true)}
+          />
+        ) : (
+          <video
+            src={src}
+            preload="metadata"
+            muted
+            playsInline
+            onError={() => setBroken(true)}
+          />
+        )
+      ) : null}
+      {(!a.ready || a.kind === "video") && (
+        <Badge busy={busy} play={a.kind !== "photo"} />
+      )}
+      {a.kind !== "photo" && (
+        <span className="length">
+          {a.kind === "gif" ? "GIF" : length(a.duration)}
+          {!a.ready && a.size ? " · " + size(a.size) : ""}
+        </span>
+      )}
+      {overlay}
+    </button>
+  )
+}
+function Badge({ busy, play }: { busy?: number; play?: boolean }) {
+  return (
+    <span className="badge">
+      {busy !== undefined ? (
+        <Ring value={busy} size={34} />
+      ) : (
+        <Icon name={play ? "play" : "down"} size={28} />
+      )}
+    </span>
+  )
+}
+const preview = (a: Attachment) =>
+  a.mini ? `url("data:image/jpeg;base64,${a.mini}")` : undefined
+export function fit(width: number, height: number) {
+  const scale = Math.min(1, 380 / width, 420 / height)
+  const w = Math.max(120, Math.round(width * scale))
+  return {
+    width: w,
+    aspectRatio: `${width} / ${Math.max(height, width / 4)}`,
+    maxHeight: 420,
+  }
+}

@@ -1,0 +1,536 @@
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
+import {
+  command,
+  useReadReceipts,
+  type Dialog,
+  type Message,
+  type View,
+} from "./inbox"
+import { Actions, Face, type Spot } from "./Actions"
+import { Aside, arrived, isSticker, Media } from "./Media"
+import { Avatar } from "./Avatar"
+import { Badge } from "./Badge"
+import { Present } from "./Gifts"
+import { PollView } from "./Polls"
+import { Icon } from "./icons"
+import { RichText } from "./RichText"
+import { still } from "./motion"
+import { clean, useSettings } from "./settings"
+import { Shape, StarIcon } from "./Shapes"
+import { day, daysAgo, full, spell, time } from "./when"
+
+const ends = { Footer: () => <div className="entry end" /> }
+const short = (n: number) =>
+  n < 1000
+    ? String(n)
+    : (n < 1e6
+        ? (n / 1000).toFixed(1) + "K"
+        : (n / 1e6).toFixed(1) + "M"
+      ).replace(".0", "")
+export const near = (a: Message | undefined, b: Message | undefined) =>
+  !!a &&
+  !!b &&
+  a.out === b.out &&
+  a.from === b.from &&
+  a.sender === b.sender &&
+  a.sponsor === null &&
+  b.sponsor === null &&
+  !a.service &&
+  !b.service &&
+  !a.gift &&
+  !b.gift &&
+  Math.abs(a.date - b.date) < 600 &&
+  daysAgo(a.date) === daysAgo(b.date)
+
+// Messages that have just come move into their place, the loaded history does not.
+function useArrivals(messages: Message[]) {
+  const known = useRef<Set<number>>(undefined)
+  const fresh = useRef(new Map<number, number>())
+  const old = known.current
+  const ids = new Set(messages.map((m) => m.id))
+  // A sent message gets a new identifier instead of the temporary one.
+  if (old?.size && ![...old].some((id) => !ids.has(id))) {
+    const top = Math.max(...old)
+    for (const m of messages.slice(-10))
+      if (m.id > top) fresh.current.set(m.id, Date.now())
+  }
+  known.current = ids
+  return (id: number) => Date.now() - (fresh.current.get(id) ?? 0) < 300
+}
+
+export function Timeline({
+  data,
+  chat,
+  older,
+  reply,
+  edit,
+  person,
+  jump,
+  call,
+  report,
+  seek,
+}: {
+  data: View
+  chat: Dialog
+  older: () => void
+  reply: (id: number) => void
+  edit: (m: Message) => void
+  person: (id: number) => void
+  jump: (id: number) => void
+  call: (video: boolean) => void
+  report: (text: string) => void
+  // A message to show, asked for from outside.
+  seek?: { id: number; time: number }
+}) {
+  useReadReceipts(chat.id)
+  const ref = useRef<VirtuosoHandle>(null)
+  const { reactions } = useSettings()
+  const [bottom, setBottom] = useState(true)
+  const [action, setAction] = useState<{ id: number; spot: Spot }>()
+  const target = data.messages.find((m) => m.id === action?.id)
+  const rows = data.messages.concat(data.ads)
+  const anchor = data.anchor
+    ? data.messages.findIndex((m) => m.id === data.anchor)
+    : -1
+  useEffect(() => arrived(data.messages, report), [data])
+  const arrived_ = useArrivals(data.messages)
+  // What is already loaded is reached by scrolling, the rest is opened anew.
+  const [lit, setLit] = useState(0)
+  function show(id: number) {
+    const at = data.messages.findIndex((m) => m.id === id)
+    if (at < 0) return jump(id)
+    ref.current?.scrollToIndex({
+      index: at,
+      align: "center",
+      behavior: still() ? "auto" : "smooth",
+    })
+    setLit(id)
+  }
+  useEffect(() => {
+    if (seek && Date.now() - seek.time < 1000) show(seek.id)
+  }, [seek])
+  useEffect(() => {
+    if (!lit) return
+    const timer = setTimeout(() => setLit(0), 1600)
+    return () => clearTimeout(timer)
+  }, [lit])
+  const can = (m: Message) =>
+    chat.write && m.state === "sent" && !m.deleted && !m.service
+  return (
+    <div className="history" id="timeline">
+      {target && action && (
+        <Actions
+          key={action.id}
+          chat={chat}
+          message={target}
+          dialogs={data.dialogs}
+          spot={action.spot}
+          reactions={reactions}
+          reply={can(target) ? () => reply(target.id) : undefined}
+          edit={() => edit(target)}
+          report={report}
+          person={person}
+          pinned={data.pins.some((p) => p.id === target.id)}
+          close={() => setAction(undefined)}
+        />
+      )}
+      {data.problem && (
+        <button className="pill" onClick={older}>
+          Не удалось загрузить. Повторить
+        </button>
+      )}
+      <div className="scroll-area">
+        {data.anchor > 0 && !data.fetching && anchor < 0 && !data.problem && (
+          <small className="pill">Сообщение больше недоступно</small>
+        )}
+        {rows.length && (data.messages.length || !data.fetching) ? (
+          <Virtuoso
+            ref={ref}
+            data={rows}
+            firstItemIndex={data.first}
+            computeItemKey={(_, m) => (m.sponsor === null ? "m" : "ad") + m.id}
+            initialTopMostItemIndex={
+              anchor < 0
+                ? { index: "LAST", align: "end" }
+                : { index: anchor, align: "center" }
+            }
+            alignToBottom
+            increaseViewportBy={{ top: 600, bottom: 200 }}
+            startReached={() => {
+              if (data.older && !data.fetching && !data.problem) older()
+            }}
+            followOutput={(atBottom) => (atBottom ? "auto" : false)}
+            atBottomStateChange={setBottom}
+            atBottomThreshold={40}
+            components={ends}
+            itemContent={(index, m) => {
+              const at = index - data.first
+              const [prev, next] = [rows[at - 1], rows[at + 1]]
+              const divider =
+                m.date && (!prev || daysAgo(prev.date) !== daysAgo(m.date))
+              return (
+                <div
+                  className={
+                    "entry" +
+                    ((data.anchor || lit) && m.id === (lit || data.anchor)
+                      ? " matched"
+                      : "") +
+                    (arrived_(m.id) ? " fresh" : "") +
+                    (near(prev, m) ? " joined" : "")
+                  }
+                  onDoubleClick={(e) => {
+                    // The whole line answers, beside the bubble as well.
+                    if (
+                      can(m) &&
+                      !(e.target as Element).closest("button, a, .rich, .day")
+                    )
+                      reply(m.id)
+                  }}
+                >
+                  {divider ? <div className="day">{day(m.date)}</div> : null}
+                  <Bubble
+                    message={m}
+                    chat={chat}
+                    first={!near(prev, m)}
+                    last={!near(m, next)}
+                    menu={(spot) => setAction({ id: m.id, spot })}
+                    reply={can(m) ? () => reply(m.id) : undefined}
+                    person={person}
+                    jump={show}
+                    call={call}
+                    reactions={reactions}
+                    quoted={
+                      m.reply
+                        ? data.messages.find((x) => x.id === m.reply)
+                        : undefined
+                    }
+                  />
+                </div>
+              )
+            }}
+          />
+        ) : !data.fetching && !data.problem ? (
+          <div className="pill empty-chat">
+            {chat.saved
+              ? "Здесь можно хранить заметки и пересланное"
+              : "Сообщений пока нет"}
+          </div>
+        ) : null}
+      </div>
+      {!bottom && (
+        <button
+          className="jump"
+          title="К последнему сообщению"
+          onClick={() =>
+            ref.current?.scrollToIndex({ index: "LAST", align: "end" })
+          }
+        >
+          <Icon name="down" />
+          {chat.unread > 0 && <em>{chat.unread}</em>}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Meta({ m, chat, over }: { m: Message; chat: Dialog; over?: boolean }) {
+  const s = useSettings()
+  return (
+    <span className={"meta" + (over ? " over" : "")}>
+      {m.deleted > 0 && (
+        <span className="deleted" title={full(m.deleted)}>
+          <Icon name="trash" size={14} />
+        </span>
+      )}
+      {m.views > 0 && (
+        <span className="views">
+          <Icon name="views" size={15} />
+          {short(m.views)}
+        </span>
+      )}
+      {m.edited && !m.deleted && s.editedMark && <span>{s.editedMark}</span>}
+      <time title={full(m.date)}>{time(m.date, s.seconds)}</time>
+      {m.out &&
+        !m.deleted &&
+        (m.state === "failed" ? (
+          <span role="alert" title="Не отправлено">
+            <Icon name="warn" size={15} />
+          </span>
+        ) : (
+          <Icon
+            name={
+              m.state === "pending"
+                ? "clock"
+                : m.id <= chat.read || chat.saved
+                  ? "checks"
+                  : "check"
+            }
+            size={15}
+          />
+        ))}
+    </span>
+  )
+}
+
+export function Bubble({
+  message: m,
+  chat,
+  first,
+  last,
+  menu,
+  reply,
+  person,
+  jump,
+  call,
+  reactions,
+  quoted,
+}: {
+  message: Message
+  chat: Dialog
+  first: boolean
+  last: boolean
+  menu: (spot: Spot) => void
+  reply?: () => void
+  person: (id: number) => void
+  jump: (id: number) => void
+  call: (video: boolean) => void
+  reactions: boolean
+  quoted?: Message
+}) {
+  const { dimDeleted, seconds } = useSettings()
+  const aside = useContext(Aside)
+  if (m.sponsor !== null)
+    return (
+      <article className="bubble ad last" data-mid={m.id} data-ad="">
+        <b className="name">Реклама · {m.sender}</b>
+        <div dir="auto">{m.text}</div>
+        {/^https:\/\//i.test(m.sponsor) && (
+          <a
+            href={m.sponsor}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              void command({ kind: "sponsor", chat: chat.id, id: m.id }).catch(
+                () => {},
+              )
+            }
+          >
+            Открыть
+          </a>
+        )}
+      </article>
+    )
+  if (m.service)
+    return (
+      <div className="day" data-mid={m.id}>
+        {m.sender && chat.kind === "group" ? m.sender + " · " : ""}
+        {m.text}
+      </div>
+    )
+  const a = m.attachment
+  const group = chat.kind === "group" && !m.out
+  const named = group && first && !!m.sender
+  const plain = m.caption ?? m.text
+  // Ranges are counted in the original text, so only bare text is tidied up.
+  const words =
+    m.plain || m.caption ? (
+      <RichText
+        person={person}
+        value={{
+          text: m.entities?.length ? plain : clean(plain),
+          entities: m.entities ?? [],
+        }}
+      />
+    ) : null
+  // A text message has an attachment only when it is a single animated emoji.
+  const emoji = m.plain && a
+  const bare = !!a && !m.gift && (isSticker(a) || a.kind === "round")
+  const picture = !!a && ["photo", "video", "gif"].includes(a.kind)
+  const covered = !!a && !words && (picture || bare) && !a.lost
+  // A gift has no time, like the other events of a chat. Only the bin is left.
+  // The time of a call is in its second line.
+  const event = !!m.gift || (!!m.call && !words)
+  const meta = event ? (
+    m.deleted > 0 && (
+      <span className={"meta" + (m.gift ? " over" : "")}>
+        <span className="deleted" title={full(m.deleted)}>
+          <Icon name="trash" size={14} />
+        </span>
+      </span>
+    )
+  ) : (
+    <Meta m={m} chat={chat} over={covered || !!emoji} />
+  )
+  let body: ReactNode
+  if (m.gift)
+    body = (
+      <Present
+        message={m}
+        chat={chat.id}
+        personal={chat.kind === "user"}
+        person={person}
+      />
+    )
+  else if (emoji)
+    body = (
+      <Media
+        key={a.key}
+        chat={chat.id}
+        id={m.id}
+        file={a}
+        fallback={<span className="big-emoji">{words}</span>}
+      />
+    )
+  else
+    body = (
+      <>
+        {a && (
+          <Media
+            key={a.key}
+            chat={chat.id}
+            id={m.id}
+            file={a}
+            overlay={covered && picture ? meta : undefined}
+          />
+        )}
+        {/* Without an attachment the label is all there is to show. */}
+        {words ??
+          (m.poll ? (
+            <PollView message={m} chat={chat.id} still={aside} />
+          ) : m.call ? (
+            <button className="past-call" onClick={() => call(m.call!.video)}>
+              <span>
+                <b>
+                  {m.call.reason === "missed"
+                    ? m.out
+                      ? "Без ответа"
+                      : "Пропущенный звонок"
+                    : m.call.reason === "declined"
+                      ? "Отклонённый звонок"
+                      : m.out
+                        ? "Исходящий звонок"
+                        : "Входящий звонок"}
+                </b>
+                <small className={m.call.duration > 0 ? "answered" : "missed"}>
+                  <Icon name={m.out ? "arrowout" : "arrowin"} size={15} />
+                  <time title={full(m.date)}>{time(m.date, seconds)}</time>
+                  {m.call.duration > 0 && ", " + spell(m.call.duration)}
+                </small>
+              </span>
+              <Shape name={m.call.video ? "video" : "phone"} size={25} />
+            </button>
+          ) : a ? null : (
+            <span className="unsupported">{m.text}</span>
+          ))}
+      </>
+    )
+  return (
+    <article
+      className={
+        "bubble" +
+        (m.out ? " out" : "") +
+        (last ? " last" : "") +
+        (bare || emoji ? " bare" : "") +
+        (a && !words && !picture && !bare && !m.gift ? " compact" : "") +
+        (m.gift ? " only gifted" : "") +
+        (m.call && !words ? " called" : "") +
+        (picture ? " framed" : "") +
+        (picture && !words && !named && !m.forward && !m.reply ? " only" : "") +
+        (m.deleted ? " gone" + (dimDeleted ? " faded" : "") : "") +
+        (group ? " in-group" : "")
+      }
+      data-mid={m.id}
+      onContextMenu={(e) => {
+        if (m.state === "pending") return
+        e.preventDefault()
+        const selection = window.getSelection()
+        const inside =
+          selection &&
+          e.currentTarget.contains(selection.anchorNode) &&
+          e.currentTarget.contains(selection.focusNode)
+        menu({
+          x: e.clientX,
+          y: e.clientY,
+          picked: inside ? selection.toString().trim() : "",
+          link: (e.target as Element).closest("a")?.href,
+          image: !!(e.target as Element).closest(".picture"),
+        })
+      }}
+    >
+      {group && last && (
+        <button
+          className="author"
+          aria-label={"Профиль: " + m.sender}
+          onClick={() => m.from && person(m.from)}
+        >
+          <Avatar chat={{ id: m.from, title: m.sender, avatar: m.avatar }} />
+        </button>
+      )}
+      {named && (
+        <button
+          className={"name tone" + Math.abs(m.from % 7)}
+          dir="auto"
+          onClick={() => m.from && person(m.from)}
+        >
+          {clean(m.sender)}
+          <Badge who={m} size={17} />
+        </button>
+      )}
+      {m.forward && (
+        <div className="forwarded">
+          Переслано от <b dir="auto">{m.forward}</b>
+        </div>
+      )}
+      {m.reply !== 0 && (
+        <button className="quoted" onClick={() => jump(m.reply)}>
+          <b dir="auto">
+            {quoted ? (quoted.out ? "Вы" : quoted.sender) : "Ответ"}
+          </b>
+          <span dir="auto">{quoted?.text ?? "Показать сообщение"}</span>
+        </button>
+      )}
+      {body}
+      {!(covered && picture) && meta}
+      {reactions && m.reactions.length > 0 && (
+        <div className="reaction-row">
+          {m.reactions.map((r) => (
+            <button
+              key={r.custom ?? (r.paid ? "star" : r.emoji)}
+              aria-pressed={r.chosen}
+              // A star is paid for, here it is only seen.
+              disabled={r.paid}
+              title={r.chosen ? "Убрать реакцию" : "Добавить реакцию"}
+              onClick={() =>
+                void command({
+                  kind: "act",
+                  chat: chat.id,
+                  id: m.id,
+                  action: {
+                    kind: "react",
+                    emoji: r.emoji,
+                    custom: r.custom,
+                    remove: r.chosen,
+                  },
+                }).catch(() => {})
+              }
+            >
+              {r.paid ? <StarIcon size={17} /> : <Face of={r} />}{" "}
+              <span>{r.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {reply && (
+        <button
+          className="quick-reply"
+          title="Ответить"
+          aria-label="Ответить"
+          onClick={reply}
+        >
+          <Icon name="reply" size={18} />
+        </button>
+      )}
+    </article>
+  )
+}

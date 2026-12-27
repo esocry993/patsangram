@@ -1,0 +1,310 @@
+use super::*;
+
+// A gift inside a message. Its picture is the attachment of the message.
+#[derive(Clone, Serialize)]
+pub struct Present {
+    kind: &'static str,
+    // The name of a unique gift.
+    title: String,
+    from: String,
+    to: String,
+    note: String,
+    entities: Vec<Value>,
+    stars: i64,
+    months: i64,
+    days: i64,
+    paint: Option<Paint>,
+    refunded: bool,
+}
+impl Present {
+    pub fn parse(c: &Value, out: bool, dialogs: &Dialogs) -> Option<Self> {
+        let g = &c["gift"];
+        let kind = match kind(c) {
+            "messageGift" => "gift",
+            "messageUpgradedGift" => "unique",
+            "messageRefundedUpgradedGift" => "gift",
+            "messageGiftedPremium" | "messagePremiumGiftCode" => "premium",
+            "messageGiftedStars" => "stars",
+            _ => return None,
+        };
+        let person = |sender: &str, id: &str| {
+            if c[sender].is_object() {
+                dialogs.name(&c[sender])
+            } else {
+                dialogs.name(&json!({"user_id":num(&c[id])}))
+            }
+        };
+        Some(Self {
+            kind,
+            title: if kind == "unique" {
+                format!("{} #{}", string(&g["title"]), num(&g["number"]))
+            } else {
+                String::new()
+            },
+            from: if out {
+                String::new()
+            } else {
+                person("sender_id", "gifter_user_id")
+            },
+            to: person("receiver_id", "receiver_user_id"),
+            note: string(&c["text"]["text"]).into(),
+            entities: list(&c["text"]["entities"]).to_vec(),
+            stars: num(&g["star_count"]) + num(&c["star_count"]),
+            months: num(&c["month_count"]),
+            days: num(&c["day_count"]),
+            paint: if kind == "unique" {
+                Paint::unique(g)
+            } else {
+                Paint::gift(&g["background"], &Value::Null)
+            },
+            refunded: c["was_refunded"] == true || super::kind(c) == "messageRefundedUpgradedGift",
+        })
+    }
+}
+
+// The purchase of stars that the user is looking at.
+pub struct Checkout {
+    form: String,
+    invoice: Value,
+    // Only one payment at a time, a second press must not pay twice.
+    paying: bool,
+}
+// Why Telegram refused, and its own code for a report about a problem.
+fn refusal(v: &Value) -> Value {
+    let text = string(&v["message"]);
+    let upper = text.to_uppercase();
+    let has = |words: &[&str]| words.iter().any(|w| upper.contains(w));
+    let reason = if v["code"] == 429 || has(&["FLOOD", "TOO MANY REQUESTS"]) {
+        "limit"
+    } else if has(&["TEMPORARY PASSWORD", "TMP_PASSWORD"]) {
+        "password"
+    } else if has(&["PASSWORD"]) {
+        "wrong"
+    } else if has(&["ALREADY_PAID"]) {
+        "paid"
+    } else if has(&["EXPIRED"]) {
+        "expired"
+    } else if has(&["PAYMENT_FAILED", "CREDENTIALS", "CARD"]) {
+        "card"
+    } else {
+        "rejected"
+    };
+    let code: String = text
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "_ ".contains(*c))
+        .take(64)
+        .collect();
+    json!({"error":reason,"code":code})
+}
+fn secure(url: &Value) -> bool {
+    string(url).starts_with("https://")
+}
+
+impl Model {
+    pub(super) fn stars_query(&mut self, request: Inspect) -> Option<Query> {
+        match request {
+            Inspect::Market {
+                gift,
+                query,
+                order,
+                offset,
+            } if gift.parse::<i64>().is_ok() && query.len() <= 256 && offset.len() <= 1024 => {
+                let order = match order.as_str() {
+                    "price" => "giftForResaleOrderPrice",
+                    "date" => "giftForResaleOrderPriceChangeDate",
+                    "number" => "giftForResaleOrderNumber",
+                    _ => return None,
+                };
+                Some(Query::Ask(
+                    json!({"@type":"searchGiftsForResale","gift_ids":[gift],"query":query.trim(),"order":{"@type":order},
+                        "reverse_order":false,"for_crafting":false,"for_stars":true,"for_grams":false,"for_fragment":false,
+                        "attributes":[],"offset":offset,"limit":30}),
+                    Step::Market,
+                ))
+            }
+            Inspect::Offers => Some(Query::Ask(
+                json!({"@type":"getStarPaymentOptions"}),
+                Step::Offers,
+            )),
+            // The price must be the one that Telegram offered and the user has seen.
+            Inspect::Checkout {
+                stars,
+                currency,
+                amount,
+            } => {
+                if !self.offers.contains(&(stars, currency.clone(), amount))
+                    || self.checkout.as_ref().is_some_and(|c| c.paying)
+                {
+                    return None;
+                }
+                let invoice = json!({"@type":"inputInvoiceTelegram","purpose":{"@type":"telegramPaymentPurposeStars",
+                    "currency":currency,"amount":amount,"star_count":stars,"chat_id":0}});
+                Some(Query::Ask(
+                    json!({"@type":"getPaymentForm","input_invoice":invoice,"theme":null}),
+                    Step::Checkout(invoice, amount),
+                ))
+            }
+            Inspect::Pay {
+                form,
+                credentials,
+                saved,
+                save,
+                password,
+            } => {
+                let c = self
+                    .checkout
+                    .as_mut()
+                    .filter(|c| c.form == form && !c.paying)?;
+                let credentials = match (credentials, saved) {
+                    (Some(data), None)
+                        if data.len() <= 65_536
+                            && serde_json::from_str::<Value>(&data)
+                                .is_ok_and(|v| v.is_object()) =>
+                    {
+                        json!({"@type":"inputCredentialsNew","data":data,"allow_save":save})
+                    }
+                    (None, Some(id)) if !id.is_empty() => {
+                        json!({"@type":"inputCredentialsSaved","saved_credentials_id":id})
+                    }
+                    _ => return None,
+                };
+                c.paying = true;
+                let pay = json!({"@type":"sendPaymentForm","input_invoice":c.invoice,"payment_form_id":c.form,
+                    "order_info_id":"","shipping_option_id":"","credentials":credentials,"tip_amount":0});
+                Some(match password {
+                    // A saved card is protected by the password of the account.
+                    Some(password) => Query::Ask(
+                        json!({"@type":"createTemporaryPassword","password":password,"valid_for":600}),
+                        Step::Unlock(pay),
+                    ),
+                    None => Query::Ask(pay, Step::Pay),
+                })
+            }
+            _ => None,
+        }
+    }
+    fn market(&mut self, v: &Value) -> Value {
+        let mut items = vec![];
+        for sale in list(&v["gifts"]) {
+            let g = &sale["gift"];
+            let deal = &g["resale_parameters"];
+            let stars = num(&deal["star_count"]);
+            let name = string(&g["name"]);
+            // Own gifts are not bought, and TON or the blockchain is not paid from here.
+            if stars <= 0
+                || name.is_empty()
+                || deal["gram_only"] == true
+                || g["uses_on_chain_resale"] == true
+                || !string(&sale["received_gift_id"]).is_empty()
+            {
+                continue;
+            }
+            let Some(sticker) = self.sticker(&g["model"]["sticker"]) else {
+                continue;
+            };
+            self.market.insert(name.into(), stars);
+            items.push(json!({"name":name,"title":g["title"],"number":g["number"],"stars":stars,"sticker":sticker,
+                "model":g["model"]["name"],"backdrop":g["backdrop"]["name"],"symbol":g["symbol"]["name"],
+                "paint":Paint::unique(g)}));
+        }
+        json!({"items":items,"total":v["total_count"],"next":v["next_offset"]})
+    }
+    pub(super) fn stars_result(&mut self, step: Step, v: &Value) -> Option<Query> {
+        let error = kind(v) == "error";
+        if matches!(step, Step::Pay | Step::Unlock(_)) {
+            if let Some(c) = self.checkout.as_mut() {
+                c.paying = matches!(step, Step::Unlock(_)) && !error;
+            }
+        }
+        if error {
+            return Some(Query::Ready(refusal(v)));
+        }
+        Some(Query::Ready(match step {
+            Step::Unlock(pay) => return Some(Query::Ask(pay, Step::Pay)),
+            Step::Market => self.market(v),
+            Step::Offers => {
+                let offers: Vec<_> = list(&v["options"])
+                    .iter()
+                    .filter(|o| num(&o["star_count"]) > 0 && num(&o["amount"]) > 0)
+                    .map(|o| {
+                        let currency = string(&o["currency"]).to_owned();
+                        self.offers
+                            .insert((num(&o["star_count"]), currency.clone(), num(&o["amount"])));
+                        json!({"stars":o["star_count"],"currency":currency,"amount":o["amount"],"more":o["is_additional"]})
+                    })
+                    .collect();
+                offers.into()
+            }
+            Step::Checkout(invoice, price) => {
+                let t = &v["type"];
+                let bill = &t["invoice"];
+                let form = string(&v["id"]);
+                if kind(t) != "paymentFormTypeRegular" || form.is_empty() {
+                    return Some(Query::Ready(json!({"error":"rejected","code":kind(t)})));
+                }
+                // Telegram does not ask for these when it sells stars, and there is no form for them.
+                let extra = [
+                    "need_name",
+                    "need_phone_number",
+                    "need_email_address",
+                    "need_shipping_address",
+                    "is_flexible",
+                ]
+                .iter()
+                .any(|k| bill[*k] == true)
+                    || !string(&bill["recurring_payment_terms_of_service_url"]).is_empty();
+                if extra {
+                    return Some(Query::Ready(
+                        json!({"error":"rejected","code":"ORDER_INFO"}),
+                    ));
+                }
+                self.checkout = Some(Checkout {
+                    form: form.into(),
+                    invoice,
+                    paying: false,
+                });
+                let p = &t["payment_provider"];
+                let provider = match kind(p) {
+                    "paymentProviderSmartGlocal" => {
+                        json!({"kind":"smart","token":p["public_token"],"url":p["tokenize_url"],"test":bill["is_test"]})
+                    }
+                    "paymentProviderStripe" => {
+                        json!({"kind":"stripe","token":p["publishable_key"],"country":p["need_country"],"zip":p["need_postal_code"],"name":p["need_cardholder_name"]})
+                    }
+                    "paymentProviderOther" if secure(&p["url"]) => {
+                        json!({"kind":"page","url":p["url"]})
+                    }
+                    _ => Value::Null,
+                };
+                let total: i64 = list(&bill["price_parts"])
+                    .iter()
+                    .map(|p| num(&p["amount"]))
+                    .sum();
+                json!({"id":form,"currency":bill["currency"],"total":if total > 0 {total} else {price},
+                    "provider":provider,"seller":self.dialogs.name(&json!({"user_id":t["payment_provider_user_id"]})),
+                    "pages":list(&t["additional_payment_options"]).iter().filter(|o|secure(&o["url"]))
+                        .map(|o|json!({"title":o["title"],"url":o["url"]})).collect::<Vec<_>>(),
+                    "cards":list(&t["saved_credentials"]).iter().map(|c|json!({"id":c["id"],"title":c["title"]})).collect::<Vec<_>>(),
+                    "save":t["can_save_credentials"]==true && t["need_password"]!=true,
+                    "terms":bill["terms_of_service_url"],"test":bill["is_test"]==true})
+            }
+            Step::Pay => {
+                // A form is good for one payment.
+                if kind(v) == "paymentResult" {
+                    self.checkout = None;
+                }
+                if v["success"] == true {
+                    json!({"done":true})
+                } else if secure(&v["verification_url"]) {
+                    json!({"verify":v["verification_url"]})
+                } else {
+                    json!({"error":"rejected","code":""})
+                }
+            }
+            _ => return None,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

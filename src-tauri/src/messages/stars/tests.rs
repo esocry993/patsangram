@@ -1,0 +1,334 @@
+use super::*;
+
+fn inspect(m: &mut Model, v: Value) -> (Vec<Value>, oneshot::Receiver<Option<Value>>) {
+    let (answer, result) = oneshot::channel();
+    let mut sent = vec![];
+    let request = serde_json::from_value(v).unwrap();
+    m.command(
+        (Command::Inspect { request, answer }, oneshot::channel().0),
+        |q| sent.push(q),
+    );
+    (sent, result)
+}
+fn reply(m: &mut Model, q: &Value, mut v: Value) -> Vec<Value> {
+    v["@extra"] = q["@extra"].clone();
+    let mut sent = vec![];
+    m.event(&v, |q| sent.push(q));
+    sent
+}
+fn answer(mut rx: oneshot::Receiver<Option<Value>>) -> Value {
+    rx.try_recv().unwrap().unwrap()
+}
+fn form(provider: Value) -> Value {
+    json!({"@type":"paymentForm","id":"77","type":{"@type":"paymentFormTypeRegular","payment_provider_user_id":3,
+        "invoice":{"currency":"EUR","price_parts":[{"label":"500","amount":1099}],"is_test":false,"terms_of_service_url":"https://telegram.org/tos"},
+        "payment_provider":provider,"additional_payment_options":[{"title":"Другой способ","url":"https://pay.example/"},{"title":"x","url":"http://bad/"}],
+        "saved_credentials":[{"id":"c1","title":"Visa *4242"}],"can_save_credentials":true,"need_password":false}})
+}
+const OFFER: &str =
+    r#"{"@type":"starPaymentOption","currency":"EUR","amount":1099,"star_count":500}"#;
+fn opened() -> Model {
+    let mut m = Model::default();
+    let ask = json!({"kind":"checkout","stars":500,"currency":"EUR","amount":1099});
+    // Nothing can be bought before Telegram has offered it, and not for another price.
+    assert!(inspect(&mut m, ask.clone()).0.is_empty());
+    let (sent, rx) = inspect(&mut m, json!({"kind":"offers"}));
+    assert_eq!(sent[0]["@type"], "getStarPaymentOptions");
+    let offer: Value = serde_json::from_str(OFFER).unwrap();
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"starPaymentOptions","options":[offer]}),
+    );
+    assert_eq!(answer(rx)[0]["stars"], 500);
+    let cheap = json!({"kind":"checkout","stars":500,"currency":"EUR","amount":1});
+    assert!(inspect(&mut m, cheap).0.is_empty());
+    let (sent, rx) = inspect(&mut m, ask);
+    let purpose = &sent[0]["input_invoice"]["purpose"];
+    assert_eq!(sent[0]["@type"], "getPaymentForm");
+    assert_eq!(
+        (
+            &purpose["star_count"],
+            &purpose["amount"],
+            &purpose["currency"]
+        ),
+        (&json!(500), &json!(1099), &json!("EUR"))
+    );
+    reply(
+        &mut m,
+        &sent[0],
+        form(
+            json!({"@type":"paymentProviderSmartGlocal","public_token":"pub","tokenize_url":"https://tgb.smart-glocal.com/cds/v1/tokenize/card"}),
+        ),
+    );
+    let shown = answer(rx);
+    assert_eq!(shown["total"], 1099);
+    assert_eq!(shown["provider"]["kind"], "smart");
+    assert_eq!(shown["pages"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["cards"][0]["title"], "Visa *4242");
+    m
+}
+fn pay(more: Value) -> Value {
+    let mut v = json!({"kind":"pay","form":"77","credentials":null,"saved":null,"save":false,"password":null});
+    for (k, x) in more.as_object().unwrap() {
+        v[k] = x.clone();
+    }
+    v
+}
+
+#[test]
+fn stars_are_paid_once_for_the_shown_price() {
+    let mut m = opened();
+    let card = pay(json!({"credentials":"{\"type\":\"card\",\"token\":\"t\"}"}));
+    assert!(inspect(&mut m, pay(json!({"credentials":"no"})))
+        .0
+        .is_empty());
+    assert!(inspect(&mut m, pay(json!({}))).0.is_empty());
+    let (sent, rx) = inspect(&mut m, card.clone());
+    let q = &sent[0];
+    assert_eq!(q["@type"], "sendPaymentForm");
+    assert_eq!(q["payment_form_id"], "77");
+    assert_eq!(q["input_invoice"]["purpose"]["star_count"], 500);
+    assert_eq!(q["credentials"]["@type"], "inputCredentialsNew");
+    // A second press while the first payment is on its way does nothing.
+    assert!(inspect(&mut m, card.clone()).0.is_empty());
+    reply(
+        &mut m,
+        q,
+        json!({"@type":"error","code":400,"message":"PAYMENT_FAILED"}),
+    );
+    assert_eq!(answer(rx)["error"], "card");
+    // Another card may be tried with the same form.
+    let (sent, rx) = inspect(&mut m, card.clone());
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"paymentResult","success":false,"verification_url":"https://bank.example/3ds"}),
+    );
+    assert_eq!(answer(rx)["verify"], "https://bank.example/3ds");
+    // The form is used up.
+    assert!(inspect(&mut m, card).0.is_empty());
+}
+
+#[test]
+fn a_saved_card_needs_the_password() {
+    let mut m = opened();
+    let (sent, rx) = inspect(&mut m, pay(json!({"saved":"c1"})));
+    assert_eq!(sent[0]["credentials"]["saved_credentials_id"], "c1");
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"error","code":400,"message":"Temporary password required to use saved credentials"}),
+    );
+    assert_eq!(answer(rx)["error"], "password");
+    let with = pay(json!({"saved":"c1","password":"secret"}));
+    let (sent, rx) = inspect(&mut m, with.clone());
+    assert_eq!(sent[0]["@type"], "createTemporaryPassword");
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"error","code":400,"message":"PASSWORD_HASH_INVALID"}),
+    );
+    assert_eq!(answer(rx)["error"], "wrong");
+    let (sent, rx) = inspect(&mut m, with);
+    let sent = reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"temporaryPasswordState","has_password":true,"valid_for":600}),
+    );
+    assert_eq!(sent[0]["@type"], "sendPaymentForm");
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"paymentResult","success":true,"verification_url":""}),
+    );
+    assert_eq!(answer(rx)["done"], true);
+}
+
+#[test]
+fn forms_that_cannot_be_filled_are_refused() {
+    let mut m = opened();
+    let ask = json!({"kind":"checkout","stars":500,"currency":"EUR","amount":1099});
+    let (sent, rx) = inspect(&mut m, ask.clone());
+    let mut other = form(json!({"@type":"paymentProviderOther","url":"https://pay.example/form"}));
+    other["type"]["invoice"]["need_shipping_address"] = json!(true);
+    reply(&mut m, &sent[0], other);
+    assert_eq!(answer(rx)["error"], "rejected");
+    let (sent, rx) = inspect(&mut m, ask);
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"error","code":400,"message":"STARS_BLOCKED <b>"}),
+    );
+    assert_eq!(
+        answer(rx),
+        json!({"error":"rejected","code":"STARS_BLOCKED b"})
+    );
+}
+
+#[test]
+fn gifts_are_shown_with_their_picture() {
+    let mut m = Model::default();
+    let mut event = |v: Value| m.event(&v, |_| {});
+    for (id, name) in [(5, "Анна"), (9, "Я")] {
+        event(
+            json!({"@type":"updateUser","user":{"id":id,"first_name":name,"last_name":"","type":{"@type":"userTypeRegular"}}}),
+        );
+    }
+    event(
+        json!({"@type":"updateNewChat","chat":{"id":5,"title":"Анна","type":{"@type":"chatTypePrivate","user_id":5},"positions":[{"list":{"@type":"chatListMain"},"order":"5"}]}}),
+    );
+    m.command((Command::Open { chat: 5 }, oneshot::channel().0), |_| {});
+    let sticker = |id: i64| json!({"sticker":{"id":id},"format":{"@type":"stickerFormatTgs"}});
+    let user = |id: i64| json!({"@type":"messageSenderUser","user_id":id});
+    let regular = json!({"@type":"messageGift","gift":{"id":"8","sticker":sticker(3),"star_count":50},"sender_id":user(5),"receiver_id":user(9),
+        "text":{"text":"С праздником","entities":[]}});
+    let unique = json!({"@type":"messageUpgradedGift","gift":{"title":"Мишка","number":42,"model":{"sticker":sticker(4)},
+        "symbol":{"sticker":{"id":"7","full_type":{"custom_emoji_id":"88"}}},"backdrop":{"colors":{"center_color":255,"edge_color":65280,"symbol_color":3,"text_color":16777215}}},"sender_id":user(9),"receiver_id":user(5)});
+    let stars = json!({"@type":"messageGiftedStars","gifter_user_id":5,"receiver_user_id":0,"star_count":250});
+    for (id, out, content) in [(1, false, regular), (2, true, unique), (3, false, stars)] {
+        // Telegram does not let service messages be saved, the picture is shown anyway.
+        m.event(
+            &json!({"@type":"updateNewMessage","message":{"id":id,"chat_id":5,"is_outgoing":out,"can_be_saved":false,"content":content}}),
+            |_| {},
+        );
+    }
+    let state = serde_json::to_value(m.snapshot(1)).unwrap();
+    let row = |i: usize| &state["messages"][i];
+    assert_eq!(row(0)["attachment"]["kind"], "tgs");
+    assert_eq!(
+        (
+            &row(0)["gift"]["from"],
+            &row(0)["gift"]["stars"],
+            &row(0)["gift"]["note"]
+        ),
+        (&json!("Анна"), &json!(50), &json!("С праздником"))
+    );
+    assert_eq!(row(1)["gift"]["title"], "Мишка #42");
+    assert_eq!(row(1)["gift"]["to"], "Анна");
+    assert_eq!(
+        row(1)["gift"]["paint"],
+        json!({"center":"#0000ff","edge":"#00ff00","linear":false,"ink":"#ffffff","symbol":"#000003","pattern":"88"})
+    );
+    assert_eq!(row(2)["gift"]["stars"], 250);
+    assert!(row(2)["attachment"].is_null());
+}
+
+#[test]
+fn sold_out_gifts_are_bought_from_their_owners() {
+    let mut m = Model::default();
+    m.event(
+        &json!({"@type":"updateUser","user":{"id":5,"first_name":"Анна","type":{"@type":"userTypeRegular"}}}),
+        |_| {},
+    );
+    let gift = |id: &str, left: Value, auction: Value, resale: i64| {
+        json!({"gift":{"id":id,"star_count":50,"sticker":{"sticker":{"id":3}},"overall_limits":left,"auction_info":auction},
+        "resale_count":resale,"min_resale_star_count":resale * 9,"title":"Мишка"})
+    };
+    let gone = json!({"total_count":100,"remaining_count":0});
+    let (sent, rx) = inspect(&mut m, json!({"kind":"gifts"}));
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"availableGifts","gifts":[gift("1",Value::Null,Value::Null,0),gift("2",gone.clone(),Value::Null,30),
+            gift("3",Value::Null,json!({"id":"a"}),0),gift("4",gone,json!({"id":"a"}),2)]}),
+    );
+    let list = answer(rx);
+    let shown: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| (string(&g["id"]), g["direct"] == true, num(&g["floor"])))
+        .collect();
+    assert_eq!(shown, [("1", true, 0), ("2", false, 270), ("4", false, 18)]);
+
+    let ask = json!({"kind":"market","gift":"2","query":"","order":"price","offset":""});
+    let (sent, rx) = inspect(&mut m, ask);
+    assert_eq!(sent[0]["@type"], "searchGiftsForResale");
+    assert_eq!(sent[0]["for_stars"], true);
+    let sale = |name: &str, more: Value| {
+        let mut g = json!({"name":name,"title":"Мишка","number":7,"model":{"name":"Космос","sticker":{"sticker":{"id":4}}},
+            "backdrop":{"name":"Чёрный","colors":{"center_color":1,"edge_color":2}},"symbol":{"name":"Звезда","sticker":{"id":"9"}},"resale_parameters":{"star_count":270}});
+        for (k, x) in more.as_object().unwrap() {
+            g[k] = x.clone();
+        }
+        json!({"gift":g,"received_gift_id":""})
+    };
+    let mut own = sale("own", json!({}));
+    own["received_gift_id"] = json!("mine");
+    let ton = json!({"resale_parameters":{"star_count":270,"gram_only":true}});
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"giftsForResale","total_count":4,"next_offset":"n","gifts":[sale("Bear-7",json!({})),own,sale("ton",ton),
+            sale("chain",json!({"uses_on_chain_resale":true}))]}),
+    );
+    let page = answer(rx);
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["model"], "Космос");
+    assert_eq!(page["items"][0]["paint"]["pattern"], "9");
+    assert_eq!(page["next"], "n");
+
+    let mut buy = |name: &str, stars: i64| {
+        let (tx, rx) = oneshot::channel();
+        let mut sent = vec![];
+        let c =
+            json!({"kind":"resold","user":5,"name":name,"stars":stars,"text":"","private":false});
+        m.command((serde_json::from_value(c).unwrap(), tx), |q| sent.push(q));
+        (sent, rx)
+    };
+    // Only what was shown, and only for the price that was shown.
+    assert!(buy("Bear-7", 1).0.is_empty());
+    assert!(buy("ton", 270).0.is_empty());
+    let (sent, mut rx) = buy("Bear-7", 270);
+    assert_eq!(sent[0]["@type"], "sendResoldGift");
+    assert_eq!(sent[0]["price"]["star_count"], 270);
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"giftResaleResultPriceIncreased","price":{"star_count":400}}),
+    );
+    assert_eq!(rx.try_recv().unwrap(), Err("price"));
+}
+
+#[test]
+fn the_gift_button_belongs_to_both_sides() {
+    let mut m = Model::default();
+    for id in [5, 9] {
+        m.event(
+            &json!({"@type":"updateUser","user":{"id":id,"first_name":"Анна","type":{"@type":"userTypeRegular"}}}),
+            |_| {},
+        );
+    }
+    m.dialogs.own(9);
+    m.event(
+        &json!({"@type":"updateNewChat","chat":{"id":5,"title":"Анна","type":{"@type":"chatTypePrivate","user_id":5},"positions":[{"list":{"@type":"chatListMain"},"order":"5"}]}}),
+        |_| {},
+    );
+    let mut sent = vec![];
+    m.command((Command::Open { chat: 5 }, oneshot::channel().0), |q| {
+        sent.push(q)
+    });
+    let asked: Vec<_> = sent
+        .into_iter()
+        .filter(|q| kind(q) == "getUserFullInfo")
+        .collect();
+    assert_eq!(asked.len(), 2);
+    let full = |on: bool, takes: bool| {
+        json!({"@type":"userFullInfo","birthdate":{"day":3,"month":4},
+        "gift_settings":{"show_gift_button":on,"accepted_gift_types":{"limited_gifts":takes}}})
+    };
+    let shown = |m: &Model| serde_json::to_value(m.snapshot(1)).unwrap()["giving"].clone();
+    assert!(shown(&m).is_null());
+    reply(&mut m, &asked[0], full(false, true));
+    assert_eq!(shown(&m), json!({"button":false,"day":3,"month":4}));
+    // The own setting is enough.
+    reply(&mut m, &asked[1], full(true, true));
+    assert_eq!(shown(&m)["button"], true);
+    // A person who takes no gifts is not offered them.
+    m.event(
+        &json!({"@type":"updateUserFullInfo","user_id":5,"user_full_info":full(true, false)}),
+        |_| {},
+    );
+    assert!(shown(&m).is_null());
+}
