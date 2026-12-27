@@ -1,3 +1,4 @@
+import { phone } from "./phone"
 import { useEffect, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
 import { showGallery } from "./gallery"
@@ -308,7 +309,7 @@ export function Shared({
             },
             !!menu.item.file && {
               icon: "save",
-              label: "Сохранить как…",
+              label: phone ? "Поделиться или сохранить" : "Сохранить как…",
               run: () => void save(menu.item.file!),
             },
           ]}

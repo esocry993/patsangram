@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { encode, waveform } from "./opus"
+import { encode, repack, waveform } from "./opus"
 import { Icon } from "./icons"
 import { base64 } from "./native"
 import type { Point } from "./Picker"
@@ -55,6 +55,8 @@ async function voice(): Promise<Take> {
         end()
         await done
         const raw = await new Blob(parts).arrayBuffer()
+        // Decoding takes the buffer away.
+        const copy = raw.slice(0)
         const decoded = await new OfflineAudioContext(
           1,
           1,
@@ -62,7 +64,7 @@ async function voice(): Promise<Take> {
         ).decodeAudioData(raw)
         const samples = decoded.getChannelData(0).subarray(0, 48000 * 300)
         if (samples.length < 24000) return
-        const blob = await encode(samples)
+        const blob = window.AudioEncoder ? await encode(samples) : repack(copy)
         return {
           url: URL.createObjectURL(blob),
           data: {

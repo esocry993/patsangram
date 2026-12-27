@@ -25,6 +25,7 @@ import { PollView } from "./Polls"
 import { Icon } from "./icons"
 import { RichText } from "./RichText"
 import { still } from "./motion"
+import { phone, useAnswerPull } from "./phone"
 import { clean, useSettings } from "./settings"
 import { Shape, StarIcon } from "./Shapes"
 import { day, daysAgo, full, spell, time } from "./when"
@@ -230,12 +231,32 @@ export function Timeline({
     }),
     [],
   )
+  const area = useRef<HTMLDivElement>(null)
+  useAnswerPull(area, (id) => {
+    const m = byId.get(id)
+    return m && answerable(chat, m) ? () => reply(id) : undefined
+  })
+  // The keyboard takes a half of the screen, the last message stays above it.
+  const low = useRef(true)
+  low.current = bottom && !data.newer
+  useEffect(() => {
+    if (!phone || !area.current) return
+    let height = area.current.offsetHeight
+    const watch = new ResizeObserver(() => {
+      const now = area.current?.offsetHeight ?? height
+      if (now !== height && low.current)
+        ref.current?.scrollToIndex({ index: "LAST", align: "end" })
+      height = now
+    })
+    watch.observe(area.current)
+    return () => watch.disconnect()
+  }, [])
   const today = new Date().toDateString()
   const onward = () => {
     if (data.newer && !data.leading && !data.fetching) newer()
   }
   return (
-    <div className="history" id="timeline">
+    <div className="history" id="timeline" ref={area}>
       {target && action && (
         <Actions
           key={action.id}

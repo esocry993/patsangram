@@ -9,6 +9,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { phone } from "./phone"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import { Animation } from "./StickerArt"
 import { command, type Message } from "./inbox"
@@ -51,7 +52,12 @@ export interface Attachment {
 export const source = (key: string) => convertFileSrc(key, "rgmedia")
 export const isSticker = (a: Attachment) =>
   ["sticker", "clip", "tgs"].includes(a.kind)
-const view = (key: string) => invoke("viewer", { key })
+export const view = (key: string) =>
+  phone
+    ? Promise.resolve(
+        void window.dispatchEvent(new CustomEvent("look", { detail: key })),
+      )
+    : invoke("viewer", { key })
 
 // Files that are saved or opened as soon as they arrive.
 const waiting = new Map<string, "save" | "view">()

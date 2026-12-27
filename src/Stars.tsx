@@ -1,3 +1,4 @@
+import { phone } from "./phone"
 import { useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { cardReady, digits, price, type Card } from "./card"
@@ -75,6 +76,35 @@ export function TopUp({
   balance: number
   // How many stars the next purchase takes.
   need?: number
+  close: () => void
+}) {
+  if (phone)
+    return (
+      <Sheet
+        title="Звёзды"
+        busy={false}
+        close={close}
+        kind="light card stars-box"
+      >
+        <div className="balance">
+          <span>Ваш баланс</span>
+          <Stars n={balance} />
+        </div>
+        <p>
+          Пополнить звёзды можно в «Поцанграме» на компьютере или в официальном
+          приложении. Баланс здесь обновится сам.
+        </p>
+      </Sheet>
+    )
+  return <Buy balance={balance} need={need} close={close} />
+}
+function Buy({
+  balance,
+  need,
+  close,
+}: {
+  balance: number
+  need: number
   close: () => void
 }) {
   const [offers, setOffers] = useState<Offer[]>()

@@ -1,3 +1,4 @@
+import { phone } from "./phone"
 import { useState } from "react"
 import { command, explain, type Dialog, type DialogAction } from "./inbox"
 import { Menu, type Item } from "./Menu"
@@ -17,6 +18,7 @@ export function ChatMenu({
   chat,
   at,
   open,
+  peek,
   profile,
   call,
   contact,
@@ -28,6 +30,7 @@ export function ChatMenu({
   chat: Dialog
   at: Point
   open: () => void
+  peek: () => void
   profile: () => void
   call: (video: boolean) => void
   contact: () => void
@@ -63,6 +66,7 @@ export function ChatMenu({
   const step = (to: "mute" | Ask) => ({ stay: true, run: () => setMode(to) })
   const items: Item[] = [
     { icon: "chat", label: "Открыть", run: open },
+    phone && { icon: "eye", label: "Посмотреть, не читая", run: peek },
     !chat.saved && {
       icon: chat.kind === "user" ? "user" : "info",
       label:
@@ -170,7 +174,7 @@ export function Confirm({
             ? chat.title
             : everywhere
               ? `Все сообщения в «${chat.title}» пропадут у всех, вернуть их нельзя.`
-              : `Сообщения с «${chat.title}» пропадут, вместе с сохранёнными на этом компьютере.`}
+              : `Сообщения с «${chat.title}» пропадут, вместе с сохранёнными на этом устройстве.`}
       </p>
       {both_ && (
         <label className="check">

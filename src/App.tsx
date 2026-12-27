@@ -1,3 +1,4 @@
+import { phone } from "./phone"
 import type { FormEvent } from "react"
 import { screens, errors, useAuth } from "./auth"
 import { Messenger } from "./Messenger"
@@ -145,7 +146,8 @@ export function App() {
         </section>
       </div>
       <footer className="text-center p-6 text-sm">
-        Неофициальный клиент Telegram · Сессия защищена Windows DPAPI
+        Неофициальный клиент Telegram · Сессия защищена{" "}
+        {phone ? "связкой ключей iPhone" : "Windows DPAPI"}
       </footer>
     </main>
   )

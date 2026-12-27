@@ -1,5 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
-import type { Attachment } from "./Media"
+import { view, type Attachment } from "./Media"
 
 // Pictures from outside the open chat, for the separate window.
 export type Shot = {
@@ -12,7 +11,7 @@ export function showGallery(shots: Shot[], index: number) {
   try {
     localStorage.setItem(key, JSON.stringify(shots.slice(0, 500)))
   } catch {}
-  return invoke("viewer", { key: shots[index].file.key })
+  return view(shots[index].file.key)
 }
 export function gallery(): Shot[] {
   try {

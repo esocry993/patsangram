@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react"
 import { createPortal } from "react-dom"
 import { Icon } from "./icons"
 import { useFarewell } from "./motion"
+import { holding, usePullDown } from "./phone"
 
 export type Point = { x: number; y: number }
 // Grow away from the nearest edge, so that late rows do not move the menu.
@@ -35,6 +36,7 @@ export function Sheet({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useFarewell(ref)
+  usePullDown(ref, close, !at && !busy && !kind.includes("drawer"))
   useEffect(() => {
     ref.current?.showModal()
   }, [])
@@ -63,6 +65,7 @@ export function Sheet({
         if (
           (at || kind.includes("light")) &&
           !busy &&
+          !holding() &&
           e.target === e.currentTarget
         )
           close()

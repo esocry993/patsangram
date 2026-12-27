@@ -1,3 +1,4 @@
+import { phone } from "./phone"
 import {
   memo,
   useEffect,
@@ -108,7 +109,8 @@ const DialogRow = memo(function DialogRow({
       }}
       onPointerDown={(e) => {
         used.current = false
-        if (e.button !== 0) return
+        // On the phone a long press opens the menu, see phone.ts.
+        if (e.button !== 0 || phone) return
         setHeld(true)
         hold.current = {
           x: e.clientX,

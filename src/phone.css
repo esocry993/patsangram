@@ -1,0 +1,263 @@
+/* The iPhone version. The look is the same as on the computer: colours, bubbles and icons
+   come from style.css and chat.css. Here is only what a small screen and fingers need. */
+:root[data-phone] {
+  --top: env(safe-area-inset-top);
+  --bottom: env(safe-area-inset-bottom);
+  --font: 16px;
+  font-family:
+    -apple-system, "SF Pro Text", system-ui, sans-serif, "Apple Color Emoji";
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+[data-phone] body {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+/* A smaller text would make iOS enlarge the whole page. */
+[data-phone] :is(input, textarea, select) {
+  font-size: 16px;
+}
+[data-phone] :is(.dialog-list, #timeline, .sheet-body, .panel-list) {
+  -webkit-overflow-scrolling: touch;
+}
+[data-phone] ::-webkit-scrollbar {
+  display: none;
+}
+
+/* Two layers: the list and the chat that comes from the right. */
+[data-phone] .messenger {
+  position: relative;
+  height: var(--height, 100dvh);
+  overflow: hidden;
+}
+[data-phone] .messenger aside,
+[data-phone] .messenger.opened aside {
+  display: flex;
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  max-width: none;
+  border: 0;
+  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-phone] .messenger.opened aside {
+  transform: translateX(-28%);
+}
+[data-phone]:not([data-still]) .conversation {
+  animation: chat-in 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes chat-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+[data-phone] .conversation {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--chat);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 22%);
+}
+[data-phone] .messenger > .empty {
+  display: none;
+}
+[data-phone] .back {
+  display: grid;
+}
+[data-phone] .grip {
+  display: none;
+}
+
+/* The notch and the line at the bottom. */
+[data-phone] aside > header {
+  padding-top: calc(var(--top) + 6px);
+}
+[data-phone] .chat-head {
+  padding: calc(var(--top) + 4px) 6px 5px;
+}
+[data-phone] .chat-head > .flat {
+  width: 42px;
+  height: 42px;
+}
+[data-phone] .dialog-list [data-virtuoso-scroller] {
+  scroll-padding-bottom: var(--bottom);
+}
+[data-phone] .composer,
+[data-phone] .read-only {
+  padding-bottom: calc(var(--bottom) + 2px);
+}
+[data-phone][data-keys] :is(.composer, .read-only) {
+  padding-bottom: 2px;
+}
+[data-phone] .composer form .flat {
+  min-width: 42px;
+  min-height: 42px;
+}
+[data-phone] .bubble {
+  max-width: 84%;
+}
+[data-phone] .bubble :is(.quick-reply) {
+  display: none;
+}
+[data-phone] .entry {
+  touch-action: pan-y;
+}
+/* The arrow that shows itself while a message is pulled to the left. */
+[data-phone] .answering {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-top: -17px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 42%);
+  color: #fff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Emoji take the place of the keyboard. */
+[data-phone] .emoji-panel {
+  right: 0;
+  bottom: 100%;
+  width: 100vw;
+  height: min(380px, 50vh);
+  border-radius: 16px 16px 0 0;
+}
+
+/* Windows come from below and are pulled away the same way. */
+[data-phone] .sheet.box:not(.drawer) {
+  width: 100vw;
+  max-width: 100vw;
+  height: fit-content;
+  max-height: calc(100% - var(--top) - 10px);
+  margin: auto 0 0;
+  border: 0;
+  border-radius: 18px 18px 0 0;
+}
+[data-phone]
+  .sheet.box:is(.settings, .profile, .find, .records-box):not(.drawer) {
+  height: calc(100% - var(--top) - 10px);
+}
+[data-phone] .sheet.box:not(.drawer) > header::before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 36px;
+  height: 5px;
+  margin-left: -18px;
+  border-radius: 3px;
+  background: rgb(128 140 152 / 42%);
+}
+[data-phone] .sheet.box:not(.drawer) .sheet-body {
+  padding-bottom: calc(var(--bottom) + 16px);
+}
+[data-phone] .sheet > footer {
+  padding-bottom: calc(var(--bottom) + 10px);
+}
+[data-phone]:not([data-still]) .sheet.box[open]:not(.drawer) {
+  animation: sheet-in 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-phone]:not([data-still]) .leaving.sheet.box:not(.drawer) {
+  animation: sheet-out 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+[data-phone] .drawer {
+  padding-top: var(--top);
+  padding-bottom: var(--bottom);
+}
+[data-phone] .context .row {
+  min-height: 44px;
+}
+
+/* Photos open over the chat. */
+[data-phone] .viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #000;
+}
+[data-phone] .viewer > header {
+  top: var(--top);
+}
+[data-phone] .viewer > footer {
+  bottom: var(--bottom);
+}
+[data-phone] .viewer :is(.side, .expand) {
+  display: none;
+}
+[data-phone] .viewer .stage {
+  padding: 0;
+  touch-action: none;
+}
+[data-phone] .viewer .stage :is(img, video) {
+  width: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+[data-phone] .viewer .controls {
+  bottom: calc(var(--bottom) + 10px);
+}
+
+/* The new version: a small pill beside the search. */
+[data-phone] .update {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(var(--bottom) + 14px);
+  width: auto;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 19px;
+  transform: translateX(-50%);
+  box-shadow: 0 6px 22px rgb(0 0 0 / 34%);
+  font-size: 15px;
+}
+.stores {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.stores .wide {
+  justify-content: center;
+}
+.styling {
+  position: absolute;
+  right: 4px;
+  bottom: calc(100% + 10px);
+  padding: 8px 14px;
+  border-radius: 16px;
+  background: var(--menu);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 34%);
+  color: var(--accent);
+  font-weight: 600;
+}
+[data-phone] .editor :is(textarea, .mirror) {
+  font-family: inherit;
+}
+[data-phone] .login {
+  height: 100%;
+  min-height: 0;
+  padding: var(--top) 0 var(--bottom);
+  overflow-y: auto;
+}

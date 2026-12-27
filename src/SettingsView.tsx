@@ -1,3 +1,5 @@
+import { base64 } from "./native"
+import { phone, pick } from "./phone"
 import { version } from "../package.json"
 import { useEffect, useState, type ReactNode } from "react"
 import { invoke } from "@tauri-apps/api/core"
@@ -30,6 +32,10 @@ const sections: [Section, string][][] = [
     ["kept", "trash"],
   ],
 ]
+// iOS lets a program that is not from the App Store work only while it is open.
+const listed_ = sections.map((g) =>
+  g.filter(([name]) => !phone || name !== "alerts"),
+)
 const titles: Record<Section, string> = {
   account: "Мой аккаунт",
   alerts: "Уведомления",
@@ -162,8 +168,9 @@ export function SettingsView({
       <>
         <Group>
           <p>
-            {NAME} {version}, неофициальный клиент Telegram. Сессия защищена
-            Windows DPAPI. Все настройки вида хранятся на этом компьютере.
+            {NAME} {version}, неофициальный клиент Telegram. Сессия защищена{" "}
+            {phone ? "связкой ключей iPhone" : "Windows DPAPI"}. Все настройки
+            вида хранятся только на этом устройстве.
           </p>
           <button
             className="wide"
@@ -207,7 +214,7 @@ export function SettingsView({
         ) : (
           <>
             <Me id={me} card={card} open={() => go("account")} />
-            {sections.map((group, i) => (
+            {listed_.map((group, i) => (
               <div className="part" key={i}>
                 {group.map(([name, icon]) => (
                   <button key={name} className="row" onClick={() => go(name)}>
@@ -354,7 +361,7 @@ function Look({ s, set }: { s: Settings; set: Set }) {
             aria-pressed={s.wallpaper.startsWith("own:")}
             onClick={() => {
               setError(false)
-              invoke<boolean>("wallpaper")
+              own()
                 .then((ok) => ok && set("wallpaper")("own:" + Date.now()))
                 .catch(() => setError(true))
             }}
@@ -511,6 +518,13 @@ function Kept({
       </Group>
     </>
   )
+}
+
+// The computer shows its own window for the file, on the phone the page asks for it.
+async function own() {
+  if (!phone) return invoke<boolean>("wallpaper")
+  const file = await pick("image/jpeg,image/png")
+  return !!file && invoke<boolean>("wallpaper", { data: await base64(file) })
 }
 
 function Alerts({ available }: { available: boolean }) {

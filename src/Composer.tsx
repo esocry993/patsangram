@@ -5,6 +5,7 @@ import { sameStyles, type Draft } from "./format"
 import { Editor, type EditorHandle } from "./RichText"
 import { EmojiPanel } from "./EmojiPanel"
 import { Icon } from "./icons"
+import { phone, pick } from "./phone"
 import { Menu } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 import { base64 } from "./native"
@@ -190,7 +191,14 @@ export function Composer({
         ? { ...old, editing: { ...old.editing, draft: next } }
         : { ...old, draft: next },
     )
-  useEffect(() => editor.current?.focus(), [work.answer, editing?.id])
+  // On the phone the keyboard comes only when it is asked for.
+  const focus = () => {
+    if (!phone || "keys" in document.documentElement.dataset)
+      editor.current?.focus()
+  }
+  useEffect(() => {
+    if (!phone || work.answer || editing) editor.current?.focus()
+  }, [work.answer, editing?.id])
   // The caption takes the focus when the window with the file is there.
   useEffect(() => {
     if (file) setTimeout(() => caption.current?.focus())
@@ -244,7 +252,7 @@ export function Composer({
       )
     } finally {
       setBusy(false)
-      editor.current?.focus()
+      focus()
     }
   }
   async function extra(data: Recording | { kind: "sticker"; file: number }) {
@@ -258,6 +266,14 @@ export function Composer({
       setIssue("Не удалось отправить стикер. Проверьте права в чате."),
     )
   async function choose(format: Format) {
+    if (phone) {
+      const kinds = {
+        photo: "image/jpeg,image/png",
+        video: "video/*",
+        file: "",
+      }
+      return take(await pick(kinds[format]), format)
+    }
     setPicking(true)
     setIssue("")
     try {
@@ -276,11 +292,11 @@ export function Composer({
       )
     } finally {
       setPicking(false)
-      editor.current?.focus()
+      focus()
     }
   }
   // A picture from the clipboard or a file dropped on the chat.
-  async function take(given: File | undefined) {
+  async function take(given: File | undefined, format?: Format) {
     if (!given || picking || editing) return
     setPicking(true)
     setIssue("")
@@ -291,6 +307,7 @@ export function Composer({
         chat: chat.id,
         name: given.name || "image.png",
         data,
+        plain: format === "file",
       })
       if (picked.format === "photo")
         picked.preview = `data:${given.type || "image/png"};base64,${data}`
@@ -298,12 +315,14 @@ export function Composer({
     } catch {
       setIssue(
         given.size > 50 * 1024 * 1024
-          ? "Файлы больше 50 МБ прикрепляйте скрепкой."
+          ? phone
+            ? "Файл должен быть не больше 50 МБ."
+            : "Файлы больше 50 МБ прикрепляйте скрепкой."
           : "Не удалось прикрепить файл.",
       )
     } finally {
       setPicking(false)
-      editor.current?.focus()
+      focus()
     }
   }
   const latest = useRef(take)
@@ -395,7 +414,7 @@ export function Composer({
             limit={limit}
             disabled={busy}
             send={() => void send()}
-            ctrlEnter={s.ctrlEnter}
+            ctrlEnter={s.ctrlEnter || phone}
           />
           {text.length > limit - 100 && (
             <small className="caption-left">{limit - text.length}</small>
@@ -435,12 +454,13 @@ export function Composer({
           </button>
           <Editor
             handle={editor}
+            touched={() => phone && setPanel(false)}
             value={draft}
             change={write}
             limit={limit}
             disabled={busy}
             send={() => void send()}
-            ctrlEnter={s.ctrlEnter}
+            ctrlEnter={s.ctrlEnter || phone}
             escape={
               editing || work.answer || panel
                 ? () => (panel ? setPanel(false) : void leave())
@@ -485,7 +505,11 @@ export function Composer({
             aria-expanded={panel}
             disabled={busy}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setPanel(!panel)}
+            onClick={() => {
+              // Emoji take the place of the keyboard.
+              if (phone) (document.activeElement as HTMLElement | null)?.blur()
+              setPanel(!panel)
+            }}
           >
             <Icon name="smile" size={25} />
           </button>

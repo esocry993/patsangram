@@ -6,6 +6,7 @@ import { source } from "./Media"
 import { Menu } from "./Menu"
 import { still } from "./motion"
 import { copyImage, inspect } from "./native"
+import { EASE, phone, pull } from "./phone"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Ring } from "./player"
@@ -23,7 +24,14 @@ const asMessage = ({ file, title, date }: Shot, i: number) =>
     attachment: file,
   }) as Message
 // A separate window. It follows the open chat of the main one for the arrows.
-export function Viewer({ first }: { first: string }) {
+export function Viewer({
+  first,
+  done,
+}: {
+  first: string
+  // On the phone it lies over the chat instead.
+  done?: () => void
+}) {
   const { data } = useInbox()
   const [key, setKey] = useState(first)
   const [last, setLast] = useState<Message>()
@@ -96,7 +104,10 @@ export function Viewer({ first }: { first: string }) {
     if (file && !ready) command({ kind: "cancel", key }).catch(() => {})
     // The window fades away and only then is closed.
     setTimeout(
-      () => void invoke("close_viewer").catch(() => setLeaving(false)),
+      () =>
+        done
+          ? done()
+          : void invoke("close_viewer").catch(() => setLeaving(false)),
       still() ? 0 : 110,
     )
   }
@@ -126,6 +137,8 @@ export function Viewer({ first }: { first: string }) {
     window.addEventListener("keydown", keys)
     return () => window.removeEventListener("keydown", keys)
   })
+  const frame = useRef<HTMLElement>(null)
+  useFingers(frame, step, close)
   const src = source(key)
   const save = () =>
     void invoke("save_attachment", { key }).catch(() =>
@@ -139,6 +152,7 @@ export function Viewer({ first }: { first: string }) {
   }
   return (
     <main
+      ref={frame}
       className={"viewer" + (leaving ? " leaving-view" : "")}
       data-full={full || undefined}
       onPointerDown={(e) => {
@@ -148,7 +162,7 @@ export function Viewer({ first }: { first: string }) {
       }}
       onPointerMove={(e) => {
         const from = grip.current
-        if (!from || e.buttons !== 1 || full) return
+        if (!from || e.buttons !== 1 || full || phone) return
         // A photo that is enlarged is moved itself.
         if ((e.target as Element).closest("[data-zoomed]")) return
         if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) return
@@ -165,7 +179,11 @@ export function Viewer({ first }: { first: string }) {
           {file ? <Ring value={file.progress ?? 0} size={48} /> : "Загрузка…"}
         </div>
       ) : file.kind === "photo" ? (
-        <Photo key={key} src={src} close={close} />
+        phone ? (
+          <Pinched key={key} src={src} />
+        ) : (
+          <Photo key={key} src={src} close={close} />
+        )
       ) : (
         <Film key={key} src={src} loop={file.kind === "gif"} close={close} />
       )}
@@ -233,7 +251,11 @@ export function Viewer({ first }: { first: string }) {
               hint: "Ctrl+C",
               run: copy,
             },
-            { icon: "save", label: "Сохранить как…", run: save },
+            {
+              icon: "save",
+              label: phone ? "Поделиться или сохранить" : "Сохранить как…",
+              run: save,
+            },
             { icon: "close", label: "Закрыть", run: close },
           ]}
         />
@@ -245,6 +267,151 @@ export function Viewer({ first }: { first: string }) {
         </footer>
       )}
     </main>
+  )
+}
+
+// To the sides are the other photos, up and down is the way out.
+function useFingers(
+  frame: React.RefObject<HTMLElement | null>,
+  step: (by: number) => void,
+  close: () => void,
+) {
+  const now = useRef({ step, close })
+  now.current = { step, close }
+  useEffect(() => {
+    const box = frame.current
+    if (!box || !phone) return
+    const stage = () => box.querySelector<HTMLElement>(".stage")
+    const free = (_: Touch, target: Element) =>
+      !!stage() &&
+      !box.querySelector("[data-zoomed]") &&
+      !target.closest("input")
+    const back = { duration: 220, easing: EASE }
+    const settle = (from: string) =>
+      stage()?.animate({ transform: [from, "none"] }, back)
+    const put = (value: string) => {
+      const el = stage()
+      if (el) el.style.transform = value
+    }
+    const ends = [
+      pull(box, {
+        axis: "x",
+        way: 0,
+        start: free,
+        move: (x) => put(`translateX(${x}px)`),
+        end(x, speed) {
+          put("")
+          const by = x < 0 ? 1 : -1
+          if (Math.abs(x) > 90 || Math.abs(speed) > 0.45) now.current.step(by)
+          else settle(`translateX(${x}px)`)
+        },
+      }),
+      pull(box, {
+        axis: "y",
+        way: 0,
+        start: free,
+        move(y) {
+          put(`translateY(${y}px)`)
+          box.style.backgroundColor = `rgb(0 0 0 / ${1 - Math.min(0.75, Math.abs(y) / 420)})`
+        },
+        end(y, speed) {
+          if (Math.abs(y) > 110 || Math.abs(speed) > 0.6)
+            return now.current.close()
+          put("")
+          box.style.backgroundColor = ""
+          settle(`translateY(${y}px)`)
+        },
+      }),
+    ]
+    return () => ends.forEach((end) => end())
+  }, [])
+}
+
+// Two fingers enlarge a photo, a double tap too.
+function Pinched({ src }: { src: string }) {
+  const stage = useRef<HTMLDivElement>(null)
+  const image = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    const box = stage.current!
+    const v = { scale: 1, x: 0, y: 0 }
+    let from = { ...v, gap: 0, at: { x: 0, y: 0 } }
+    let before = 0
+    let moved = false
+    const draw = (smooth = false) => {
+      const img = image.current!
+      const wide = Math.max(
+        0,
+        (img.offsetWidth * v.scale - box.offsetWidth) / 2,
+      )
+      const high = Math.max(
+        0,
+        (img.offsetHeight * v.scale - box.offsetHeight) / 2,
+      )
+      v.x = Math.min(wide, Math.max(-wide, v.x))
+      v.y = Math.min(high, Math.max(-high, v.y))
+      img.style.transition = smooth ? `transform 0.24s ${EASE}` : ""
+      img.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.scale})`
+      box.toggleAttribute("data-zoomed", v.scale > 1.01)
+    }
+    const middle = (t: TouchList) => {
+      const r = box.getBoundingClientRect()
+      const b = t[1] ?? t[0]
+      return {
+        x: (t[0].clientX + b.clientX) / 2 - r.left - r.width / 2,
+        y: (t[0].clientY + b.clientY) / 2 - r.top - r.height / 2,
+      }
+    }
+    const gap = (t: TouchList) =>
+      t[1]
+        ? Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+        : 0
+    const down = (e: TouchEvent) => {
+      from = { ...v, gap: gap(e.touches), at: middle(e.touches) }
+      moved = e.touches.length > 1
+    }
+    const move = (e: TouchEvent) => {
+      const at = middle(e.touches)
+      if (Math.hypot(at.x - from.at.x, at.y - from.at.y) > 6) moved = true
+      if (from.gap && e.touches[1])
+        v.scale = Math.min(
+          6,
+          Math.max(1, (from.scale * gap(e.touches)) / from.gap),
+        )
+      else if (v.scale === 1) return
+      e.preventDefault()
+      const grown = v.scale / from.scale
+      v.x = at.x - (from.at.x - from.x) * grown
+      v.y = at.y - (from.at.y - from.y) * grown
+      draw()
+    }
+    const up = (e: TouchEvent) => {
+      if (e.touches.length) return down(e)
+      if (moved) return
+      const again = e.timeStamp - before < 300
+      before = again ? 0 : e.timeStamp
+      if (!again) return
+      const { x, y } = from.at
+      Object.assign(
+        v,
+        v.scale > 1
+          ? { scale: 1, x: 0, y: 0 }
+          : { scale: 2.5, x: -x * 1.5, y: -y * 1.5 },
+      )
+      draw(true)
+    }
+    box.addEventListener("touchstart", down, { passive: true })
+    box.addEventListener("touchmove", move, { passive: false })
+    box.addEventListener("touchend", up)
+    return () => {
+      box.removeEventListener("touchstart", down)
+      box.removeEventListener("touchmove", move)
+      box.removeEventListener("touchend", up)
+    }
+  }, [])
+  return (
+    <div className="stage" ref={stage}>
+      <img ref={image} src={src} alt="Фотография" draggable={false} />
+    </div>
   )
 }
 
@@ -328,8 +495,8 @@ function Film({
   if (failed)
     return (
       <div className="viewer-wait">
-        Этот формат Windows не воспроизводит. Сохраните файл и откройте в
-        плеере.
+        Этот формат {phone ? "iPhone" : "Windows"} не воспроизводит. Сохраните
+        файл и откройте в плеере.
       </div>
     )
   return (

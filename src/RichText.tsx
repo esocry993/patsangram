@@ -16,6 +16,7 @@ import {
   type Entity,
 } from "./format"
 import { CustomEmoji } from "./StickerArt"
+import { phone } from "./phone"
 import { Sheet, type Point } from "./Picker"
 import { Menu, type Item } from "./Menu"
 
@@ -223,6 +224,7 @@ export function Editor({
   previous,
   handle,
   label = "Сообщение",
+  touched,
 }: {
   value: Draft
   change: (d: Draft) => void
@@ -235,6 +237,7 @@ export function Editor({
   previous?: () => void
   handle: React.RefObject<EditorHandle | null>
   label?: string
+  touched?: () => void
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
@@ -282,7 +285,8 @@ export function Editor({
   const restore = useRef<[number, number]>(undefined)
   useLayoutEffect(() => {
     if (!restore.current) return
-    ref.current?.focus()
+    // Emoji from the panel do not bring the keyboard of the phone back.
+    if (!phone || !document.querySelector(".emoji-panel")) ref.current?.focus()
     ref.current?.setSelectionRange(...restore.current)
     restore.current = undefined
   })
@@ -396,6 +400,19 @@ export function Editor({
         })}
         {"\u200b"}
       </div>
+      {phone && a !== b && (
+        <button
+          type="button"
+          className="styling"
+          aria-label="Оформить выделенное"
+          onClick={(e) => {
+            const box = e.currentTarget.getBoundingClientRect()
+            setMenu({ x: box.left - 200, y: box.top })
+          }}
+        >
+          Aa
+        </button>
+      )}
       <textarea
         ref={ref}
         rows={1}
@@ -404,6 +421,7 @@ export function Editor({
         placeholder={label}
         readOnly={disabled}
         value={value.text}
+        onFocus={touched}
         onScroll={(e) => {
           if (mirror.current)
             mirror.current.scrollTop = e.currentTarget.scrollTop

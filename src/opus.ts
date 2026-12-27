@@ -86,18 +86,71 @@ export async function encode(samples: Float32Array) {
   } finally {
     if (encoder.state !== "closed") encoder.close()
   }
+  const total = samples.length + skip
+  return ogg(packets.slice(0, Math.ceil(total / frame)), frame, total)
+}
+function ogg(packets: Uint8Array[], frame: number, total: number) {
   const serial = crypto.getRandomValues(new Uint32Array(1))[0]
   const head = new Uint8Array([
     79, 112, 117, 115, 72, 101, 97, 100, 1, 1, 56, 1, 128, 187, 0, 0, 0, 0, 0,
   ])
   const tags = new TextEncoder().encode("OpusTags\x08\0\0\0Rustgram\0\0\0\0")
   const pages = [page(head, 0, 0, 2, serial), page(tags, 1, 0, 0, serial)]
-  packets.forEach((data, i) => {
-    if (i * frame >= samples.length + skip) return
-    const end = Math.min((i + 1) * frame, samples.length + skip)
+  packets.forEach((data, i) =>
     pages.push(
-      page(data, i + 2, end, end === samples.length + skip ? 4 : 0, serial),
-    )
-  })
+      page(
+        data,
+        i + 2,
+        Math.min((i + 1) * frame, total),
+        i === packets.length - 1 ? 4 : 0,
+        serial,
+      ),
+    ),
+  )
   return new Blob(pages, { type: "audio/ogg;codecs=opus" })
+}
+
+// Where the browser cannot encode sound, its recorder has already done it. The packets
+// are taken out of WebM and put into Ogg as they are, Telegram knows only the latter.
+export function repack(webm: ArrayBuffer) {
+  const bytes = new Uint8Array(webm)
+  const packets: Uint8Array[] = []
+  const number = (at: number, keep: boolean) => {
+    const size = Math.clz32(bytes[at]) - 23
+    let value = keep ? bytes[at] : bytes[at] & (0xff >> size)
+    for (let i = 1; i < size; i++) value = value * 256 + bytes[at + i]
+    // All ones: the size was not known while recording.
+    const open = !keep && value === 2 ** (7 * size) - 1
+    return { size, value: open ? Infinity : value }
+  }
+  const walk = (at: number, end: number) => {
+    while (at < end) {
+      const id = number(at, true)
+      const size = number(at + id.size, false)
+      const from = at + id.size + size.size
+      const to = Math.min(end, from + size.value)
+      // Segment, Cluster and BlockGroup hold others.
+      if ([0x18538067, 0x1f43b675, 0xa0].includes(id.value)) walk(from, to)
+      // A block: the number of the track, two bytes of time, flags, the packet.
+      else if (id.value === 0xa3 || id.value === 0xa1)
+        packets.push(bytes.slice(from + number(from, false).size + 3, to))
+      at = to
+    }
+  }
+  walk(0, bytes.length)
+  if (!packets.length) throw Error("Empty audio")
+  const frame = samples(packets[0])
+  return ogg(packets, frame, packets.length * frame)
+}
+// How much sound is in a packet of Opus, in samples (RFC 6716, 3.1).
+function samples(packet: Uint8Array) {
+  const kind = packet[0] >> 3
+  const one =
+    kind < 12
+      ? [480, 960, 1920, 2880][kind % 4]
+      : kind < 16
+        ? [480, 960][kind % 2]
+        : [120, 240, 480, 960][kind % 4]
+  const code = packet[0] & 3
+  return one * (code === 0 ? 1 : code < 3 ? 2 : packet[1] & 63)
 }

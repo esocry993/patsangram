@@ -29,6 +29,7 @@ export class RoundRecorder {
   private speech?: AudioEncoder
   private reader?: ReadableStreamDefaultReader<AudioData>
   private count = 0
+  private context?: AudioContext
   error?: unknown
 
   private constructor(
@@ -115,7 +116,8 @@ export class RoundRecorder {
   }
   private async listen() {
     const track = this.stream.getAudioTracks()[0]
-    if (!track || !("MediaStreamTrackProcessor" in window)) return
+    if (!track) return
+    if (!("MediaStreamTrackProcessor" in window)) return this.hear()
     const processor = new (
       window as unknown as {
         MediaStreamTrackProcessor: new (o: { track: MediaStreamTrack }) => {
@@ -151,6 +153,50 @@ export class RoundRecorder {
     this.speech.configure(good ? aac : opus)
     first.close()
     void this.pump()
+  }
+  // The same through Web Audio: Safari gives the sound of a track only to workers.
+  private async hear() {
+    if (!window.AudioEncoder) throw Error("codec")
+    const context = new AudioContext()
+    this.context = context
+    this.channels = 1
+    this.rate = context.sampleRate
+    this.speech = new AudioEncoder({
+      output: (chunk, meta) => {
+        const data = new Uint8Array(chunk.byteLength)
+        chunk.copyTo(data)
+        const description = meta?.decoderConfig?.description
+        if (description) this.audioConfig = copy(description)
+        this.sounds.push({ data, time: chunk.timestamp, key: true })
+      },
+      error: (e) => (this.error = e),
+    })
+    const base = { sampleRate: this.rate, numberOfChannels: 1, bitrate: 64000 }
+    const aac = { ...base, codec: "mp4a.40.2" }
+    const good = (await AudioEncoder.isConfigSupported(aac)).supported
+    this.audioCodec = good ? "aac" : "opus"
+    this.speech.configure(good ? aac : { ...base, codec: "opus" })
+    const source = context.createMediaStreamSource(this.stream)
+    const ear = context.createScriptProcessor(2048, 1, 1)
+    let heard = 0
+    ear.onaudioprocess = (e) => {
+      if (this.stopped || !this.started || this.seconds >= LIMIT) return
+      const data = new Float32Array(e.inputBuffer.getChannelData(0))
+      const sound = new AudioData({
+        format: "f32-planar",
+        sampleRate: this.rate,
+        numberOfFrames: data.length,
+        numberOfChannels: 1,
+        timestamp: Math.round((heard / this.rate) * 1e6),
+        data,
+      })
+      heard += data.length
+      this.speech!.encode(sound)
+      sound.close()
+    }
+    source.connect(ear)
+    ear.connect(context.destination)
+    await context.resume()
   }
   private async pump() {
     let origin: number | undefined
@@ -190,6 +236,7 @@ export class RoundRecorder {
     this.stream.getTracks().forEach((t) => t.stop())
     this.view.srcObject = null
     void this.reader?.cancel().catch(() => {})
+    void this.context?.close().catch(() => {})
   }
   async finish() {
     const seconds = this.seconds

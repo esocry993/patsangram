@@ -1,3 +1,4 @@
+import { openLink, phone } from "./phone"
 import { useEffect, useState } from "react"
 import { Channel, invoke } from "@tauri-apps/api/core"
 import { Icon } from "./icons"
@@ -5,7 +6,13 @@ import { notes } from "./notes"
 import { Sheet } from "./Picker"
 import { size } from "./when"
 
-type Release = { version: string; notes: string; size: number }
+type Release = {
+  version: string
+  notes: string
+  size: number
+  // The address on github.com, given to AltStore on the phone.
+  path: string
+}
 const HOURS = 6 * 3600_000
 
 // A small button below the chats. It appears when a new version is on GitHub, or when one
@@ -16,7 +23,7 @@ export function Update({ report }: { report: (text: string) => void }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
-    if (ready) return
+    if (ready || phone) return
     const look = () =>
       void invoke<boolean>("update_ready")
         .then((yes) => setReady(yes === true))
@@ -131,14 +138,53 @@ function News({
         )}
       </div>
       {error && <p role="alert">{error}</p>}
-      <button
-        className="primary wide news-go"
-        disabled={part !== undefined}
-        style={{ "--part": (part ?? 0) / 100 } as React.CSSProperties}
-        onClick={start}
-      >
-        <span>{part === undefined ? "Обновить" : `Скачиваем… ${part} %`}</span>
-      </button>
+      {phone ? (
+        <Stores release={release} />
+      ) : (
+        <button
+          className="primary wide news-go"
+          disabled={part !== undefined}
+          style={{ "--part": (part ?? 0) / 100 } as React.CSSProperties}
+          onClick={start}
+        >
+          <span>
+            {part === undefined ? "Обновить" : `Скачиваем… ${part} %`}
+          </span>
+        </button>
+      )}
     </Sheet>
+  )
+}
+
+// iOS lets only a store install programs, so the file is handed over to one.
+function Stores({ release }: { release: Release }) {
+  const [error, setError] = useState("")
+  const file = "https://github.com" + release.path
+  const go = (address: string) =>
+    openLink(address).catch(() => setError("Не удалось открыть."))
+  const store = (name: string) =>
+    void go(`${name}://install?url=${encodeURIComponent(file)}`)
+  return (
+    <div className="stores">
+      <button className="primary wide" onClick={() => store("altstore")}>
+        Открыть в AltStore
+      </button>
+      <button className="wide" onClick={() => store("sidestore")}>
+        Открыть в SideStore
+      </button>
+      <button
+        className="link"
+        onClick={() =>
+          void go(file.replace("/download/", "/tag/").replace(/\/[^/]*$/, ""))
+        }
+      >
+        Страница на GitHub
+      </button>
+      <small>
+        AltStore скачает файл и спросит, ставить ли его поверх этой версии. Чаты
+        и вход останутся.
+      </small>
+      {error && <p role="alert">{error}</p>}
+    </div>
   )
 }

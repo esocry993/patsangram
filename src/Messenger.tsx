@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useRef } from "react"
 import { command, explain, useInbox, type Message } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Archive } from "./Archive"
@@ -16,6 +16,7 @@ import { TextMenu } from "./TextMenu"
 import { Icon } from "./icons"
 import { MessageSearch } from "./MessageSearch"
 import { Peek } from "./Peek"
+import { leave, phone, useSwipeBack } from "./phone"
 import { Pinned } from "./Pinned"
 import { known, Profile, profile } from "./Profile"
 import { Sheet, type Point } from "./Picker"
@@ -25,6 +26,7 @@ import { TopUp } from "./Stars"
 import { Sidebar } from "./Sidebar"
 import { Splash } from "./Splash"
 import { Timeline } from "./Timeline"
+import { Viewer } from "./Viewer"
 import { clean, useSettings } from "./settings"
 import { doodles, wallpaper } from "./walls"
 import { status } from "./when"
@@ -98,6 +100,16 @@ export function Messenger({ network, logout, authError }: Props) {
     }))
   }
   const close = () => show(undefined)
+  const layer = useRef<HTMLDivElement>(null)
+  const back = () => act({ kind: "back" })
+  useSwipeBack(layer, chat, back)
+  // On the computer photos have a window of their own.
+  const [look, setLook] = useState("")
+  useEffect(() => {
+    const open = (e: Event) => setLook((e as CustomEvent<string>).detail)
+    window.addEventListener("look", open)
+    return () => window.removeEventListener("look", open)
+  }, [])
   const call = (user: number, video: boolean) => {
     close()
     command({ kind: "call", action: { kind: "start", user, video } }).catch(
@@ -136,7 +148,7 @@ export function Messenger({ network, logout, authError }: Props) {
         report={setNotice}
       />
       {data && selected ? (
-        <div className="conversation">
+        <div className="conversation" key={phone ? chat : 0} ref={layer}>
           {wall ? (
             <ChatWall wall={wall} />
           ) : (
@@ -167,7 +179,7 @@ export function Messenger({ network, logout, authError }: Props) {
           <header className="chat-head">
             <button
               className="flat back"
-              onClick={() => act({ kind: "back" })}
+              onClick={() => leave(layer.current, back)}
               aria-label="К списку чатов"
             >
               <Icon name="back" />
@@ -323,6 +335,7 @@ export function Messenger({ network, logout, authError }: Props) {
           chat={picked}
           at={window_.at}
           open={() => open(picked.id)}
+          peek={() => show({ kind: "peek", id: picked.id })}
           profile={() => show({ kind: "profile", id: picked.id })}
           call={(video) => call(picked.peer, video)}
           contact={() => show({ kind: "contact", user: picked.peer })}
@@ -439,6 +452,7 @@ export function Messenger({ network, logout, authError }: Props) {
         <CallView key={data.call.id} call={data.call} report={setNotice} />
       )}
       <TextMenu />
+      {look && <Viewer first={look} done={() => setLook("")} />}
       <ZoomLayer />
       {(notice || error || authError) && (
         <div className="notice" role="alert">

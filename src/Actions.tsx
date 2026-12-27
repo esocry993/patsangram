@@ -1,3 +1,4 @@
+import { phone } from "./phone"
 import { useEffect, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Sheet, type Point } from "./Picker"
@@ -246,7 +247,7 @@ export function Actions({
             },
           !!saved && {
             icon: "save",
-            label: "Сохранить как…",
+            label: phone ? "Поделиться или сохранить" : "Сохранить как…",
             run: () =>
               void act(chat.id, id, file, "save").catch(() =>
                 report("Не удалось сохранить файл. Выберите другое место."),
@@ -298,7 +299,7 @@ export function Actions({
           items={[
             {
               icon: "trash",
-              label: "Убрать с компьютера",
+              label: phone ? "Убрать с телефона" : "Убрать с компьютера",
               danger: true,
               run: () => void apply({ kind: "forget" }),
             },
@@ -550,7 +551,10 @@ function Remove({
             : "Удалить у всех"}
         </label>
       )}
-      <small>Своё удалённое исчезнет и из этого чата, и с компьютера.</small>
+      <small>
+        Своё удалённое исчезнет и из этого чата, и с{" "}
+        {phone ? "телефона" : "компьютера"}.
+      </small>
       <div className="buttons">
         <button onClick={close}>Отмена</button>
         <button className="danger" onClick={() => remove(all)}>
