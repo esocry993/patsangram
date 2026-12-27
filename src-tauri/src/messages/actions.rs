@@ -39,6 +39,11 @@ pub enum Inspect {
     Art {
         key: String,
     },
+    // The whole set: by its number, or by the key of a sticker that is seen in a chat.
+    Set {
+        id: Option<String>,
+        key: Option<String>,
+    },
     // The picture of a sticker pack, which is known only after the pack was loaded.
     Cover {
         id: String,
@@ -167,6 +172,7 @@ pub(super) enum Step {
     Custom,
     Preview(bool),
     Cover,
+    Set,
     // The file of a track and whether it is here: its picture did not come from Telegram.
     Art(i64, bool),
     Head,
@@ -466,6 +472,15 @@ impl Model {
             Step::Art(file, here) => Some(inner(file, here)),
             Step::Head if !string(&v["local"]["path"]).is_empty() => {
                 ready(json!({"tags":v["local"]["path"]}))
+            }
+            Step::Set if kind(v) == "stickerSet" => {
+                let mut items = vec![];
+                for s in list(&v["stickers"]).iter().take(200) {
+                    items.extend(self.sticker(s));
+                }
+                ready(json!({"id":v["id"],"title":v["title"],"stickers":items,
+                    "installed":v["is_installed"] == true && v["is_archived"] != true,
+                    "custom":kind(&v["sticker_type"]) == "stickerTypeCustomEmoji"}))
             }
             Step::Stickers if matches!(kind(v), "stickers" | "foundStickers" | "stickerSet") => {
                 let mut items = vec![];

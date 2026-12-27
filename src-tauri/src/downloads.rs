@@ -1,6 +1,6 @@
 use crate::{dialogs::*, dispatcher::Service};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -36,6 +36,9 @@ pub struct Attachment {
     mini: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     song: Option<Song>,
+    // The set of a sticker, by which the others from it are shown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub pack: String,
     // The copy was not saved before the message had been deleted.
     lost: bool,
     spoiler: bool,
@@ -153,6 +156,15 @@ impl Attachment {
     pub fn is_song(&self) -> bool {
         self.song.is_some() && !self.lost
     }
+    // The same sticker as Telegram describes it, for one that belongs to no set.
+    pub fn as_sticker(&self) -> Value {
+        let format = match self.kind {
+            "tgs" => "stickerFormatTgs",
+            "clip" => "stickerFormatWebm",
+            _ => "stickerFormatWebp",
+        };
+        json!({"sticker":{"id":self.file},"format":{"@type":format},"width":self.width,"height":self.height,"emoji":""})
+    }
     // A deleted message: only the local copy is left.
     pub fn saved(c: &Value, path: Option<PathBuf>) -> Option<Self> {
         let mut a = Self::parse(c)?;
@@ -223,6 +235,15 @@ impl Attachment {
             a.song = Some(Song::parse(media));
         }
         a.spoiler = c["has_spoiler"] == true;
+        // The set of the usual animated emoji belongs to Telegram itself.
+        let s = sticker(c);
+        if kind(c) == "messageSticker"
+            || kind(c) == "messageAnimatedEmoji"
+                && kind(&s["full_type"]) == "stickerFullTypeCustomEmoji"
+        {
+            let set = string(&s["set_id"]);
+            a.pack = if set.is_empty() { "0" } else { set }.into();
+        }
         Some(a)
     }
     // A file with the object that describes it.
@@ -245,6 +266,7 @@ impl Attachment {
             waveform: string(&media["waveform"]).into(),
             mini: string(&media["minithumbnail"]["data"]).into(),
             song: None,
+            pack: String::new(),
             lost: false,
             spoiler: false,
             progress: None,

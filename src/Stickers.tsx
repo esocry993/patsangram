@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { Icon } from "./icons"
 import { limited, quietly } from "./native"
 import { change, settings } from "./settings"
+import { PackSheet } from "./PackSheet"
+import type { Point } from "./Picker"
 import { StickerArt } from "./StickerArt"
+import { useHold } from "./Zoom"
 
 export type Sticker = { file: number; emoji: string; custom?: string | null }
 export type Pack = {
@@ -43,11 +46,14 @@ export function Tile({
   sticker,
   label = "Отправить стикер",
   pick,
+  menu,
 }: {
   sticker: Sticker
   label?: string
   pick: () => void
+  menu?: (at: Point) => void
 }) {
+  const held = useHold(sticker, pick)
   const [ref, near] = useNear<HTMLButtonElement>("60px")
   const [src, setSrc] = useState("")
   useEffect(() => {
@@ -66,7 +72,12 @@ export function Tile({
       type="button"
       title={label + " " + sticker.emoji}
       onMouseDown={(e) => e.preventDefault()}
-      onClick={pick}
+      onContextMenu={(e) => {
+        if (!menu) return
+        e.preventDefault()
+        menu({ x: e.clientX, y: e.clientY })
+      }}
+      {...held}
     >
       {near && (src ? <StickerArt src={src} alt={sticker.emoji} /> : <i />)}
     </button>
@@ -87,11 +98,14 @@ export function Shelf({
   columns,
   pick,
   label,
+  open,
 }: {
   section: Section
   columns: number
   pick: (s: Sticker) => void
   label: string
+  // Shows the set in a window of its own.
+  open?: () => void
 }) {
   const [ref, near] = useNear<HTMLElement>("500px")
   const [items, setItems] = useState<Sticker[]>()
@@ -109,7 +123,15 @@ export function Shelf({
   if (items && !items.length) return <section ref={ref} hidden />
   return (
     <section ref={ref} data-pack={section.id}>
-      <h4 dir="auto">{section.title}</h4>
+      {open ? (
+        <h4 dir="auto">
+          <button type="button" title="Показать набор" onClick={open}>
+            {section.title}
+          </button>
+        </h4>
+      ) : (
+        <h4 dir="auto">{section.title}</h4>
+      )}
       <div
         className="stickers"
         style={
@@ -143,7 +165,10 @@ export function Stickers({
   const [mood, setMood] = useState("")
   const [found, setFound] = useState<Sticker[]>()
   const [used] = useState(() => settings().recentCustom)
+  const [opened, setOpened] = useState("")
   useEffect(() => {
+    // Asked again after a set was looked at: it could have been taken away.
+    if (opened) return
     let live = true
     quietly<Pack[]>({ kind: "packs", custom })
       .then((p) => live && setPacks(p))
@@ -151,7 +176,7 @@ export function Stickers({
     return () => {
       live = false
     }
-  }, [])
+  }, [opened])
   useEffect(() => {
     if (!mood) return
     let live = true
@@ -216,6 +241,14 @@ export function Stickers({
   )
   return (
     <div className={"packs" + (custom ? " small" : "")}>
+      {opened && (
+        <PackSheet
+          from={{ id: opened }}
+          send={send && (async (file) => send(file))}
+          report={() => {}}
+          close={() => setOpened("")}
+        />
+      )}
       <div
         className="pack-row"
         onWheel={(e) => {
@@ -290,6 +323,7 @@ export function Stickers({
                 columns={columns}
                 pick={pick}
                 label={label}
+                open={/^\d+$/.test(s.id) ? () => setOpened(s.id) : undefined}
               />
             ))}
             {!packs.length && (

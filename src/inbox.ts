@@ -263,6 +263,8 @@ type Command =
   | { kind: "jump"; chat: number; id: number }
   | { kind: "fetch"; chat: number; id: number; key: string }
   | { kind: "cancel"; key: string }
+  | { kind: "pack"; id: string; on: boolean }
+  | { kind: "favorite"; file: number; on: boolean }
   | { kind: "more" | "back" | "stowed" }
   // One of the methods listed in manage.rs.
   | { kind: "set"; name: string; args: object }

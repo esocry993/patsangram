@@ -63,6 +63,7 @@ export function Actions({
   reactions,
   pinned,
   person,
+  pack,
   close,
 }: {
   message: Message
@@ -75,6 +76,8 @@ export function Actions({
   reactions: boolean
   pinned: boolean
   person: (id: number) => void
+  // The set of a sticker.
+  pack?: () => void
   close: () => void
 }) {
   const [rights, setRights] = useState<Rights>()
@@ -218,6 +221,7 @@ export function Actions({
             stay: true,
             run: () => setMode("stats"),
           },
+          pack && { icon: "sticker", label: "Набор стикеров", run: pack },
           allowed &&
             !!copied && {
               icon: "copy",

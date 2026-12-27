@@ -151,6 +151,15 @@ pub enum Command {
         id: i64,
         key: String,
     },
+    // Adds a set of stickers to the own ones or takes it away.
+    Pack {
+        id: String,
+        on: bool,
+    },
+    Favorite {
+        file: i64,
+        on: bool,
+    },
     // Stops the loading of a file, whoever has asked for it.
     Cancel {
         key: String,

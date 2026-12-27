@@ -20,6 +20,7 @@ import { Aside, arrived, isSticker, Media } from "./Media"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { Present } from "./Gifts"
+import { PackSheet } from "./PackSheet"
 import { PollView } from "./Polls"
 import { Icon } from "./icons"
 import { RichText } from "./RichText"
@@ -75,6 +76,7 @@ type Calls = {
   person: (id: number) => void
   jump: (id: number) => void
   call: (video: boolean) => void
+  pack: (key: string) => void
 }
 // One line of a chat. It is drawn again only when it or its neighbours change,
 // not with every step of scrolling and not when somebody else goes online.
@@ -128,6 +130,7 @@ const Entry = memo(function Entry({
         person={calls.person}
         jump={calls.jump}
         call={calls.call}
+        pack={calls.pack}
         reactions={reactions}
         quoted={quoted}
       />
@@ -168,6 +171,7 @@ export function Timeline({
   const { reactions } = useSettings()
   const [bottom, setBottom] = useState(true)
   const [action, setAction] = useState<{ id: number; spot: Spot }>()
+  const [pack, setPack] = useState<{ key: string }>()
   const target = data.messages.find((m) => m.id === action?.id)
   const rows = useMemo(
     () => data.messages.concat(data.ads),
@@ -211,6 +215,7 @@ export function Timeline({
     call,
     jump: show,
     menu: (id: number, spot: Spot) => setAction({ id, spot }),
+    pack: (key: string) => setPack({ key }),
   }
   const now = useRef(latest)
   now.current = latest
@@ -221,6 +226,7 @@ export function Timeline({
       call: (video) => now.current.call(video),
       jump: (id) => now.current.jump(id),
       menu: (id, spot) => now.current.menu(id, spot),
+      pack: (key) => now.current.pack(key),
     }),
     [],
   )
@@ -243,7 +249,28 @@ export function Timeline({
           report={report}
           person={person}
           pinned={data.pins.some((p) => p.id === target.id)}
+          pack={
+            target.attachment?.pack
+              ? () => setPack({ key: target.attachment!.key })
+              : undefined
+          }
           close={() => setAction(undefined)}
+        />
+      )}
+      {pack && (
+        <PackSheet
+          key={pack.key}
+          from={pack}
+          send={
+            chat.write
+              ? (file) =>
+                  command({ kind: "sticker", chat: chat.id, file }).then(() => {
+                    if (data.newer) jump(0)
+                  })
+              : undefined
+          }
+          report={report}
+          close={() => setPack(undefined)}
         />
       )}
       {data.problem && (
@@ -377,6 +404,7 @@ export function Bubble({
   call,
   reactions,
   quoted,
+  pack,
 }: {
   message: Message
   chat: Dialog
@@ -389,6 +417,8 @@ export function Bubble({
   call: (video: boolean) => void
   reactions: boolean
   quoted?: Message
+  // Opens the set of a sticker.
+  pack?: (key: string) => void
 }) {
   const { dimDeleted, seconds } = useSettings()
   const aside = useContext(Aside)
@@ -472,6 +502,7 @@ export function Bubble({
         id={m.id}
         file={a}
         fallback={<span className="big-emoji">{words}</span>}
+        pack={pack}
       />
     )
   else
@@ -484,6 +515,7 @@ export function Bubble({
             id={m.id}
             file={a}
             overlay={covered && picture ? meta : undefined}
+            pack={pack}
           />
         )}
         {/* Without an attachment the label is all there is to show. */}

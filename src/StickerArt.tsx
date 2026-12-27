@@ -62,12 +62,15 @@ export function StickerArt({
   src: raw,
   alt,
   still,
+  ready,
   onError,
 }: {
   src: string
   alt: string
   // Only the first frame, for long lists.
   still?: boolean
+  // The first picture is on the screen.
+  ready?: () => void
   onError?: () => void
 }) {
   // Some emoji are only a shape and are painted with the accent colour.
@@ -110,6 +113,7 @@ export function StickerArt({
           autoplay:
             !still && !matchMedia("(prefers-reduced-motion: reduce)").matches,
         })
+        if (ready) animation.addEventListener("DOMLoaded", ready)
         // As many frames as there are in the file, not as many as the screen can show.
         animation.setSubframe(false)
         // Rows wait above and below the visible part, nobody sees them move there.
@@ -150,11 +154,12 @@ export function StickerArt({
         loop
         playsInline
         aria-label={alt}
+        onLoadedData={ready}
         onError={() => setBroken(true)}
       />
     ) : null
   ) : (
-    <img src={src} alt={alt} onError={() => setBroken(true)} />
+    <img src={src} alt={alt} onLoad={ready} onError={() => setBroken(true)} />
   )
   return tint ? <span className="tint">{picture}</span> : picture
 }

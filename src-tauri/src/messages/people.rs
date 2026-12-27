@@ -74,6 +74,18 @@ impl Model {
     pub(super) fn request(&mut self, cmd: Command) -> Option<Value> {
         let user = |id: i64| json!({"@type":"messageSenderUser","user_id":id});
         Some(match cmd {
+            Command::Pack { id, on } if id.parse::<i64>().is_ok_and(|id| id != 0) => {
+                json!({"@type":"changeStickerSet","set_id":id,"is_installed":on,"is_archived":false})
+            }
+            // Only what was shown to the user.
+            Command::Favorite { file, on } if self.stickers.contains_key(&file) => {
+                let name = if on {
+                    "addFavoriteSticker"
+                } else {
+                    "removeFavoriteSticker"
+                };
+                json!({"@type":name,"sticker":{"@type":"inputFileId","id":file}})
+            }
             Command::Dialog { chat, action } => {
                 let d = self.dialogs.dialog(chat)?;
                 match action {
@@ -305,6 +317,23 @@ impl Model {
                 ask(json!({"@type":"getStickerSet","set_id":id}), Step::Stickers)
             }
             Inspect::Cover { id } => ask(json!({"@type":"getStickerSet","set_id":id}), Step::Cover),
+            Inspect::Set { id, key } => {
+                let seen = key.and_then(|key| {
+                    let rows = self.thread.rows.values();
+                    rows.filter_map(|m| m.attachment.as_ref())
+                        .find(|a| a.key == key)
+                        .cloned()
+                });
+                let id = id.or(seen.as_ref().map(|a| a.pack.clone()))?;
+                if id != "0" {
+                    return ask(json!({"@type":"getStickerSet","set_id":id}), Step::Set);
+                }
+                // A sticker without a set is shown alone.
+                let item = self.sticker(&seen?.as_sticker())?;
+                Some(Query::Ready(
+                    json!({"id":"","title":"Стикер","stickers":[item],"installed":false,"custom":false}),
+                ))
+            }
             Inspect::Posts { chat, ids }
                 if ids.len() <= 100 && self.dialogs.items.contains_key(&chat) =>
             {

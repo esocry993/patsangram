@@ -537,3 +537,68 @@ fn the_cover_of_a_track_is_found_where_it_is() {
     reply(&mut m, &sent[0], json!({"@type":"error","code":400}));
     assert!(got.try_recv().is_err());
 }
+
+#[test]
+fn a_sticker_of_a_chat_leads_to_its_set() {
+    let mut m = model();
+    let sticker = |id: i64, set: &str| {
+        json!({"@type":"sticker","set_id":set,"sticker":{"id":id,"size":5},"format":{"@type":"stickerFormatWebp"},
+            "width":512,"height":512,"emoji":"🙂","full_type":{"@type":"stickerFullTypeRegular"}})
+    };
+    let row = |id: i64, content: Value| json!({"id":id,"chat_id":5,"can_be_saved":true,"content":content});
+    let open = command(&mut m, json!({"kind":"open","chat":5})).0;
+    let page = open.iter().find(|q| q["@type"] == "getChatHistory");
+    let page = page.unwrap().clone();
+    reply(
+        &mut m,
+        &page,
+        json!({"@type":"messages","messages":[
+            row(1, json!({"@type":"messageSticker","sticker":sticker(60,"77")})),
+            row(2, json!({"@type":"messageSticker","sticker":sticker(61,"0")})),
+            row(3, json!({"@type":"messageAnimatedEmoji","animated_emoji":{"sticker":sticker(62,"5")}})),
+        ]}),
+    );
+    let shown = |m: &Model, id: i64| m.thread.rows[&id].attachment.clone().unwrap();
+    assert_eq!(
+        [1, 2, 3].map(|id| shown(&m, id).pack),
+        ["77", "0", ""].map(String::from)
+    );
+    // Before the set was looked at, its stickers cannot be kept or sent.
+    let keep = |on: bool| json!({"kind":"favorite","file":60,"on":on});
+    let (sent, mut answer) = command(&mut m, keep(true));
+    assert!(sent.is_empty() && answer.try_recv() == Ok(Err("invalid")));
+    let ask = json!({"kind":"set","key":shown(&m, 1).key});
+    let (sent, mut set) = inspect(&mut m, ask);
+    assert_eq!(
+        (&sent[0]["@type"], &sent[0]["set_id"]),
+        (&json!("getStickerSet"), &json!("77"))
+    );
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"stickerSet","id":"77","title":"Коты","is_installed":true,"is_archived":false,
+            "sticker_type":{"@type":"stickerTypeRegular"},"stickers":[sticker(60,"77"),sticker(63,"77")]}),
+    );
+    let set = set.try_recv().unwrap().unwrap();
+    assert_eq!(list(&set["stickers"]).len(), 2);
+    assert!(set["installed"] == true && set["custom"] == false);
+    let sent = command(&mut m, keep(true)).0;
+    assert_eq!(sent[0]["sticker"], json!({"@type":"inputFileId","id":60}));
+    let sent = command(&mut m, keep(false)).0;
+    assert_eq!(sent[0]["@type"], "removeFavoriteSticker");
+    let sent = command(&mut m, json!({"kind":"pack","id":"77","on":false})).0;
+    assert_eq!(
+        (&sent[0]["@type"], &sent[0]["is_installed"]),
+        (&json!("changeStickerSet"), &json!(false))
+    );
+    // A sticker of no set is shown alone, without a question to Telegram.
+    let ask = json!({"kind":"set","key":shown(&m, 2).key});
+    let (sent, mut alone) = inspect(&mut m, ask);
+    assert!(sent.is_empty());
+    assert_eq!(
+        alone.try_recv().unwrap().unwrap()["stickers"][0]["file"],
+        61
+    );
+    let (sent, _) = inspect(&mut m, json!({"kind":"set","id":"98"}));
+    assert_eq!(sent[0]["set_id"], "98");
+}

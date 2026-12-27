@@ -28,6 +28,7 @@ import { Timeline } from "./Timeline"
 import { clean, useSettings } from "./settings"
 import { doodles, wallpaper } from "./walls"
 import { status } from "./when"
+import { ZoomLayer } from "./Zoom"
 
 const birthday = ({ day, month }: { day: number; month: number }) => {
   const now = new Date()
@@ -438,6 +439,7 @@ export function Messenger({ network, logout, authError }: Props) {
         <CallView key={data.call.id} call={data.call} report={setNotice} />
       )}
       <TextMenu />
+      <ZoomLayer />
       {(notice || error || authError) && (
         <div className="notice" role="alert">
           {notice || error || authError}

@@ -40,6 +40,8 @@ export interface Attachment {
   mini: string
   // Only for music.
   song?: { title: string; artist: string; cover: boolean }
+  // Only for stickers: the number of their set, "0" without one.
+  pack?: string
   lost: boolean
   spoiler: boolean
   progress: number | null
@@ -134,12 +136,15 @@ export function Media({
   id,
   fallback,
   overlay,
+  pack,
 }: {
   file: Attachment
   chat: number
   id: number
   fallback?: ReactNode
   overlay?: ReactNode
+  // Shows the set of a sticker.
+  pack?: (key: string) => void
 }) {
   const aside = useContext(Aside)
   const [mine, setMine] = useState<"wait" | "ready" | "failed">()
@@ -276,7 +281,19 @@ export function Media({
         </span>
       </button>
     )
-  if (sticker)
+  if (sticker && a.ready && pack && a.pack)
+    return (
+      <button
+        className="sticker-open"
+        title="Показать набор"
+        aria-label="Показать набор стикеров"
+        onClick={() => pack(a.key)}
+      >
+        {art()}
+      </button>
+    )
+  if (sticker) return art()
+  function art() {
     return !a.ready ? (
       <button
         className="sticker-art placeholder"
@@ -291,6 +308,7 @@ export function Media({
     ) : (
       <img className="sticker-art" alt="Стикер" src={src} />
     )
+  }
   if (a.kind === "round")
     return (
       <button
