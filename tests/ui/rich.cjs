@@ -704,7 +704,7 @@ const scenarios = {
     await box.locator(".offers .row").first().click()
     const button = box.getByRole("button", { name: /Заплатить 0,99/ })
     await button.waitFor()
-    assert.deepEqual((await invoked(p, "inspect")).at(-1).request, { kind: "checkout", stars: 50, currency: "EUR", amount: 99 })
+    assert.deepEqual((await invoked(p, "inspect")).at(-1).request, { kind: "checkout", friend: 0, stars: 50, currency: "EUR", amount: 99 })
     await box.getByLabel("Номер карты").pressSequentially("4242424242424241")
     await box.getByLabel("ММ/ГГ").pressSequentially("0331")
     await box.getByLabel("CVC").pressSequentially("123")
@@ -772,6 +772,75 @@ const scenarios = {
     await p.keyboard.press("Escape")
     await p.locator(".stars-home").waitFor()
   },
+  async "stars are given to a friend from the same window"(p) {
+    await p.getByLabel("Меню").click()
+    await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
+    await click(p, "Подарить звёзды друзьям")
+    await sheet(p).getByRole("button", { name: /Иван/ }).click()
+    const box = sheet(p)
+    await box.locator(".stars-for", { hasText: "Иван" }).waitFor()
+    await box.locator(".offers .row").first().click()
+    const asked = (kind) => invoked(p, "inspect").then((l) => l.map((x) => x.request).filter((x) => x.kind === kind).at(-1))
+    assert.equal((await asked("offers")).friend, 2)
+    assert.equal((await asked("checkout")).friend, 2)
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/give.png" })
+    // Nothing is paid without the button with the sum. The way back leads through the packs.
+    assert.equal(await asked("pay"), undefined)
+    await p.keyboard.press("Escape")
+    await box.locator(".offers .row").first().waitFor()
+    await p.keyboard.press("Escape")
+    await p.locator(".stars-home").waitFor()
+  },
+  async "the symbols of a gift reach the edges of the menu"(p) {
+    await p.evaluate(() => (window.paint = { center: "#3a3f3c", edge: "#111412", linear: false, ink: "#ffffff", symbol: "#ff0000", pattern: "77" }))
+    await p.getByLabel("Меню").click()
+    await click(p, "Мой профиль")
+    await sheet(p).getByText("Новое фото").waitFor()
+    await p.keyboard.press("Escape")
+    await p.getByLabel("Меню").click()
+    const canvas = p.locator(".drawer-head .backdrop canvas")
+    await canvas.waitFor()
+    await p.waitForFunction(() => document.querySelector(".drawer-head .backdrop canvas").height !== 150)
+    await p.waitForTimeout(200)
+    // Something is drawn in every third of the width, and to the right no less than to the left.
+    const parts = await canvas.evaluate((c) => {
+      const { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height)
+      const sum = [0, 0, 0, 0]
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 8) sum[Math.floor(((((i - 3) / 4) % c.width) / c.width) * 4)]++
+      return sum
+    })
+    assert.ok(Math.min(...parts) > Math.max(...parts) * 0.4, parts.join())
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/drawer-paint.png" })
+  },
+  async "the top of a profile: no bar, and the photo is whole again after the gifts"(p) {
+    await p.setViewportSize({ width: 900, height: 600 })
+    await p.evaluate(() => (window.paint = { center: "#3a3f3c", edge: "#111412", linear: false, ink: "#ffffff", symbol: "#8a8f8c", pattern: "77" }))
+    await p.getByLabel("Открыть профиль").click()
+    const body = p.locator("dialog.profile .sheet-body")
+    await p.locator(".facts").waitFor()
+    const look = () => p.evaluate(() => {
+      const d = document.querySelector("dialog.profile"), head = d.querySelector("header")
+      return { over: Number(getComputedStyle(head, "::after").opacity), bar: getComputedStyle(head).backgroundColor, title: getComputedStyle(head.querySelector("strong")).opacity, top: d.querySelector(".sheet-body").scrollTop }
+    })
+    await p.waitForTimeout(250)
+    assert.deepEqual(await look(), { over: 0, bar: "rgba(0, 0, 0, 0)", title: "0", top: 0 })
+    const to = (y) => body.evaluate((e, y) => (e.scrollTop = y), y)
+    await to(80)
+    await p.waitForTimeout(250)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/profile-top.png" })
+    // The name is still in the window, so it is not written at the top.
+    assert.deepEqual(await look(), { over: 1, bar: "rgba(0, 0, 0, 0)", title: "0", top: 80 })
+    await to(260)
+    await p.waitForTimeout(250)
+    assert.equal((await look()).title, "1")
+    await to(80)
+    await p.waitForTimeout(100)
+    await p.evaluate(() => [...document.querySelectorAll("dialog .row")].find((r) => r.innerText.includes("Подар")).click())
+    await p.locator("dialog .gifts > button").first().waitFor()
+    await p.getByLabel("Назад к профилю").click()
+    await p.waitForTimeout(250)
+    assert.deepEqual(await look(), { over: 0, bar: "rgba(0, 0, 0, 0)", title: "0", top: 0 })
+  },
   async "stars: a saved card and a page of the payment system"(p) {
     await p.evaluate(() => (window.checkout = { terms: "", cards: [{ id: "c1", title: "Visa *4242" }], provider: { kind: "page", url: "https://pay.example/form" } }))
     await p.getByLabel("Меню").click()
@@ -836,7 +905,9 @@ const scenarios = {
     await p.locator(".facts").hover()
     await p.mouse.wheel(0, 200)
     await p.waitForTimeout(400)
-    assert.equal(await head(), "rgb(63, 42, 120)")
+    // Scrolled, it gets a soft blur instead of a bar.
+    assert.equal(await head(), "rgba(0, 0, 0, 0)")
+    assert.equal(await p.locator(".profile > header").evaluate((h) => getComputedStyle(h, "::after").opacity), "1")
     await p.keyboard.press("Escape")
     await p.getByLabel("Меню").click()
     await click(p, "Мой профиль")
@@ -1804,15 +1875,37 @@ const scenarios = {
     assert.ok(Math.abs(early.x - run.from.x) < 40 && Math.abs(early.y - run.from.y) < 40, JSON.stringify([run.from, early]))
     assert.ok(early.side < 90 && Math.abs(end.side - 130) < 1, JSON.stringify([early, end]))
     assert.ok(run.list.every((s, i) => s.drawn && (!i || s.side >= run.list[i - 1].side - 0.5)))
-    // What Telegram counts comes later and opens its rows softly.
-    const steps = run.list.map((s) => Math.round(s.height)).filter((h, i, all) => h !== all[i - 1])
-    assert.ok(steps.length > 6 && steps.every((h, i) => !i || h - steps[i - 1] < 90), steps.join())
+    // Everything has its place from the beginning: the card does not grow and has no bar.
+    const steps = [...new Set(run.list.slice(-40).map((s) => Math.round(s.height)))]
+    assert.equal(steps.length, 1, steps.join())
+    const bar = await p.locator(".gift-card .sheet-body").evaluate((e) => [e.offsetWidth - e.clientWidth, e.scrollHeight - e.clientHeight, getComputedStyle(e).scrollbarWidth])
+    assert.deepEqual(bar, [0, 0, "none"])
     await sheet(p).getByText("Оценка").waitFor()
     // The owner and the giver have faces.
     assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 1)
     facts = await sheet(p).innerText()
     for (const x of ["Космос", "1,5%", "Выпущено", "Куплен", "Перепродан", "Впервые подарен", "Держи"]) assert.ok(facts.includes(x), x + "\n" + facts)
     if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift.png" })
+    // It goes back into the pressed gift.
+    const back = await p.evaluate(async () => {
+      document.documentElement.removeAttribute("data-still")
+      const from = document.querySelectorAll("dialog .gifts > button")[1].querySelector(".gift-art").getBoundingClientRect()
+      const list = []
+      document.querySelector(".gift-card [aria-label=Закрыть]").click()
+      for (;;) {
+        const art = document.querySelector(".gift-card .gift-figure")?.getBoundingClientRect()
+        if (!art) break
+        list.push({ x: art.x + art.width / 2, y: art.y + art.height / 2, side: art.width })
+        await new Promise(requestAnimationFrame)
+      }
+      document.documentElement.setAttribute("data-still", "")
+      return { from: { x: from.x + from.width / 2, y: from.y + from.height / 2, side: from.width }, list, left: document.querySelectorAll(".gift-card").length }
+    })
+    const home = back.list.at(-1)
+    assert.ok(back.list.length > 6 && back.list.every((x, i) => !i || x.side <= back.list[i - 1].side + 0.5), JSON.stringify(back.list.length))
+    assert.ok(Math.abs(home.x - back.from.x) < 25 && Math.abs(home.y - back.from.y) < 25 && home.side < 95, JSON.stringify([back.from, home]))
+    assert.equal(back.left, 0)
+    await cards.nth(1).click()
     // The giver opens like any other person.
     await sheet(p).getByRole("button", { name: "Иван" }).click()
     await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()

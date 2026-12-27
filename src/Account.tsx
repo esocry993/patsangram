@@ -150,15 +150,15 @@ export function OwnActions({
           void choosePicture().then((src) => src && setSource(src))
         }
       >
-        <Shape name="camera" size={23} />
+        <Icon name="camera" size={24} />
         Новое фото
       </button>
       <button onClick={story}>
-        <Icon name="story" size={23} />
+        <Icon name="story" size={24} />
         История
       </button>
       <button onClick={edit}>
-        <Shape name="edit" size={23} />
+        <Icon name="edit" size={24} />
         Изменить
       </button>
       {source && (

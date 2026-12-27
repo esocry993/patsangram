@@ -314,8 +314,9 @@ export function Profile({
     setCame(next === "main" ? " page-back" : " page-in")
   }
   useLayoutEffect(() => {
-    if (body.current)
-      body.current.scrollTop = place === "main" ? left.current : 0
+    // Back to the same row, but never to a photo that is cut in half.
+    const top = left.current < 210 ? 0 : left.current
+    if (body.current) body.current.scrollTop = place === "main" ? top : 0
   }, [place])
   const load = () =>
     profile(id)
@@ -371,7 +372,7 @@ export function Profile({
           run: () => call(false),
         },
         chat && {
-          icon: muted ? "mute" : "bell",
+          icon: muted ? "belloff" : "bell",
           label: muted ? "Без звука" : "Звук",
           run: () =>
             act({
@@ -537,7 +538,7 @@ export function Profile({
                           aria-haspopup={a.label === "Ещё" ? "menu" : undefined}
                           onClick={a.run}
                         >
-                          <Shape name={a.icon} size={23} />
+                          <Icon name={a.icon} size={24} />
                           {a.label}
                         </button>
                       ),

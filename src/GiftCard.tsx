@@ -24,6 +24,22 @@ export type Facts = {
   total: number
   left?: number
 }
+// What Telegram counts about a unique gift. It is asked for before the card is opened, so
+// that all of its lines are there at once.
+const counted = new Map<string, Worth>()
+const asked = new Map<string, Promise<Worth>>()
+export function count(name: string | undefined) {
+  if (!name) return Promise.reject()
+  let work = asked.get(name)
+  if (!work) {
+    work = quietly<Worth>({ kind: "worth", name })
+    work
+      .then((w) => counted.set(name, w))
+      .catch(() => setTimeout(() => asked.delete(name), 20_000))
+    asked.set(name, work)
+  }
+  return work
+}
 type Worth = {
   currency: string
   value: number
@@ -35,18 +51,31 @@ type Worth = {
 }
 
 // The gift that was pressed: where its picture is, and the picture itself.
-export type Pressed = { x: number; y: number; side: number; art?: HTMLElement }
+export type Pressed = {
+  x: number
+  y: number
+  side: number
+  art?: HTMLElement
+  card: HTMLElement
+}
 const FIGURE = 130
-export function pressed(card: HTMLElement): Pressed {
-  const art = card.querySelector<
-    HTMLCanvasElement | HTMLVideoElement | HTMLImageElement
-  >(":is(.gift-art, .sticker-art) :is(canvas, video, img)")
+const picture = (card: HTMLElement) =>
+  card.querySelector<HTMLCanvasElement | HTMLVideoElement | HTMLImageElement>(
+    ":is(.gift-art, .sticker-art) :is(canvas, video, img)",
+  )
+function place(card: HTMLElement) {
+  const art = picture(card)
   const box = (art ?? card).getBoundingClientRect()
-  const from = {
+  return {
     x: box.x + box.width / 2,
     y: box.y + box.height / 2,
     side: art ? box.width : FIGURE / 2,
+    card,
   }
+}
+export function pressed(card: HTMLElement): Pressed {
+  const art = picture(card)
+  const from = place(card)
   if (!art) return from
   const [w, h] =
     art instanceof HTMLVideoElement
@@ -69,40 +98,66 @@ export function pressed(card: HTMLElement): Pressed {
     )
   return { ...from, art: copy }
 }
-// The card grows out of the pressed gift. Its picture stands in the middle from the first
-// moment, the moving one replaces it when the card has stopped: opening it takes time.
-// It is used beside the window, not in it: the window is shown after its content.
-function useGrowth(from: Pressed) {
+// The card grows out of the pressed gift and goes back into it. Its picture stands in the
+// middle from the first moment, the moving one replaces it when the card has stopped:
+// opening it takes time. This is used beside the window, not in it: the window is shown
+// after its content.
+function useGrowth(from: Pressed, close: () => void) {
   const ref = useRef<HTMLDivElement>(null)
   const [stopped, setStopped] = useState(false)
-  useEffect(() => {
-    const figure = ref.current!
-    if (from.art) figure.prepend(from.art)
-    const card = figure.closest("dialog")!
-    if (still()) return setStopped(true)
-    const box = figure.getBoundingClientRect()
+  const leaving = useRef(false)
+  // The way between the gift and the card, the middle of the picture leads.
+  function way(there: { x: number; y: number; side: number }) {
+    const card = ref.current!.closest("dialog")!
+    const box = ref.current!.getBoundingClientRect()
     const whole = card.getBoundingClientRect()
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
     card.style.transformOrigin = `${x - whole.x}px ${y - whole.y}px`
-    const way = card.animate(
+    const small = `translate(${there.x - x}px, ${there.y - y}px) scale(${there.side / box.width})`
+    return [card, small] as const
+  }
+  useEffect(() => {
+    if (from.art) ref.current!.prepend(from.art)
+    if (still()) return setStopped(true)
+    const [card, small] = way(from)
+    const grow = card.animate(
       [
-        {
-          opacity: 0,
-          transform: `translate(${from.x - x}px, ${from.y - y}px) scale(${from.side / box.width})`,
-        },
+        { opacity: 0, transform: small },
         { opacity: 1, offset: 0.4 },
         { opacity: 1, transform: "none" },
       ],
       { duration: 380, easing: "cubic-bezier(0.22, 0.8, 0.24, 1)" },
     )
-    way.onfinish = () => {
-      card.style.transformOrigin = ""
-      setStopped(true)
-    }
+    grow.onfinish = () => setStopped(true)
     return () => {
-      way.onfinish = null
+      grow.onfinish = null
     }
   }, [])
+  function leave() {
+    if (leaving.current) return
+    // The gift may have been scrolled away or gone meanwhile.
+    const there = from.card.isConnected ? place(from.card) : undefined
+    const seen =
+      there && there.y > 0 && there.y < innerHeight && there.x > 0 && there.side
+    if (!there || !seen || still()) return close()
+    leaving.current = true
+    const [card, small] = way(there)
+    card.dataset.gone = ""
+    const time = { duration: 300, easing: "cubic-bezier(0.4, 0, 0.3, 1)" }
+    card.animate([{ opacity: 1 }, { opacity: 0 }], {
+      ...time,
+      pseudoElement: "::backdrop",
+      fill: "forwards",
+    })
+    card.animate(
+      [
+        { opacity: 1, transform: "none" },
+        { opacity: 1, offset: 0.55 },
+        { opacity: 0, transform: small },
+      ],
+      { ...time, fill: "forwards" },
+    ).onfinish = close
+  }
   useEffect(() => {
     if (!stopped || !from.art) return
     // The still picture goes as soon as the other one is there.
@@ -122,9 +177,10 @@ function useGrowth(from: Pressed) {
     look()
     return () => cancelAnimationFrame(frame)
   }, [stopped])
-  return [ref, stopped] as const
+  return [ref, stopped, leave] as const
 }
 
+const waiting = <i className="waiting" aria-label="Загрузка" />
 // Everything about one gift, as it is known to Telegram.
 export function GiftCard({
   title,
@@ -158,14 +214,17 @@ export function GiftCard({
   person: (id: number) => void
   close: () => void
 }) {
-  const [worth, setWorth] = useState<Worth>()
-  const [figure, stopped] = useGrowth(from_)
+  // Not known yet, or not to be known at all.
+  const [worth, setWorth] = useState<Worth | null | undefined>(
+    counted.get(facts.name ?? ""),
+  )
+  const [figure, stopped, leave] = useGrowth(from_, close)
   useEffect(() => {
-    if (!facts.name) return
+    if (!facts.name || worth) return
     let live = true
-    quietly<Worth>({ kind: "worth", name: facts.name })
+    count(facts.name)
       .then((w) => live && setWorth(w))
-      .catch(() => {})
+      .catch(() => live && setWorth(null))
     return () => {
       live = false
     }
@@ -219,31 +278,36 @@ export function GiftCard({
     ],
     ["Продаётся за", !!facts.sale && <Stars n={facts.sale} />],
   ]
-  // These are counted by Telegram and come a little later.
-  const later: [string, ReactNode][] = [
-    [
-      "Куплен",
-      worth && worth.first > 0 && (
-        <>
-          {moment(worth.first)}
-          {worth.stars > 0 && <Stars n={worth.stars} />}
-        </>
-      ),
-    ],
-    [
-      "Перепродан",
-      worth &&
-        worth.last > 0 &&
-        moment(worth.last) +
-          (worth.price > 0 ? ` за ${price(worth.price, worth.currency)}` : ""),
-    ],
-    [
-      "Оценка",
-      worth &&
-        worth.value > 0 &&
-        (worth.average ? "≈ " : "") + price(worth.value, worth.currency),
-    ],
-  ]
+  const unique = !!facts.name
+  if (unique && worth !== null)
+    rows.push(
+      [
+        "Куплен",
+        !worth
+          ? waiting
+          : worth.first > 0 && (
+              <>
+                {moment(worth.first)}
+                {worth.stars > 0 && <Stars n={worth.stars} />}
+              </>
+            ),
+      ],
+      [
+        "Оценка",
+        !worth
+          ? waiting
+          : worth.value > 0 &&
+            (worth.average ? "≈ " : "") + price(worth.value, worth.currency),
+      ],
+    )
+  const resold =
+    worth &&
+    worth.last > 0 &&
+    moment(worth.last) +
+      (worth.price > 0 ? ` за ${price(worth.price, worth.currency)}` : "")
+  // Rare, and the only line that may come later than the others.
+  const [early] = useState(!!resold)
+  if (resold && early) rows.push(["Перепродан", resold])
   const table = (list: [string, ReactNode][]) => (
     <dl className="traits">
       {list.map(
@@ -261,12 +325,12 @@ export function GiftCard({
     <Sheet
       title={title ?? "Подарок"}
       busy={false}
-      close={close}
+      close={leave}
       kind="light card gift-card grown"
     >
       <div className="gift-view">
         <div className={"gift-stage" + (paint ? " unique" : "")}>
-          {paint && <Backdrop paint={paint} unit={65} middle={100} />}
+          {paint && <Backdrop paint={paint} unit={65} middle={87} />}
           <div className="gift-figure" ref={figure}>
             {stopped && art}
           </div>
@@ -277,9 +341,9 @@ export function GiftCard({
           </p>
         )}
         {table(rows)}
-        {facts.name && (
-          <div className="late" data-on={(!!worth && stopped) || undefined}>
-            <div>{table(later)}</div>
+        {unique && !early && (
+          <div className="late" data-on={(!!resold && stopped) || undefined}>
+            <div>{table([["Перепродан", resold]])}</div>
           </div>
         )}
         {first && (first.from || first.to) && (

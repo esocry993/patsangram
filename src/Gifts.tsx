@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Backdrop, type Paint } from "./Backdrop"
 import {
+  count,
   GiftCard,
   pressed,
   type Facts,
@@ -99,6 +100,7 @@ export function Present({
     <div
       className={"present" + (g.facts ? " known" : "")}
       style={g.paint ? { color: g.paint.ink } : undefined}
+      onPointerEnter={() => void count(g.facts?.name).catch(() => {})}
       onClick={(e) => {
         // Links and names in the wish work by themselves.
         const own = (e.target as Element).closest("button, a, dialog")
@@ -600,6 +602,9 @@ export function ReceivedGifts({
       .then((p) => {
         setList((old) => old.concat(p.items))
         setNext(p.next)
+        // The others are asked for under the pointer.
+        for (const g of p.items.filter((g) => g.facts.name).slice(0, 12))
+          count(g.facts.name).catch(() => {})
         setState("ready")
       })
       .catch(() => setState("failed"))
@@ -615,6 +620,7 @@ export function ReceivedGifts({
               .filter(Boolean)
               .join("\n")}
             className={g.paint ? "unique" : undefined}
+            onPointerEnter={() => void count(g.facts.name).catch(() => {})}
             onClick={(e) => setOpen({ ...g, at: pressed(e.currentTarget) })}
           >
             {g.paint && <Backdrop paint={g.paint} unit={36} middle={56} />}

@@ -1,4 +1,10 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react"
+import {
+  useEffect,
+  useRef,
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+} from "react"
 import { createPortal } from "react-dom"
 import { Icon } from "./icons"
 import { useFarewell } from "./motion"
@@ -49,6 +55,25 @@ export function Sheet({
   useEffect(() => {
     ref.current?.showModal()
   }, [])
+  // Another page in the same window begins with its own title.
+  useLayoutEffect(() => {
+    const box = ref.current?.querySelector<HTMLElement>(".sheet-body")
+    if (cover && box) settle(box)
+  }, [!cover])
+  // The blur at the top comes with the first pixels, the title only when the name in the
+  // window has gone under it.
+  function settle(box: HTMLElement) {
+    const top = box.scrollTop
+    ref.current?.style.setProperty("--over", String(Math.min(1, top / 56)))
+    const name = box.querySelector("h2, h3")
+    const edge = box.getBoundingClientRect().top + 46
+    ref.current?.toggleAttribute(
+      "data-scrolled",
+      name
+        ? top > 0 && name.getBoundingClientRect().bottom < edge
+        : top > 60,
+    )
+  }
   return createPortal(
     <dialog
       ref={ref}
@@ -111,11 +136,7 @@ export function Sheet({
         className="sheet-body"
         ref={body}
         onScroll={(e) => {
-          if (cover && e.target === e.currentTarget)
-            ref.current?.toggleAttribute(
-              "data-scrolled",
-              e.currentTarget.scrollTop > 60,
-            )
+          if (cover && e.target === e.currentTarget) settle(e.currentTarget)
         }}
       >
         <fieldset disabled={busy}>{children}</fieldset>
