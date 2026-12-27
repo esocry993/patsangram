@@ -396,6 +396,7 @@ export function Messenger({ network, logout, authError }: Props) {
             show({ kind: "wall", chat: selected.id, title: selected.title })
           }
           kept={() => show({ kind: "archive", here: true })}
+          profile={(id) => show({ kind: "profile", id })}
           report={setNotice}
           close={close}
         />

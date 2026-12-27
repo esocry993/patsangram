@@ -1707,7 +1707,7 @@ const scenarios = {
       window.may = { info: true, story: true, stories: true, owner: true, boost: true, poll: true, group: 44, discussion: -5, direct: -6, username: "kanal", about: "О канале", members: 1200, admins: 2, revoke: true }
       bump()
     })
-    assert.deepEqual(await menu(), ["Информация о канале", "Выключить звук", "Настройки канала", "Новая история", "Архив историй", "Забустить канал", "Создать опрос", "Группа обсуждения", "Сообщения каналу", "Удалённые сообщения", "Экспорт истории", "Очистить историю", "Выйти из канала"])
+    assert.deepEqual(await menu(), ["Информация о канале", "Выключить звук", "Управление каналом", "Новая история", "Архив историй", "Забустить канал", "Создать опрос", "Группа обсуждения", "Сообщения каналу", "Автоудаление…", "Удалённые сообщения", "Экспорт истории", "Очистить историю", "Выйти из канала"])
     await pick(p, "Сообщения каналу")
     assert.deepEqual(await last(p), { kind: "visit", chat: -6 })
     await menu()
@@ -1727,8 +1727,8 @@ const scenarios = {
       bump()
     })
     await p.getByLabel("Действия с чатом").click()
-    await pick(p, "Настройки канала")
-    await sheet(p).getByText(/1\s200 подписчиков, 2 администратора/).waitFor()
+    await pick(p, "Управление каналом")
+    await sheet(p).getByRole("button", { name: /Подписчики 1\s200/ }).waitFor()
     await sheet(p).getByLabel("Название").fill("Новое имя")
     await sheet(p).getByLabel("Публичная ссылка").fill("busy1")
     await sheet(p).getByText("занята").waitFor()
@@ -1745,6 +1745,82 @@ const scenarios = {
       ["setSupergroupUsername", { supergroup_id: 44, username: "free_one" }],
       ["toggleSupergroupSignMessages", { supergroup_id: 44, sign_messages: true, show_message_sender: false }],
     ])
+  },
+  async "a group: members, rights, links and what was done"(p) {
+    const sent = (name) => p.evaluate((name) => window.calls.findLast((c) => c.kind === "set" && c.name === name)?.args, name)
+    await p.evaluate(() => {
+      Object.assign(dialogs[0], { kind: "group", title: "Клуб", admin: true })
+      const all = Object.fromEntries(["can_send_basic_messages", "can_send_photos", "can_send_videos", "can_send_video_notes", "can_react_to_messages"].map((k) => [k, true]))
+      window.may = { me: 7, info: true, restrict: true, invite: true, promote: true, owner: true, group: 44, title: "Клуб", members: 3, admins: 1, permissions: all, slow: 0, old: true, ttl: 0 }
+      const person = (id, title, role, more) => ({ id, title, avatar: id === 31 ? 501 : 0, emoji: "", premium: false, username: "", status: { kind: "recently" }, role, tag: "", by: "", editable: null, rights: null, permissions: null, until: 0, ...more })
+      const rows = [person(7, "Вы", "owner"), person(31, "Аня", "admin", { tag: "главная", editable: true, rights: { can_change_info: true, can_manage_chat: true } }), person(32, "Пётр", "member")]
+      window.told = {
+        members: (r) => ({ total: 3, rows: rows.filter((m) => m.title.toLowerCase().includes(r.query.toLowerCase()) && (r.list === "Recent" || (r.list === "Administrators" && m.role !== "member"))) }),
+        events: [{ id: "9", date: Math.floor(Date.now() / 1000) - 600, who: "Аня", from: 31, what: "Изменено сообщение", text: "Сбор в шесть\n→ Сбор в семь" }],
+      }
+      Object.assign(window.got, {
+        getChatInviteLinks: { invite_links: [{ invite_link: "https://t.me/+main", name: "", is_primary: true, member_count: 12, member_limit: 0, expiration_date: 0, creates_join_request: false }, { invite_link: "https://t.me/+two", name: "Для соседей", is_primary: false, member_count: 0, member_limit: 10, expiration_date: 0, creates_join_request: false }] },
+        getChatJoinRequests: { requests: [{ user_id: 31, bio: "Хочу к вам", date: 1 }] },
+      })
+      bump()
+    })
+    await p.getByLabel("Действия с чатом").click()
+    await pick(p, "Управление группой")
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/manage.png" })
+    await sheet(p).getByRole("button", { name: /Участники/ }).click()
+    const people = p.locator(".members .people button")
+    await people.filter({ hasText: "Пётр" }).waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/members.png" })
+    await p.getByLabel("Поиск участника").fill("пёт")
+    await people.filter({ hasText: "Аня" }).waitFor({ state: "detached" })
+    await people.filter({ hasText: "Пётр" }).click()
+    // The usual rights of a new administrator, without naming others.
+    await pick(p, "Сделать администратором")
+    await sheet(p).getByText("Закреплять сообщения").click()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/admin.png" })
+    await click(p, "Сохранить")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "setChatMemberStatus"))
+    let args = await sent("setChatMemberStatus")
+    assert.deepEqual([args.member_id.user_id, args.status["@type"], args.status.rights.can_pin_messages, args.status.rights.can_delete_messages, args.status.rights.can_promote_members], [32, "chatMemberStatusAdministrator", false, true, false])
+    await people.filter({ hasText: "Пётр" }).click()
+    await pick(p, "Ограничить")
+    await sheet(p).getByText("Отправлять фото").click()
+    await sheet(p).locator("select").selectOption("86400")
+    await click(p, "Сохранить")
+    await p.waitForFunction(() => window.calls.findLast((c) => c.name === "setChatMemberStatus").args.status["@type"] === "chatMemberStatusRestricted")
+    args = await sent("setChatMemberStatus")
+    assert.deepEqual([args.status.permissions.can_send_photos, args.status.permissions.can_send_basic_messages, args.status.restricted_until_date > Date.now() / 1000 + 80000], [false, true, true])
+    await people.filter({ hasText: "Пётр" }).click()
+    await pick(p, "В чёрный список")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "banChatMember"))
+    await sheet(p).getByLabel("Назад к управлению").click()
+    await sheet(p).getByRole("button", { name: "Разрешения" }).click()
+    await sheet(p).getByText("Отправлять видео и кружки").click()
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "setChatPermissions"))
+    args = await sent("setChatPermissions")
+    assert.deepEqual([args.permissions.can_send_videos, args.permissions.can_send_video_notes, args.permissions.can_send_photos], [false, false, true])
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/permissions.png" })
+    await sheet(p).getByLabel("Назад к управлению").click()
+    await sheet(p).getByRole("button", { name: "Приглашения" }).click()
+    await sheet(p).getByText("Для соседей").waitFor()
+    await sheet(p).getByText("Хочу к вам").waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/invites.png" })
+    await click(p, "Принять")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "processChatJoinRequest" && c.args.approve))
+    await sheet(p).getByRole("button", { name: "Новая ссылка" }).click()
+    await sheet(p).getByText("Вход по заявке").click()
+    await click(p, "Создать")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "createChatInviteLink"))
+    assert.equal((await sent("createChatInviteLink")).creates_join_request, true)
+    await sheet(p).getByLabel("Назад к управлению").click()
+    await sheet(p).getByRole("button", { name: "Недавние действия" }).click()
+    await sheet(p).getByText("Сбор в семь").waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/events.png" })
+    await p.keyboard.press("Escape")
+    await p.getByLabel("Действия с чатом").click()
+    await pick(p, "Автоудаление")
+    await pick(p, "Через неделю")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "setChatMessageAutoDeleteTime" && c.args.message_auto_delete_time === 604800))
   },
   async "a story, its archive and boosts"(p) {
     await p.evaluate(() => {

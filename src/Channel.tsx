@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
 import { Icon } from "./icons"
 import { command, explain, set } from "./inbox"
+import { Events, Invites, Members, Permissions } from "./Members"
 import { get, inspect, quietly } from "./native"
 import { Switch } from "./Options"
 import { choosePicture, Crop, storyPicture } from "./PicturePick"
@@ -11,7 +12,18 @@ import { plural } from "./when"
 
 // What the user may do with a chat, see manage.rs.
 export type Tools = {
+  me: number
   info: boolean
+  // What may be done with the members.
+  restrict: boolean
+  invite: boolean
+  promote: boolean
+  permissions: Record<string, boolean> | null
+  slow: number
+  // New members see what was written before them.
+  old: boolean
+  // After how many seconds messages go away by themselves.
+  ttl: number
   story: boolean
   stories: boolean
   owner: boolean
@@ -41,7 +53,20 @@ type Props = {
   report: (text: string) => void
   close: () => void
 }
-export function Manage({ chat, report, close }: Props) {
+type Page = "members" | "permissions" | "links" | "events"
+const pages: Record<Page, string> = {
+  members: "Участники",
+  permissions: "Разрешения",
+  links: "Приглашения",
+  events: "Недавние действия",
+}
+export function Manage({
+  chat,
+  report,
+  person,
+  close,
+}: Props & { person?: (id: number) => void }) {
+  const [page, setPage] = useState<Page>()
   const [data, setData] = useState<Tools>()
   const [title, setTitle] = useState("")
   const [about, setAbout] = useState("")
@@ -133,15 +158,60 @@ export function Manage({ chat, report, close }: Props) {
         />
       </Sheet>
     )
+  const name_ = (p: Page) =>
+    p === "members" && channel ? "Подписчики" : pages[p]
+  if (page && data)
+    return (
+      <Sheet
+        key={page}
+        title={name_(page)}
+        busy={false}
+        close={close}
+        kind="light manage inner"
+      >
+        <button
+          className="flat step-back"
+          aria-label="Назад к управлению"
+          onClick={() => setPage(undefined)}
+        >
+          <Icon name="back" />
+        </button>
+        {page === "members" ? (
+          <Members chat={chat} may={data} report={report} person={person} />
+        ) : page === "permissions" ? (
+          <Permissions chat={chat} may={data} report={report} />
+        ) : page === "links" ? (
+          <Invites chat={chat} may={data} report={report} />
+        ) : (
+          <Events chat={chat} />
+        )}
+      </Sheet>
+    )
+  const way = (p: Page, icon: string, count?: number) => (
+    <button type="button" className="row" onClick={() => setPage(p)}>
+      <Icon name={icon} size={24} />
+      <span>{name_(p)}</span>
+      {!!count && <em>{count.toLocaleString("ru")}</em>}
+      <Icon name="right" size={17} />
+    </button>
+  )
   return (
     <Sheet
-      title={channel ? "Настройки канала" : "Настройки группы"}
+      title={channel ? "Управление каналом" : "Управление группой"}
       busy={busy}
       close={close}
       kind="manage"
     >
       {!data && !error && <p>Загрузка…</p>}
       {data && (
+        <div className="part">
+          {way("members", "users", data.members)}
+          {!channel && data.restrict && way("permissions", "lock")}
+          {data.invite && way("links", "link")}
+          {data.group && way("events", "history")}
+        </div>
+      )}
+      {data?.info && (
         <form
           className="stack"
           onSubmit={(e) => {
@@ -186,7 +256,11 @@ export function Manage({ chat, report, close }: Props) {
               <input
                 maxLength={32}
                 spellCheck={false}
-                placeholder="Пусто, если канал закрытый"
+                placeholder={
+                  channel
+                    ? "Пусто, если канал закрытый"
+                    : "Пусто, если группа закрытая"
+                }
                 value={name}
                 onChange={(e) =>
                   setName(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))
@@ -207,35 +281,6 @@ export function Manage({ chat, report, close }: Props) {
               on={closed}
               set={setClosed}
             />
-          )}
-          {(data.members > 0 || data.admins > 0) && (
-            <small>
-              {[
-                data.members &&
-                  (channel
-                    ? plural(
-                        data.members,
-                        "подписчик",
-                        "подписчика",
-                        "подписчиков",
-                      )
-                    : plural(
-                        data.members,
-                        "участник",
-                        "участника",
-                        "участников",
-                      )),
-                data.admins &&
-                  plural(
-                    data.admins,
-                    "администратор",
-                    "администратора",
-                    "администраторов",
-                  ),
-              ]
-                .filter(Boolean)
-                .join(", ")}
-            </small>
           )}
           {error && <p role="alert">{error}</p>}
           <div className="buttons">

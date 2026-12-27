@@ -2252,6 +2252,7 @@ input[type="search"]::-webkit-search-cancel-button {
 /* Channels: settings, stories, boosts */
 .sheet.box.manage {
   width: min(440px, calc(100vw - 24px));
+  background: var(--sheet);
 }
 .manage-head {
   display: flex;
@@ -2259,7 +2260,11 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: 16px;
 }
 .manage-head label {
+  display: grid;
   flex: 1;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 13px;
 }
 .manage-head .avatar {
   width: 62px;

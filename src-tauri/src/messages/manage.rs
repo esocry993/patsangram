@@ -244,7 +244,7 @@ impl Model {
             0
         };
         Some(
-            json!({"info":r.info,"restrict":r.restrict,"invite":r.invite,"promote":r.promote,"permissions":d.permissions,"ttl":d.ttl,
+            json!({"me":self.dialogs.me(),"info":r.info,"restrict":r.restrict,"invite":r.invite,"promote":r.promote,"permissions":d.permissions,"ttl":d.ttl,
             "slow":num(&full["slow_mode_delay"]),"old":full["is_all_history_available"] == true,"story":big && r.story,"stories":big && r.stories,"owner":r.owner,"boost":big && !r.direct,
             "group":big.then_some(d.peer),"poll":self.dialogs.writable(chat) && !r.direct && (d.kind != "user" || d.saved || self.dialogs.status(chat).kind == "bot"),
             "discussion":num(&full["linked_chat_id"]),"direct":direct,"export":!d.protected && d.ttl == 0,
