@@ -14,11 +14,14 @@ node scripts/privacy.mjs
 
 export IPHONEOS_DEPLOYMENT_TARGET=18.4 PHONE=1
 if [ "${1:-}" = simulator ]; then
-  target=aarch64-apple-ios-sim sdk=iphonesimulator
+  # The simulator runs on the processor of the Mac.
+  arch=$(uname -m) sdk=iphonesimulator
+  target=aarch64-apple-ios-sim
+  [ "$arch" = arm64 ] || target=x86_64-apple-ios
   # Telegram is played by a small file that knows a few invented people.
   export TDLIB_IOS=$root/release/stub
   mkdir -p "$TDLIB_IOS"
-  xcrun --sdk $sdk clang -arch arm64 -mios-simulator-version-min=18.4 -O1 -Wall -Werror \
+  xcrun --sdk $sdk clang -arch "$arch" -mios-simulator-version-min=18.4 -O1 -Wall -Werror \
     -c tests/ios/tdlib.c -o "$TDLIB_IOS/stub.o"
   xcrun libtool -static -o "$TDLIB_IOS/libtdjson_all.a" "$TDLIB_IOS/stub.o"
 else
