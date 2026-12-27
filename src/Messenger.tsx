@@ -612,7 +612,7 @@ function Over({ close, children }: { close: () => void; children: ReactNode }) {
   return (
     <dialog
       ref={box}
-      className="over"
+      className="photo-layer"
       onCancel={(e) => {
         if (e.target !== box.current) return
         e.preventDefault()

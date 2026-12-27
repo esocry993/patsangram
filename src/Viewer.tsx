@@ -266,7 +266,7 @@ export function Viewer({
   live.current = { step, mode, small }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (mode !== "look" || document.querySelector("dialog[open]:not(.over)"))
+      if (mode !== "look" || document.querySelector("dialog[open]:not(.photo-layer)"))
         return
       if (e.key === "Escape") close()
       if (small) return
@@ -289,7 +289,7 @@ export function Viewer({
       if (
         live.current.mode !== "look" ||
         live.current.small ||
-        document.querySelector("dialog[open]:not(.over)")
+        document.querySelector("dialog[open]:not(.photo-layer)")
       )
         return
       // A long caption is scrolled itself.

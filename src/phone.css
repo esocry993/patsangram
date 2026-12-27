@@ -272,7 +272,7 @@
 }
 
 /* Photos open over the chat and its windows. */
-.over {
+.photo-layer {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -285,7 +285,7 @@
   background: none;
   color: inherit;
 }
-.over::backdrop {
+.photo-layer::backdrop {
   background: none;
 }
 [data-phone] .strip {
