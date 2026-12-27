@@ -1146,9 +1146,14 @@ const scenarios = {
     const sent = await p.evaluate(() => window.calls.findLast((c) => c.kind === "send"))
     assert.deepEqual([sent.text, sent.attachment], ["Закат", "t"])
     assert.equal(await composer(p).inputValue(), "")
-    // The next message can be written at once.
-    await p.keyboard.type("И ещё")
-    assert.equal(await composer(p).inputValue(), "И ещё")
+    // The next message can be written at once. Latin, because only that is typed here with
+    // real presses of keys.
+    await p.keyboard.type("more")
+    assert.equal(await composer(p).inputValue(), "more")
+    // Also when nothing holds the focus.
+    await p.evaluate(() => document.activeElement.blur())
+    await p.keyboard.type("!")
+    assert.equal(await composer(p).inputValue(), "more!")
   },
   async "a double click beside a message answers it"(p) {
     const side = async (n, x) => {
