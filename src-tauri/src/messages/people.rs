@@ -11,12 +11,22 @@ pub enum DialogAction {
         folder: Option<i64>,
     },
     // To the archive or back to the main list.
-    Archive { on: bool },
+    Archive {
+        on: bool,
+    },
     // Seconds, 0 turns the sound on.
-    Mute { seconds: i64 },
-    Read { on: bool },
-    Clear { revoke: bool },
-    Delete { revoke: bool },
+    Mute {
+        seconds: i64,
+    },
+    Read {
+        on: bool,
+    },
+    Clear {
+        revoke: bool,
+    },
+    Delete {
+        revoke: bool,
+    },
     Leave,
     Join,
 }

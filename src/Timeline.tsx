@@ -11,12 +11,16 @@ import {
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 import {
   command,
+  explain,
+  set,
   useReadReceipts,
   type Dialog,
   type Message,
+  type Quote,
   type View,
 } from "./inbox"
 import { Actions, type Spot } from "./Actions"
+import { Album } from "./Album"
 import { Face, quick, react, same } from "./Reactions"
 import { Aside, arrived, isSticker, Media } from "./Media"
 import { Avatar } from "./Avatar"
@@ -26,8 +30,12 @@ import { Present } from "./Gifts"
 import { PackSheet } from "./PackSheet"
 import { PollView } from "./Polls"
 import { Icon } from "./icons"
+import { LinkCard } from "./LinkCard"
+import { quoteOf, useQuoted } from "./quoted"
 import { RichText } from "./RichText"
+import { head, type Row } from "./rows"
 import { still } from "./motion"
+import { inspect } from "./native"
 import { clean, settings, useSettings } from "./settings"
 import { Shape, StarIcon } from "./Shapes"
 import { day, daysAgo, full, spell, time } from "./when"
@@ -199,11 +207,14 @@ type Calls = {
   call: (video: boolean) => void
   pack: (key: string) => void
   report: (text: string) => void
+  // Chooses messages, with Shift all of them up to this one.
+  pick: (row: Row, range: boolean) => void
 }
 // One line of a chat. It is drawn again only when it or its neighbours change,
 // not with every step of scrolling and not when somebody else goes online.
 const Entry = memo(function Entry({
-  message: m,
+  row,
+  picked,
   prev,
   next,
   chat,
@@ -213,7 +224,9 @@ const Entry = memo(function Entry({
   quoted,
   calls,
 }: {
-  message: Message
+  row: Row
+  // Only while messages are being chosen.
+  picked?: boolean
   prev?: Message
   next?: Message
   chat: Dialog
@@ -225,10 +238,22 @@ const Entry = memo(function Entry({
   // Changes at midnight, the dates are written anew then.
   today: string
 }) {
+  const m = head(row)
   const divider = m.date && (!prev || daysAgo(prev.date) !== daysAgo(m.date))
   const can = answerable(chat, m)
+  // Nothing in the message reacts while it is only being chosen.
+  const choose = (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.type === "click" && !m.service && m.sponsor === null)
+      calls.pick(row, e.shiftKey)
+  }
   return (
     <div
+      onClickCapture={picked === undefined ? undefined : choose}
+      onDoubleClickCapture={picked === undefined ? undefined : choose}
+      onContextMenuCapture={picked === undefined ? undefined : choose}
+      aria-selected={picked}
       className={
         "entry" +
         (matched ? " matched" : "") +
@@ -242,12 +267,16 @@ const Entry = memo(function Entry({
       }}
     >
       {divider ? <div className="day">{day(m.date)}</div> : null}
+      {picked !== undefined && !m.service && m.sponsor === null && (
+        <i className="tick" />
+      )}
       <Bubble
         message={m}
+        album={row.length > 1 ? row : undefined}
         chat={chat}
         first={!near(prev, m)}
         last={!near(m, next)}
-        menu={(spot) => calls.menu(m.id, spot)}
+        menu={(spot) => calls.menu(spot.id ?? m.id, spot)}
         reply={can ? () => calls.reply(m.id) : undefined}
         person={calls.person}
         jump={calls.jump}
@@ -274,18 +303,23 @@ export function Timeline({
   jump,
   call,
   report,
+  picks,
+  pick,
   seek,
 }: {
   data: View
   chat: Dialog
   older: () => void
   newer: () => void
-  reply: (id: number) => void
+  reply: (id: number, quote?: Quote) => void
   edit: (m: Message) => void
   person: (id: number) => void
   jump: (id: number) => void
   call: (video: boolean) => void
   report: (text: string) => void
+  // The chosen messages, while some are being chosen.
+  picks?: Set<number>
+  pick: (ids: number[], on: boolean) => void
   // A message to show, asked for from outside.
   seek?: { id: number; time: number }
 }) {
@@ -299,22 +333,22 @@ export function Timeline({
   const [pack, setPack] = useState<{ key: string }>()
   const target = data.messages.find((m) => m.id === action?.id)
   const rows = useMemo(
-    () => data.messages.concat(data.ads),
-    [data.messages, data.ads],
+    () => data.rows.concat(data.ads.map((m) => [m])),
+    [data.rows, data.ads],
   )
   const byId = useMemo(
     () => new Map(data.messages.map((m) => [m.id, m])),
     [data.messages],
   )
-  const anchor = data.anchor
-    ? data.messages.findIndex((m) => m.id === data.anchor)
-    : -1
+  const find = (id: number) =>
+    data.rows.findIndex((r) => r.some((m) => m.id === id))
+  const anchor = data.anchor ? find(data.anchor) : -1
   useEffect(() => arrived(chat.id, data.messages, report), [data])
   const arrivals = useArrivals(data.messages, bottom && !data.newer)
   // What is already loaded is reached by scrolling, the rest is opened anew.
   const [lit, setLit] = useState(0)
   function show(id: number) {
-    const at = data.messages.findIndex((m) => m.id === id)
+    const at = find(id)
     if (at < 0) return jump(id)
     ref.current?.scrollToIndex({
       index: at,
@@ -333,9 +367,11 @@ export function Timeline({
     const timer = setTimeout(() => setLit(0), 1600)
     return () => clearTimeout(timer)
   }, [lit])
+  // The one that was chosen last, a range goes from it.
+  const before = useRef(0)
   // The lines get functions that never change, the newest ones stand behind them.
   const latest = {
-    reply,
+    reply: (id: number) => reply(id),
     twice: (id: number) => {
       const m = byId.get(id)
       if (!m) return
@@ -354,6 +390,20 @@ export function Timeline({
     menu: (id: number, spot: Spot) => setAction({ id, spot }),
     pack: (key: string) => setPack({ key }),
     report,
+    pick: (row: Row, range: boolean) => {
+      const on = !row.some((m) => picks?.has(m.id))
+      const [from, to] = [find(before.current), find(row[0].id)]
+      before.current = row[0].id
+      const all =
+        range && from >= 0
+          ? data.rows.slice(Math.min(from, to), Math.max(from, to) + 1)
+          : [row]
+      const good = (m: Message) => !m.service && m.state !== "pending"
+      pick(
+        all.flatMap((r) => r.filter(good).map((m) => m.id)),
+        on,
+      )
+    },
   }
   const now = useRef(latest)
   now.current = latest
@@ -367,6 +417,7 @@ export function Timeline({
       menu: (id, spot) => now.current.menu(id, spot),
       pack: (key) => now.current.pack(key),
       report: (text) => now.current.report(text),
+      pick: (row, range) => now.current.pick(row, range),
     }),
     [],
   )
@@ -375,7 +426,12 @@ export function Timeline({
     if (data.newer && !data.leading && !data.fetching) newer()
   }
   return (
-    <div className="history" id="timeline" ref={box}>
+    <div
+      className="history"
+      id="timeline"
+      ref={box}
+      data-picking={picks ? "" : undefined}
+    >
       {target && action && (
         <Actions
           key={action.id}
@@ -385,6 +441,19 @@ export function Timeline({
           spot={action.spot}
           reactions={reactions}
           reply={answerable(chat, target) ? () => reply(target.id) : undefined}
+          quote={
+            answerable(chat, target)
+              ? (part) => reply(target.id, quoteOf(target, part))
+              : undefined
+          }
+          select={() => {
+            const row = data.rows[find(target.id)] ?? [target]
+            before.current = row[0].id
+            pick(
+              row.map((m) => m.id),
+              true,
+            )
+          }}
           edit={() => edit(target)}
           report={report}
           person={person}
@@ -427,7 +496,7 @@ export function Timeline({
             ref={ref}
             data={rows}
             firstItemIndex={data.first}
-            computeItemKey={(_, m) =>
+            computeItemKey={(_, [m]) =>
               m.sponsor === null ? "m" + arrivals.key(m.id) : "ad" + m.id
             }
             initialTopMostItemIndex={
@@ -456,16 +525,19 @@ export function Timeline({
               arrivals.slide()
             }}
             components={ends}
-            itemContent={(index, m) => {
+            itemContent={(index, row) => {
               const at = index - data.first
+              const m = head(row)
+              const wanted = lit || data.anchor
               return (
                 <Entry
-                  message={m}
-                  prev={rows[at - 1]}
-                  next={rows[at + 1]}
+                  row={row}
+                  picked={picks && row.some((m) => picks.has(m.id))}
+                  prev={rows[at - 1]?.at(-1)}
+                  next={rows[at + 1]?.[0]}
                   chat={chat}
-                  matched={m.id === (lit || data.anchor)}
-                  fresh={arrivals.fresh(m.id)}
+                  matched={!!wanted && row.some((m) => m.id === wanted)}
+                  fresh={arrivals.fresh(row[0].id)}
                   reactions={reactions}
                   quoted={m.reply ? byId.get(m.reply) : undefined}
                   calls={calls}
@@ -482,6 +554,14 @@ export function Timeline({
           </div>
         ) : null}
       </div>
+      {(!!chat.mentions || !!chat.hearts) && (
+        <Unseen
+          chat={chat}
+          raised={!bottom || data.newer}
+          show={(id) => show(id)}
+          report={report}
+        />
+      )}
       {(!bottom || data.newer) && (
         <button
           className="jump"
@@ -494,6 +574,58 @@ export function Timeline({
         >
           <Icon name="down" />
           {chat.unread > 0 && <em>{chat.unread}</em>}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// The ways to the messages that name the user and to new reactions, over the round arrow.
+function Unseen({
+  chat,
+  raised,
+  show,
+  report,
+}: {
+  chat: Dialog
+  raised: boolean
+  show: (id: number) => void
+  report: (text: string) => void
+}) {
+  const next = (hearts: boolean) =>
+    void inspect<number>({ kind: "unseen", chat: chat.id, hearts })
+      .then((id) => id && show(id))
+      .catch(() => report("Не удалось найти сообщение."))
+  const all = (hearts: boolean) => (e: React.MouseEvent) => {
+    e.preventDefault()
+    void set(hearts ? "readAllChatReactions" : "readAllChatMentions", {
+      chat_id: chat.id,
+    }).catch((e) => report(explain(e)))
+  }
+  return (
+    <div className={"unseen" + (raised ? " raised" : "")}>
+      {!!chat.hearts && (
+        <button
+          className="jump"
+          title="К новой реакции. Правая кнопка: просмотреть все"
+          aria-label="К новой реакции"
+          onClick={() => next(true)}
+          onContextMenu={all(true)}
+        >
+          <Icon name="heart" />
+          <em>{chat.hearts}</em>
+        </button>
+      )}
+      {!!chat.mentions && (
+        <button
+          className="jump"
+          title="К упоминанию. Правая кнопка: просмотреть все"
+          aria-label="К упоминанию"
+          onClick={() => next(false)}
+          onContextMenu={all(false)}
+        >
+          <Icon name="at" />
+          <em>{chat.mentions}</em>
         </button>
       )}
     </div>
@@ -543,6 +675,7 @@ function Meta({ m, chat, over }: { m: Message; chat: Dialog; over?: boolean }) {
 
 export function Bubble({
   message: m,
+  album,
   chat,
   first,
   last,
@@ -557,6 +690,8 @@ export function Bubble({
   report,
 }: {
   message: Message
+  // All parts of a post with several photos or files, the message is one of them.
+  album?: Message[]
   chat: Dialog
   first: boolean
   last: boolean
@@ -572,6 +707,7 @@ export function Bubble({
   report?: (text: string) => void
 }) {
   const { dimDeleted, seconds } = useSettings()
+  const answered = useQuoted(chat.id, m.reply, quoted)
   const aside = useContext(Aside)
   if (m.sponsor !== null)
     return (
@@ -623,6 +759,8 @@ export function Bubble({
   const emoji = m.plain && a
   const bare = !!a && !m.gift && (isSticker(a) || a.kind === "round")
   const picture = !!a && ["photo", "video", "gif"].includes(a.kind)
+  // The words of files stand right under them.
+  const files = !!album && !picture
   const covered = !!a && !words && (picture || bare) && !a.lost
   // A gift has no time, like the other events of a chat. Only the bin is left.
   // The time of a call is in its second line.
@@ -663,7 +801,20 @@ export function Bubble({
   else
     body = (
       <>
-        {a && (
+        {album && (
+          <Album
+            parts={album}
+            chat={chat.id}
+            overlay={covered ? meta : undefined}
+            words={(m) => (
+              <RichText
+                person={person}
+                value={{ text: m.caption ?? "", entities: m.entities ?? [] }}
+              />
+            )}
+          />
+        )}
+        {!album && a && (
           <Media
             key={a.key}
             chat={chat.id}
@@ -674,34 +825,38 @@ export function Bubble({
           />
         )}
         {/* Without an attachment the label is all there is to show. */}
-        {words ??
-          (m.poll ? (
-            <PollView message={m} chat={chat.id} still={aside} />
-          ) : m.call ? (
-            <button className="past-call" onClick={() => call(m.call!.video)}>
-              <span>
-                <b>
-                  {m.call.reason === "missed"
-                    ? m.out
-                      ? "Без ответа"
-                      : "Пропущенный звонок"
-                    : m.call.reason === "declined"
-                      ? "Отклонённый звонок"
-                      : m.out
-                        ? "Исходящий звонок"
-                        : "Входящий звонок"}
-                </b>
-                <small className={m.call.duration > 0 ? "answered" : "missed"}>
-                  <Icon name={m.out ? "arrowout" : "arrowin"} size={15} />
-                  <time title={full(m.date)}>{time(m.date, seconds)}</time>
-                  {m.call.duration > 0 && ", " + spell(m.call.duration)}
-                </small>
-              </span>
-              <Shape name={m.call.video ? "video" : "phone"} size={25} />
-            </button>
-          ) : a ? null : (
-            <span className="unsupported">{m.text}</span>
-          ))}
+        {files
+          ? null
+          : (words ??
+            (m.poll ? (
+              <PollView message={m} chat={chat.id} still={aside} />
+            ) : m.call ? (
+              <button className="past-call" onClick={() => call(m.call!.video)}>
+                <span>
+                  <b>
+                    {m.call.reason === "missed"
+                      ? m.out
+                        ? "Без ответа"
+                        : "Пропущенный звонок"
+                      : m.call.reason === "declined"
+                        ? "Отклонённый звонок"
+                        : m.out
+                          ? "Исходящий звонок"
+                          : "Входящий звонок"}
+                  </b>
+                  <small
+                    className={m.call.duration > 0 ? "answered" : "missed"}
+                  >
+                    <Icon name={m.out ? "arrowout" : "arrowin"} size={15} />
+                    <time title={full(m.date)}>{time(m.date, seconds)}</time>
+                    {m.call.duration > 0 && ", " + spell(m.call.duration)}
+                  </small>
+                </span>
+                <Shape name={m.call.video ? "video" : "phone"} size={25} />
+              </button>
+            ) : a ? null : (
+              <span className="unsupported">{m.text}</span>
+            )))}
       </>
     )
   const bubble = (
@@ -734,6 +889,10 @@ export function Bubble({
           picked: inside ? selection.toString().trim() : "",
           link: (e.target as Element).closest("a")?.href,
           image: !!(e.target as Element).closest(".picture"),
+          id: Number(
+            (e.target as Element).closest<HTMLElement>("[data-mid]")?.dataset
+              .mid,
+          ),
         })
       }}
     >
@@ -764,12 +923,24 @@ export function Bubble({
       {m.reply !== 0 && (
         <button className="quoted" onClick={() => jump(m.reply)}>
           <b dir="auto">
-            {quoted ? (quoted.out && !channel ? "Вы" : quoted.sender) : "Ответ"}
+            {answered
+              ? answered.out && !channel
+                ? "Вы"
+                : answered.sender
+              : "Ответ"}
           </b>
-          <span dir="auto">{quoted?.text ?? "Показать сообщение"}</span>
+          <span dir="auto" className={m.quote ? "exact" : undefined}>
+            {m.quote ||
+              (answered?.text ??
+                (answered === null
+                  ? "Сообщение удалено"
+                  : "Показать сообщение"))}
+          </span>
         </button>
       )}
+      {m.link?.above && <LinkCard link={m.link} />}
       {body}
+      {m.link && !m.link.above && <LinkCard link={m.link} />}
       {!(covered && picture) && (!seen || covered || !!emoji) && meta}
       {seen && (
         <div className="reaction-row">

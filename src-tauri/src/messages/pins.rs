@@ -43,6 +43,7 @@ impl Model {
             .filter(|m| m["scheduling_state"].is_null())
         {
             let mut message = self.build(m, chat, false, eligible(m) && open);
+            message.link = self.shelf.link(&m["content"]);
             // The files belong to no open chat, so they are kept on the shelf.
             message.attachment = message.attachment.map(|a| self.shelf.put(a));
             messages.push(message);

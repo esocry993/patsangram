@@ -317,6 +317,10 @@ pub struct Rights {
     pub sign: bool,
     // The chat where subscribers write to the channel, as its administrators see it.
     pub direct: bool,
+    // The members: who may be removed, invited and made an administrator.
+    pub restrict: bool,
+    pub invite: bool,
+    pub promote: bool,
     pub username: String,
 }
 impl Group {
@@ -326,6 +330,9 @@ impl Group {
         let may = |name: &str| owner || rights[name] == true;
         self.rights.owner = owner;
         self.rights.info = may("can_change_info");
+        self.rights.restrict = may("can_restrict_members");
+        self.rights.invite = may("can_invite_users");
+        self.rights.promote = may("can_promote_members");
         self.rights.story = may("can_post_stories");
         self.rights.stories = may("can_edit_stories") || may("can_post_stories");
         (self.member, self.post, self.admin) = match kind(v) {
@@ -341,6 +348,27 @@ impl Group {
             ),
             _ => (false, false, false),
         };
+    }
+}
+
+// An unfinished message, the same on all devices of the user.
+#[derive(Clone, Serialize)]
+pub struct Draft {
+    text: String,
+    entities: Vec<Value>,
+    answer: i64,
+    date: i64,
+}
+impl Draft {
+    fn parse(v: &Value) -> Option<Self> {
+        let text = &v["content"]["text"];
+        let draft = Self {
+            text: string(&text["text"]).into(),
+            entities: list(&text["entities"]).to_vec(),
+            answer: num(&v["reply_to"]["message_id"]),
+            date: num(&v["date"]),
+        };
+        (!draft.text.is_empty() || draft.answer != 0).then_some(draft)
     }
 }
 
@@ -371,6 +399,9 @@ pub struct Dialog {
     // Members may write unless the group forbids it to everyone.
     #[serde(skip)]
     closed: bool,
+    // What every member of a group may do.
+    #[serde(skip)]
+    pub permissions: Value,
     // Whether the history can be erased for oneself and for everyone.
     #[serde(skip)]
     pub erase: (bool, bool),
@@ -406,6 +437,13 @@ pub struct Dialog {
     #[serde(skip)]
     pub mini: String,
     pub archived: bool,
+    // Messages wait there for their time.
+    pub scheduled: bool,
+    // Unread messages where the user is named, and unread reactions to own ones.
+    pub mentions: i64,
+    pub hearts: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Draft>,
     // Only known from a folder, its place in the main list is not loaded yet.
     pub apart: bool,
     // Folder, order and whether it is pinned there.
@@ -809,6 +847,16 @@ impl Dialogs {
             json!({"id":id,"title":u.name,"avatar":u.photo,"emoji":u.emoji,"premium":u.premium,"username":u.username,"status":u.presence}),
         )
     }
+    // The public name of a chat or of the person behind it.
+    pub fn handle(&self, id: i64) -> &str {
+        let Some(d) = self.items.get(&id) else {
+            return "";
+        };
+        match self.group(d) {
+            Some(g) => &g.rights.username,
+            None => self.users.get(&d.peer).map_or("", |u| &u.username),
+        }
+    }
     // Full-size profile photos that the interface may ask for.
     pub fn portrait(&self, file: i64) -> bool {
         file > 0
@@ -1120,6 +1168,7 @@ impl Dialogs {
                     blocked: kind(&c["block_list"]) == "blockListMain",
                     notify: c["notification_settings"].clone(),
                     closed: c["permissions"]["can_send_basic_messages"] == false,
+                    permissions: c["permissions"].clone(),
                     erase: (
                         c["can_be_deleted_only_for_self"] == true,
                         c["can_be_deleted_for_all_users"] == true,
@@ -1129,6 +1178,10 @@ impl Dialogs {
                     emoji: status_emoji(&c["emoji_status"]),
                     look: Look::of(c),
                     keys: num(&c["reply_markup_message_id"]),
+                    scheduled: c["has_scheduled_messages"] == true,
+                    mentions: num(&c["unread_mention_count"]),
+                    hearts: num(&c["unread_reaction_count"]),
+                    draft: Draft::parse(&c["draft_message"]),
                     ..Default::default()
                 };
                 if id == self.me && id != 0 {
@@ -1168,6 +1221,7 @@ impl Dialogs {
             "updateChatIsMarkedAsUnread" => d.marked = v["is_marked_as_unread"] == true,
             "updateChatBlockList" => d.blocked = kind(&v["block_list"]) == "blockListMain",
             "updateChatPermissions" => {
+                d.permissions = v["permissions"].clone();
                 d.closed = v["permissions"]["can_send_basic_messages"] == false
             }
             "updateChatBackground" => d.background = v["background"].clone(),
@@ -1179,7 +1233,17 @@ impl Dialogs {
                 d.last(&v["last_message"]);
                 d.positions(&v["positions"])
             }
-            "updateChatDraftMessage" => d.positions(&v["positions"]),
+            "updateChatDraftMessage" => {
+                d.draft = Draft::parse(&v["draft_message"]);
+                d.positions(&v["positions"])
+            }
+            "updateChatHasScheduledMessages" => d.scheduled = v["has_scheduled_messages"] == true,
+            "updateChatUnreadMentionCount" | "updateMessageMentionRead" => {
+                d.mentions = num(&v["unread_mention_count"])
+            }
+            "updateChatUnreadReactionCount" | "updateMessageUnreadReactions" => {
+                d.hearts = num(&v["unread_reaction_count"])
+            }
             "updateChatReadInbox" => d.unread = num(&v["unread_count"]),
             "updateChatReadOutbox" => d.read = num(&v["last_read_outbox_message_id"]),
             "updateMessageContent" if d.last == num(&v["message_id"]) => {
@@ -1358,13 +1422,19 @@ fn folders_have_their_own_order() {
     );
     let f = d.folders(&rows);
     assert_eq!((f[0].chats.clone(), f[0].unread), (vec![7, 1], 1));
-    assert_eq!((f[0].pinned.clone(), f[1].chats.clone()), (vec![7], vec![7]));
+    assert_eq!(
+        (f[0].pinned.clone(), f[1].chats.clone()),
+        (vec![7], vec![7])
+    );
     assert_eq!(string(&f[0].name["text"]), "Работа");
     // Taken out of a folder, and all of them are loaded.
     d.update(&json!({"@type":"updateChatPosition","chat_id":1,"position":place(2, "0", false)}));
     d.update(&json!({"@type":"error","code":404,"@extra":{"folder":2}}));
     let f = d.folders(&d.sorted());
-    assert_eq!((f[0].chats.clone(), f[0].more, f[1].more), (vec![7], false, true));
+    assert_eq!(
+        (f[0].chats.clone(), f[0].more, f[1].more),
+        (vec![7], false, true)
+    );
     // Another name keeps what is known about it.
     d.update(&json!({"@type":"updateChatFolders","chat_folders":[info(2,"Дела")]}));
     let f = d.folders(&d.sorted());

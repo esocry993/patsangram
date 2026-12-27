@@ -15,6 +15,7 @@ import {
   type Draft,
   type Entity,
 } from "./format"
+import { go } from "./native"
 import { CustomEmoji } from "./StickerArt"
 import { Sheet, type Point } from "./Picker"
 import { Menu, type Item } from "./Menu"
@@ -110,9 +111,15 @@ export function RichText({
             case "Mention":
             case "Hashtag":
             case "Cashtag":
-            case "BotCommand":
-              content = <span className="mark">{content}</span>
+            case "BotCommand": {
+              const word = text.slice(e.offset, endOf(e))
+              content = (
+                <button className="mark" onClick={() => go(word)}>
+                  {content}
+                </button>
+              )
               break
+            }
             case "TextUrl":
             case "Url": {
               const raw = e.type.url ?? text.slice(e.offset, endOf(e))
@@ -211,6 +218,8 @@ type Step = { value: Draft; a: number; b: number }
 export type EditorHandle = {
   focus: () => void
   insert: (emoji: string, id?: string) => void
+  // Puts something in place of the part before the caret that begins there.
+  complete: (from: number, text: string, type?: Entity["type"]) => void
 }
 export function Editor({
   value,
@@ -222,6 +231,8 @@ export function Editor({
   escape,
   previous,
   handle,
+  keys,
+  moved,
   label = "Сообщение",
   hint,
 }: {
@@ -235,6 +246,10 @@ export function Editor({
   // Arrow up in an empty field edits the last own message.
   previous?: () => void
   handle: React.RefObject<EditorHandle | null>
+  // Takes a key before the field does.
+  keys?: React.RefObject<((e: React.KeyboardEvent) => boolean) | undefined>
+  // Where the caret stands, -1 with a selection.
+  moved?: (at: number) => void
   label?: string
   // Seen in the empty field instead of the label.
   hint?: string
@@ -283,6 +298,7 @@ export function Editor({
   }, [])
   // Restore the selection in the same commit, before the next key press.
   const restore = useRef<[number, number]>(undefined)
+  useEffect(() => moved?.(a === b ? a : -1), [a, b])
   useLayoutEffect(() => {
     if (!restore.current) return
     ref.current?.focus()
@@ -326,6 +342,18 @@ export function Editor({
       if (!id) return replace(emoji)
       update(insertEmoji(value, start, end, emoji, id))
       focus(start + emoji.length, start + emoji.length)
+    },
+    complete(from, text, type) {
+      const [, end] = range()
+      const words = value.text.slice(0, from) + text + " "
+      const next = revise(value, words + value.text.slice(end), words.length)
+      if (type)
+        next.entities = [
+          ...next.entities,
+          { offset: from, length: text.length, type },
+        ]
+      update(next)
+      focus(words.length, words.length)
     },
   }
   function items(): Item[] {
@@ -420,6 +448,11 @@ export function Editor({
         }
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing) return
+          if (keys?.current?.(e)) {
+            e.preventDefault()
+            e.stopPropagation()
+            return
+          }
           const control = (e.ctrlKey || e.metaKey) && !e.altKey
           const style = control ? shortcut(e) : undefined
           if (style) {

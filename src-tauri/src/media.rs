@@ -1,5 +1,5 @@
 use crate::{
-    dialogs::{num, string},
+    dialogs::{kind, num, string},
     dispatcher::Service,
     messages::Command,
 };
@@ -97,9 +97,7 @@ impl Upload {
                 }
                 json!({"@type":"inputMessageVideo","video":{"@type":"inputVideo","video":local,"width":track.width(),"height":track.height(),"duration":mp.duration().as_secs_f64().ceil() as u32}})
             }
-            Format::File => {
-                json!({"@type":"inputMessageDocument","document":{"@type":"inputDocument","document":local,"disable_content_type_detection":true}})
-            }
+            Format::File => document(local),
         };
         let mut bytes = [0; 16];
         getrandom::fill(&mut bytes).map_err(|_| "file")?;
@@ -118,15 +116,26 @@ impl Upload {
             pasted: None,
         })
     }
-    pub fn content(&self, caption: Value) -> Option<Value> {
+    #[cfg(test)]
+    pub fn of_file(path: &str) -> Self {
+        Self::prepare(path.into(), Format::File).unwrap()
+    }
+    // Raw: a photo or a video as a file, without compression.
+    pub fn content(&self, raw: bool) -> Option<Value> {
         let meta = fs::metadata(&self.path).ok()?;
         if meta.len() != self.info.size || meta.modified().ok()? != self.modified {
             return None;
         }
-        let mut m = self.media.clone();
-        m["caption"] = caption;
-        Some(m)
+        let m = &self.media;
+        if raw && kind(m) != "inputMessageDocument" {
+            let local = json!({"@type":"inputFileLocal","path":self.path.to_str()?});
+            return Some(document(local));
+        }
+        Some(m.clone())
     }
+}
+fn document(local: Value) -> Value {
+    json!({"@type":"inputMessageDocument","document":{"@type":"inputDocument","document":local,"disable_content_type_detection":true}})
 }
 async fn enqueue(service: &Service, cmd: Command) -> Result<(), &'static str> {
     let (tx, rx) = oneshot::channel();
@@ -142,30 +151,46 @@ pub async fn choose_file(
     service: tauri::State<'_, Service>,
     chat: i64,
     format: Format,
-) -> Result<Option<Selection>, &'static str> {
-    let upload = tauri::async_runtime::spawn_blocking(move || {
+) -> Result<Vec<Selection>, &'static str> {
+    let uploads = tauri::async_runtime::spawn_blocking(move || {
         let dialog = rfd::FileDialog::new();
         let dialog = match format {
-            Format::Photo => dialog.add_filter("Фото", &["jpg", "jpeg", "png"]),
+            Format::Photo => dialog.add_filter("Фото и видео", &["jpg", "jpeg", "png", "mp4"]),
             Format::Video => dialog.add_filter("Видео MP4 (H.264)", &["mp4"]),
             Format::File => dialog,
         };
-        dialog
-            .pick_file()
-            .map(|path| Upload::prepare(path, format))
-            .transpose()
+        let paths = dialog.pick_files().unwrap_or_default();
+        paths
+            .into_iter()
+            .take(50)
+            .map(|path| {
+                // Photos and videos are chosen in one window.
+                let film = path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("mp4"));
+                let format = match format {
+                    Format::Photo if film => Format::Video,
+                    format => format,
+                };
+                let mut upload = Upload::prepare(path, format)?;
+                if matches!(format, Format::Photo) {
+                    upload.info.preview = image_data(upload.path.clone());
+                }
+                Ok(upload)
+            })
+            .collect::<Result<Vec<_>, &str>>()
     })
     .await
     .map_err(|_| "file")??;
-    let Some(upload) = upload else {
-        return Ok(None);
-    };
-    let mut info = upload.info.clone();
-    if matches!(format, Format::Photo) {
-        info.preview = image_data(upload.path.clone());
+    let mut all = vec![];
+    for mut upload in uploads {
+        // The picture is only for the window, not for the queue.
+        let info = upload.info.clone();
+        upload.info.preview = None;
+        enqueue(&service, Command::Stage { chat, upload }).await?;
+        all.push(info);
     }
-    enqueue(&service, Command::Stage { chat, upload }).await?;
-    Ok(Some(info))
+    Ok(all)
 }
 
 // A file from the clipboard or dropped on the window.
@@ -231,12 +256,29 @@ pub type AvatarReply = oneshot::Sender<Option<String>>;
 #[derive(Default)]
 pub struct Media {
     recent: std::collections::VecDeque<(i64, SelectedFile)>,
-    pub uploads: HashMap<i64, Upload>,
+    pub uploads: HashMap<i64, Vec<Upload>>,
     pub avatars: HashMap<i64, Vec<AvatarReply>>,
 }
 impl Media {
-    pub fn remember(&mut self, chat: i64) {
-        if let Some(u) = self.uploads.get(&chat) {
+    // What the chosen files look like for Telegram, without captions. Nothing is taken
+    // when one of them has changed since then.
+    #[allow(clippy::type_complexity)]
+    pub fn take(
+        &mut self,
+        chat: i64,
+        tokens: &[String],
+        raw: bool,
+    ) -> Option<Vec<(Value, Option<tempfile::NamedTempFile>)>> {
+        let all = self.uploads.get_mut(&chat)?;
+        let place = |t: &String| all.iter().position(|u| u.info.token == *t);
+        let places: Vec<usize> = tokens.iter().map(place).collect::<Option<_>>()?;
+        let contents: Vec<Value> = places
+            .iter()
+            .map(|i| all[*i].content(raw))
+            .collect::<Option<_>>()?;
+        let mut result = vec![];
+        for (i, content) in places.into_iter().zip(contents) {
+            let u = &mut all[i];
             if let Ok(path) = u.path.canonicalize() {
                 if self.recent.len() >= 64 {
                     self.recent.pop_front();
@@ -250,7 +292,9 @@ impl Media {
                     },
                 ));
             }
+            result.push((content, u.pasted.take()));
         }
+        Some(result)
     }
     pub fn selected(&self, chat: i64, path: &str) -> Option<SelectedFile> {
         if self.recent.is_empty() || path.is_empty() {
@@ -366,7 +410,7 @@ fn photo_and_video_metadata() {
     assert_eq!(photo.media["photo"]["photo"]["@type"], "inputFileLocal");
     assert!(image(&png, &path).is_none());
     fs::write(&png, b"changed").unwrap();
-    assert!(photo.content(Value::Null).is_none());
+    assert!(photo.content(false).is_none());
     let video = path.join("sample.mp4");
     {
         let cfg = mp4::Mp4Config {
@@ -397,11 +441,8 @@ fn photo_and_video_metadata() {
 fn nested_media_inputs() {
     let icon = PathBuf::from("icons/icon.ico");
     let doc = Upload::prepare(icon, Format::File).unwrap();
-    let data = doc
-        .content(json!({"@type":"formattedText","text":"caption"}))
-        .unwrap();
+    let data = doc.content(false).unwrap();
     assert_eq!(data["document"]["document"]["@type"], "inputFileLocal");
-    assert_eq!(data["caption"]["text"], "caption");
     assert!(Upload::prepare("Cargo.toml".into(), Format::Video).is_err());
     assert!(Upload::prepare("Cargo.toml".into(), Format::Photo).is_err());
 }

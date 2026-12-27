@@ -28,6 +28,9 @@ import { Sidebar } from "./Sidebar"
 import { Splash } from "./Splash"
 import { Timeline } from "./Timeline"
 import { HANDOVER } from "./Viewer"
+import { Follow } from "./Follow"
+import { NewChat } from "./NewChat"
+import { PickBar } from "./Select"
 import { clean, useSettings } from "./settings"
 import { Walls } from "./Wallpaper"
 import { status } from "./when"
@@ -58,6 +61,7 @@ type Window =
   | { kind: "contacts" }
   | { kind: "stars" }
   | { kind: "archive"; here: boolean }
+  | { kind: "new"; channel: boolean }
   | { kind: "search"; text: string; here: boolean }
 
 export function Messenger({ network, logout, authError }: Props) {
@@ -68,6 +72,9 @@ export function Messenger({ network, logout, authError }: Props) {
   const [notice, setNotice] = useState("")
   const [seek, setSeek] = useState<{ id: number; time: number }>()
   const chat = data?.active ?? 0
+  // The messages that are being chosen, only in the open chat.
+  const [picks, setPicks] = useState<Set<number>>()
+  useEffect(() => setPicks(undefined), [chat])
   const selected = data?.current ?? undefined
   const change = (id: number) => (patch: (old: Work) => Work) =>
     setWork((old) => ({ ...old, [id]: patch(old[id] ?? blank) }))
@@ -80,12 +87,14 @@ export function Messenger({ network, logout, authError }: Props) {
       if (e.ctrlKey && e.code === "KeyF") {
         e.preventDefault()
         show({ kind: "search", text: "", here: true })
-      } else if (e.key === "Escape" && chat && !e.defaultPrevented)
-        act({ kind: "back" })
+      } else if (e.key === "Escape" && chat && !e.defaultPrevented) {
+        if (picks) setPicks(undefined)
+        else act({ kind: "back" })
+      }
     }
     window.addEventListener("keydown", keys)
     return () => window.removeEventListener("keydown", keys)
-  }, [chat])
+  }, [chat, picks])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(""), 6000)
@@ -108,7 +117,11 @@ export function Messenger({ network, logout, authError }: Props) {
     channel.onmessage = ({ data }) => {
       const { chat, change } = latest.current
       if (data.chat === chat)
-        change(chat)((old) => ({ ...old, file: data.file, editing: undefined }))
+        change(chat)((old) => ({
+          ...old,
+          files: [data.file],
+          editing: undefined,
+        }))
     }
     return () => channel.close()
   }, [])
@@ -146,6 +159,12 @@ export function Messenger({ network, logout, authError }: Props) {
         context={(id, at, folder) => show({ kind: "chat", id, at, folder })}
         folders={(id) =>
           show({ kind: "settings", section: "folders", folder: id })
+        }
+        person={(id) =>
+          // A person has a profile, a group or a channel is opened at once.
+          id > 0
+            ? show({ kind: "profile", id })
+            : act({ kind: "visit", chat: id })
         }
         peek={(id) => show({ kind: "peek", id })}
         stowed={() => void command({ kind: "stowed" }).catch(() => {})}
@@ -237,12 +256,21 @@ export function Messenger({ network, logout, authError }: Props) {
             key={chat + "/" + data.anchor}
             data={data}
             chat={selected}
-            reply={(id) =>
+            reply={(id, quote) =>
               change(chat)((old) => ({
                 ...old,
                 answer: id,
+                quote,
                 editing: undefined,
               }))
+            }
+            picks={picks}
+            pick={(ids, on) =>
+              setPicks((old) => {
+                const next = new Set(old)
+                for (const id of ids) on ? next.add(id) : next.delete(id)
+                return next
+              })
             }
             edit={edit}
             person={(id) => show({ kind: "profile", id })}
@@ -253,7 +281,15 @@ export function Messenger({ network, logout, authError }: Props) {
             older={() => act({ kind: "older", chat })}
             newer={() => act({ kind: "newer", chat })}
           />
-          {!selected.write ? (
+          {picks ? (
+            <PickBar
+              chat={selected}
+              dialogs={data.dialogs}
+              picked={data.messages.filter((m) => picks.has(m.id))}
+              report={setNotice}
+              close={() => setPicks(undefined)}
+            />
+          ) : !selected.write ? (
             <Silent chat={selected} report={setNotice} />
           ) : (
             <Composer
@@ -436,6 +472,14 @@ export function Messenger({ network, logout, authError }: Props) {
           close={() => show(window_.back)}
         />
       )}
+      {window_?.kind === "new" && (
+        <NewChat
+          key={String(window_.channel)}
+          channel={window_.channel}
+          report={setNotice}
+          close={close}
+        />
+      )}
       {window_?.kind === "archive" && (
         <Archive selected={window_.here ? selected : undefined} close={close} />
       )}
@@ -450,6 +494,13 @@ export function Messenger({ network, logout, authError }: Props) {
       {data?.call && (
         <CallView key={data.call.id} call={data.call} report={setNotice} />
       )}
+      <Follow
+        chat={selected}
+        dialogs={data?.dialogs ?? []}
+        person={(id) => show({ kind: "profile", id })}
+        search={(text) => show({ kind: "search", text, here: true })}
+        report={setNotice}
+      />
       <TextMenu />
       <Blast />
       <ZoomLayer />
@@ -518,6 +569,8 @@ function Drawer({
   }, [me])
   const rows: [string, string, () => void][] = [
     ["me", "Мой профиль", () => go({ kind: "profile", id: me })],
+    ["users", "Создать группу", () => go({ kind: "new", channel: false })],
+    ["horn", "Создать канал", () => go({ kind: "new", channel: true })],
     ["user", "Контакты", () => go({ kind: "contacts" })],
     [
       "bookmark",

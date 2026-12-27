@@ -229,8 +229,10 @@ pub async fn front(app: AppHandle) {
 #[tauri::command]
 pub async fn sample_popup(app: AppHandle) {
     let state = app.state::<Popups>();
-    state.waiting.lock().unwrap().push(json!({"id":-1,"chat":0,"title":crate::desktop::NAME,"avatar":0,"sender":"",
-        "text":"Так выглядят новые сообщения. Нажатие открывает чат."}));
+    state.waiting.lock().unwrap().push(
+        json!({"id":-1,"chat":0,"title":crate::desktop::NAME,"avatar":0,"sender":"",
+        "text":"Так выглядят новые сообщения. Нажатие открывает чат."}),
+    );
     raise(&app).await
 }
 
@@ -238,9 +240,7 @@ pub async fn sample_popup(app: AppHandle) {
 mod screen {
     use tauri::WebviewWindow;
     use windows_sys::Win32::{
-        Media::Audio::{
-            PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM,
-        },
+        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM},
         System::SystemInformation::GetTickCount,
         UI::{
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
@@ -249,8 +249,8 @@ mod screen {
                 QUNS_RUNNING_D3D_FULL_SCREEN,
             },
             WindowsAndMessaging::{
-                SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSIZE, SWP_SHOWWINDOW,
+                SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_SHOWWINDOW,
             },
         },
     };
@@ -272,8 +272,7 @@ mod screen {
         } else {
             SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE
         };
-        let done =
-            unsafe { SetWindowPos(handle, HWND_TOPMOST, at.0, at.1, size.0, size.1, how) };
+        let done = unsafe { SetWindowPos(handle, HWND_TOPMOST, at.0, at.1, size.0, size.1, how) };
         (done != 0).then_some(()).ok_or(())
     }
     pub fn chime(own: Option<&std::path::Path>) {
@@ -283,10 +282,7 @@ mod screen {
                 file.as_os_str().encode_wide().chain([0]).collect(),
                 SND_FILENAME,
             ),
-            None => (
-                "Notification.Default\0".encode_utf16().collect(),
-                SND_ALIAS,
-            ),
+            None => ("Notification.Default\0".encode_utf16().collect(), SND_ALIAS),
         };
         unsafe {
             PlaySoundW(
@@ -355,7 +351,10 @@ impl Listener {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        let gone: Vec<_> = list(&v["removed_notification_ids"]).iter().map(num).collect();
+        let gone: Vec<_> = list(&v["removed_notification_ids"])
+            .iter()
+            .map(num)
+            .collect();
         if !gone.is_empty() {
             let _ = self.tx.try_send(News::Gone(gone));
         }

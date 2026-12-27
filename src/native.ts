@@ -54,6 +54,11 @@ export async function copyImage(src: string) {
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })])
 }
 
+// A name, a tag or a command in a message was pressed. See Follow.tsx.
+export const WORD = "rustgram.word"
+export const go = (word: string) =>
+  window.dispatchEvent(new CustomEvent(WORD, { detail: word }))
+
 // The window is a program, not a page: no browser menu, no reload, no printing.
 export function native() {
   window.addEventListener("contextmenu", (e) => e.preventDefault())

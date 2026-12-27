@@ -142,12 +142,20 @@ impl Model {
 }
 
 // What can be written to a bot after a slash.
-pub(super) fn commands(full: &Value) -> Value {
+pub(super) fn commands(full: &Value, dialogs: &crate::dialogs::Dialogs) -> Value {
     let info = &full["bot_info"];
-    let all: Vec<_> = list(&info["commands"])
-        .iter()
-        .map(|c| json!({"name":c["command"],"about":c["description"]}))
-        .collect();
+    let one =
+        |c: &Value, bot: &str| json!({"name":c["command"],"about":c["description"],"bot":bot});
+    let own = list(&info["commands"]).iter().map(|c| one(c, ""));
+    // In a group every bot has its own list, its name goes after the command.
+    let others = list(&full["bot_commands"]).iter().flat_map(|b| {
+        let bot = dialogs.person(num(&b["bot_user_id"])).unwrap_or_default();
+        let commands = list(&b["commands"]).iter();
+        commands
+            .map(|c| one(c, string(&bot["username"])))
+            .collect::<Vec<_>>()
+    });
+    let all: Vec<_> = own.chain(others).collect();
     json!({"commands":all,"button":string(&info["menu_button"]["text"])})
 }
 

@@ -17,7 +17,7 @@ import { Icon } from "./icons"
 import { Shape } from "./Shapes"
 import { Update } from "./Update"
 import { quietly } from "./native"
-import { stamp } from "./when"
+import { plural, stamp } from "./when"
 import { change, clean, settings } from "./settings"
 
 // Tiny pictures come with the messages, so they are at hand at once.
@@ -177,13 +177,30 @@ const DialogRow = memo(function DialogRow({
           </span>
         </span>
         <span className="row-line last-words">
-          <span dir="auto">
-            {chat.by && <i>{clean(chat.by)}</i>}
-            <span>
-              {chat.thumb > 0 && <Shot chat={chat} />}
-              {words(chat)}
+          {chat.draft && !selected ? (
+            <span dir="auto">
+              <i className="draft">Черновик</i>
+              <span>{chat.draft.text || "Ответ"}</span>
             </span>
-          </span>
+          ) : (
+            <span dir="auto">
+              {chat.by && <i>{clean(chat.by)}</i>}
+              <span>
+                {chat.thumb > 0 && <Shot chat={chat} />}
+                {words(chat)}
+              </span>
+            </span>
+          )}
+          {!!chat.hearts && (
+            <em className="sign" title="Новая реакция">
+              <Icon name="heart" size={13} />
+            </em>
+          )}
+          {!!chat.mentions && (
+            <em className="sign" title="Вас упомянули">
+              <Icon name="at" size={14} />
+            </em>
+          )}
           {chat.unread > 0 || chat.marked ? (
             <Sign row={here}>
               {(name) => (
@@ -217,10 +234,88 @@ function among(all: Dialog[], ids: number[]) {
   const known = new Map(all.map((d) => [d.id, d]))
   return ids.flatMap((id) => known.get(id) ?? [])
 }
-type Top = { chats: Dialog[]; open: () => void } | undefined
+type Top =
+  | {
+      archive?: { chats: Dialog[]; open: () => void }
+      found?: { rows: Found[]; open: (f: Found) => void }
+    }
+  | undefined
 const top = {
   Header: ({ context }: { context?: Top }) =>
-    context ? <ArchiveRow {...context} /> : null,
+    context?.archive ? <ArchiveRow {...context.archive} /> : null,
+  // What the whole Telegram knows under this name.
+  Footer: ({ context }: { context?: Top }) =>
+    context?.found?.rows.length ? (
+      <div className="found">
+        <h4>Найдено в Telegram</h4>
+        {context.found.rows.map((f) => (
+          <button
+            className="dialog-row"
+            key={f.id}
+            onClick={() => context.found!.open(f)}
+          >
+            <Avatar chat={f} />
+            <span className="detail">
+              <span className="row-line">
+                <b dir="auto">
+                  <span>{clean(f.title) || "Без имени"}</span>
+                  <Badge who={f} still size={17} />
+                </b>
+              </span>
+              <span className="row-line last-words">
+                <span dir="auto">
+                  {f.username ? "@" + f.username : ""}
+                  {f.status?.members
+                    ? (f.username ? ", " : "") +
+                      plural(
+                        f.status.members,
+                        "участник",
+                        "участника",
+                        "участников",
+                      )
+                    : ""}
+                </span>
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    ) : null,
+}
+type Found = {
+  id: number
+  title: string
+  avatar: number
+  emoji: string
+  premium: boolean
+  verified: boolean
+  username: string
+  status?: { members?: number }
+}
+// Asks Telegram a little after the last letter.
+function useFound(text: string, known: Dialog[]) {
+  const [found, setFound] = useState<{ text: string; rows: Found[] }>()
+  useEffect(() => {
+    if (text.length < 3) return setFound(undefined)
+    let live = true
+    const timer = setTimeout(
+      () =>
+        quietly<Found[]>({ kind: "find", query: text })
+          .then((rows) => live && setFound({ text, rows }))
+          .catch(() => {}),
+      350,
+    )
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [text])
+  return useMemo(() => {
+    const here = new Set(known.map((d) => d.id))
+    return (found?.text === text ? found.rows : []).filter(
+      (f) => !here.has(f.id),
+    )
+  }, [found, known, text])
 }
 
 export function Sidebar({
@@ -235,6 +330,7 @@ export function Sidebar({
   more,
   stowed,
   folders,
+  person,
   report,
 }: {
   data: View | null
@@ -251,6 +347,8 @@ export function Sidebar({
   stowed: () => void
   // Opens the settings of a folder.
   folders: (id: number) => void
+  // Opens somebody who is not in the list.
+  person: (id: number) => void
   report: (text: string) => void
 }) {
   const [query, setQuery] = useState("")
@@ -278,6 +376,7 @@ export function Sidebar({
             : (all?.filter((d) => !d.archived && !d.apart) ?? []),
     [all, put, text, inside, chats],
   )
+  const found = useFound(text, list)
   // The rows get functions that never change, the newest ones stand behind them.
   const now = useRef({ open, menu: context, peek, tab })
   now.current = { open, menu: context, peek, tab }
@@ -397,9 +496,11 @@ export function Sidebar({
         <Virtuoso
           data={list}
           context={
-            text || inside || folder || !(put.length || data?.stowed)
-              ? undefined
-              : { chats: put, open: () => turn(true) }
+            text
+              ? { found: { rows: found, open: (f) => person(f.id) } }
+              : inside || folder || !(put.length || data?.stowed)
+                ? undefined
+                : { archive: { chats: put, open: () => turn(true) } }
           }
           components={top}
           computeItemKey={(_, d) => d.id}
@@ -428,7 +529,7 @@ export function Sidebar({
           )}
         />
       </div>
-      {(!list.length || data?.failed) && (
+      {((!list.length && !(text && found.length)) || data?.failed) && (
         <small className="hint">
           {data?.failed && !inside ? (
             <button onClick={more}>Не загрузилось. Повторить</button>

@@ -23,6 +23,10 @@ const GET: &[&str] = &[
     "getPhoneNumberInfo",
     "getChatFolder",
     "getRecommendedChatFolders",
+    "searchHashtags",
+    "getChatInviteLinks",
+    "getChatJoinRequests",
+    "searchEmojis",
 ];
 const SET: &[&str] = &[
     "setUserPrivacySettingRules",
@@ -61,6 +65,22 @@ const SET: &[&str] = &[
     "reorderChatFolders",
     "addChatToList",
     "readChatList",
+    "readAllChatMentions",
+    "readAllChatReactions",
+    "addChatMembers",
+    "setChatMemberStatus",
+    "setChatMemberTag",
+    "banChatMember",
+    "setChatPermissions",
+    "setChatSlowModeDelay",
+    "createChatInviteLink",
+    "revokeChatInviteLink",
+    "replacePrimaryChatInviteLink",
+    "processChatJoinRequest",
+    "toggleSupergroupJoinByRequest",
+    "toggleSupergroupIsAllHistoryAvailable",
+    "setChatMessageAutoDeleteTime",
+    "setChatAvailableReactions",
 ];
 fn named(list: &[&str], name: &str, mut args: Value) -> Option<Value> {
     if !list.contains(&name) || !args.is_object() {
@@ -224,7 +244,8 @@ impl Model {
             0
         };
         Some(
-            json!({"info":r.info,"story":big && r.story,"stories":big && r.stories,"owner":r.owner,"boost":big && !r.direct,
+            json!({"info":r.info,"restrict":r.restrict,"invite":r.invite,"promote":r.promote,"permissions":d.permissions,"ttl":d.ttl,
+            "slow":num(&full["slow_mode_delay"]),"old":full["is_all_history_available"] == true,"story":big && r.story,"stories":big && r.stories,"owner":r.owner,"boost":big && !r.direct,
             "group":big.then_some(d.peer),"poll":self.dialogs.writable(chat) && !r.direct && (d.kind != "user" || d.saved || self.dialogs.status(chat).kind == "bot"),
             "discussion":num(&full["linked_chat_id"]),"direct":direct,"export":!d.protected && d.ttl == 0,
             "stats":full["can_get_statistics"] == true,"protected":d.protected,"sign":r.sign,"clear":d.erase.0 || d.erase.1,"revoke":d.erase.1,
@@ -244,7 +265,7 @@ impl Model {
             Step::Posts => list(&v["messages"])
                 .iter()
                 .filter(|m| m.is_object())
-                .map(|m| json!({"id":m["id"],"date":m["date"],"text":body(&m["content"])}))
+                .map(|m| json!({"id":m["id"],"date":m["date"],"text":body(&m["content"]),"out":m["is_outgoing"],"sender":self.dialogs.name(&m["sender_id"])}))
                 .collect(),
             Step::Replies => self.replies.values().cloned().collect(),
             Step::Albums => list(&v["albums"])

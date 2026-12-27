@@ -68,6 +68,46 @@ pub enum Inspect {
         chat: i64,
         from: i64,
     },
+    // Who is in a chat. See groups.rs.
+    Members {
+        chat: i64,
+        list: String,
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        offset: i64,
+    },
+    // What was done in a chat lately, for its administrators.
+    Events {
+        chat: i64,
+        from: String,
+    },
+    // Where a link leads. See links.rs.
+    Follow {
+        url: String,
+    },
+    // What a link in an unfinished message will show.
+    Preload {
+        text: String,
+    },
+    // Chats and people anywhere in Telegram.
+    Find {
+        query: String,
+    },
+    // Members of a chat who can be named in it.
+    Mention {
+        chat: i64,
+        query: String,
+    },
+    // The oldest message where the user is named, or with a new reaction.
+    Unseen {
+        chat: i64,
+        hearts: bool,
+    },
+    // The messages of a chat that wait for their time.
+    Waiting {
+        chat: i64,
+    },
     // One of the listed methods with its own fields, see manage.rs.
     Get {
         name: String,
@@ -216,6 +256,18 @@ pub(super) enum Step {
     Read,
     // The chat and the messages that have already come.
     Peek(i64, Vec<Value>),
+    Waiting(i64),
+    // The list of members and the search in it.
+    Crowd(String, String),
+    Events,
+    Follow,
+    // What is written beforehand for the chat behind a link.
+    Behind(Value),
+    Invite(String),
+    Preload,
+    Find(String, Vec<Value>),
+    Mention,
+    Unseen,
     Plain,
     Tools(i64),
     Replies,
@@ -476,6 +528,10 @@ impl Model {
             Inspect::Peek { chat, from } if from >= 0 && self.dialogs.items.contains_key(&chat) => {
                 pins::history(chat, from, vec![])
             }
+            Inspect::Waiting { chat } if self.dialogs.items.contains_key(&chat) => Query::Ask(
+                json!({"@type":"getChatScheduledMessages","chat_id":chat}),
+                Step::Waiting(chat),
+            ),
             Inspect::Custom { id } if id.parse::<i64>().ok()? != 0 => Query::Ask(
                 json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[id]}),
                 Step::Custom,
@@ -507,6 +563,14 @@ impl Model {
             | Inspect::Ledger { .. }
             | Inspect::Checkout { .. }
             | Inspect::Pay { .. }) => return self.stars_query(request),
+            request @ (Inspect::Members { .. } | Inspect::Events { .. }) => {
+                return self.crowd_query(request)
+            }
+            request @ (Inspect::Follow { .. }
+            | Inspect::Preload { .. }
+            | Inspect::Find { .. }
+            | Inspect::Mention { .. }
+            | Inspect::Unseen { .. }) => return self.link_query(request),
             other => return self.people_query(other),
         })
     }
@@ -521,7 +585,7 @@ impl Model {
                 ))
             }
             Step::Card(id) => ready(self.dialogs.profile(id, v)?),
-            Step::Commands => ready(bots::commands(v)),
+            Step::Commands => ready(bots::commands(v, &self.dialogs)),
             Step::Callback if kind(v) == "callbackQueryAnswer" => {
                 ready(json!({"text":v["text"],"alert":v["show_alert"],"url":v["url"]}))
             }
@@ -547,6 +611,7 @@ impl Model {
                 _ => return None,
             }),
             Step::Peek(chat, rows) => self.peeked(chat, rows, v),
+            Step::Waiting(chat) => self.waiting(chat, v),
             Step::Custom if kind(v) == "stickers" => {
                 let s = &v["stickers"][0];
                 self.sticker(s)?;
@@ -588,6 +653,14 @@ impl Model {
             | Step::Live { .. }
             | Step::Posts
             | Step::Forwards) => self.managed(step, v),
+            step @ (Step::Crowd(..) | Step::Events) => self.crowd_result(step, v),
+            step @ (Step::Follow
+            | Step::Behind(_)
+            | Step::Invite(_)
+            | Step::Preload
+            | Step::Find(..)
+            | Step::Mention
+            | Step::Unseen) => self.link_result(step, v),
             step @ (Step::Market
             | Step::Offers(_)
             | Step::Ledger
@@ -749,21 +822,13 @@ impl Model {
         answer: Option<i64>,
         content: Value,
         reply: Reply,
-        mut send: impl FnMut(Value),
+        send: impl FnMut(Value),
     ) {
-        // Subscribers write to a channel in one chat, an answer goes to one of them.
-        let topic = answer.and_then(|id| Some(self.thread.rows.get(&id)?.topic.clone()));
-        let topic = topic.filter(|_| self.dialogs.rights(chat).direct);
-        if topic.is_none() && self.dialogs.rights(chat).direct {
-            let _ = reply.send(Err("topic"));
-            return;
-        }
-        self.serial += 1;
-        self.pending.insert(self.serial, reply);
-        send(
-            json!({"@type":"sendMessage","chat_id":chat,"topic_id":topic,"@extra":{"send":self.serial},
-            "reply_to":answer.map(|id|json!({"@type":"inputMessageReplyToMessage","message_id":id})),
-            "input_message_content":content}),
-        );
+        let post = sending::Post {
+            chat,
+            answer,
+            ..Default::default()
+        };
+        self.post(post, vec![vec![content]], reply, send)
     }
 }

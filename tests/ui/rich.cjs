@@ -13,7 +13,7 @@ const rich = () => [
 ]
 const wave = Buffer.from(Array.from({ length: 63 }, (_, i) => i * 4)).toString("base64")
 const by = (list) => [...list].sort((a, b) => a.offset - b.offset || b.length - a.length)
-const last = (p) => p.evaluate(() => window.calls.filter((c) => !["open", "fetch"].includes(c.kind)).at(-1))
+const last = (p) => p.evaluate(() => window.calls.filter((c) => !["open", "fetch", "draft"].includes(c.kind)).at(-1))
 const invoked = (p, name) => p.evaluate((n) => window.invoked.filter(([c]) => c === n).map(([, o]) => o), name)
 const bubble = (p, n) => p.locator(`.bubble[data-mid="${n}"]`)
 const sheet = (p) => p.locator("dialog[open]").last()
@@ -240,7 +240,7 @@ const scenarios = {
     const clipboard = () => p.evaluate(() => navigator.clipboard.readText())
     assert.equal(await p.getByText("•••").count(), 0)
     await right(p, bubble(p, 1), { x: 14, y: 12 })
-    assert.deepEqual(await rows(p), ["Ответить", "Изменить", "Копировать текст", "Переслать", "Закрепить", "Удалить"])
+    assert.deepEqual(await rows(p), ["Ответить", "Изменить", "Копировать текст", "Переслать", "Закрепить", "Выбрать", "Удалить"])
     await pick(p, "Копировать текст")
     await p.waitForFunction((t) => navigator.clipboard.readText().then((x) => x === t), text)
     await right(p, bubble(p, 1).locator("a"))
@@ -267,14 +267,296 @@ const scenarios = {
     await right(p, bubble(p, 1), { x: 14, y: 12 })
     await pick(p, "Переслать")
     assert.equal(await p.locator(".people button").first().innerText(), "Избранное")
+    // Several chats at once, with own words, without the name of the author.
     await p.locator(".people button", { hasText: "Иван" }).click()
-    assert.deepEqual((await last(p)).action, { kind: "forward", target: 2 })
+    await p.locator(".people button", { hasText: "Избранное" }).click()
+    await sheet(p).getByRole("button", { name: "Без имени автора" }).click()
+    await sheet(p).getByLabel("Добавить слова").fill("Смотри")
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/share.png" })
+    await sheet(p).getByRole("button", { name: "Переслать · 2" }).click()
+    await p.locator(".share").waitFor({ state: "detached" })
+    const sent = await p.evaluate(() => window.calls.filter((c) => c.kind === "many"))
+    assert.deepEqual(sent.map((c) => [c.chat, c.ids, c.action]), [2, 7].map((target) => [1, [1], { kind: "forward", target, text: "Смотри", copy: true, bare: false, how: undefined }]))
+    await p.getByText("Переслано в 2 чата.").waitFor()
     await right(p, bubble(p, 1), { x: 14, y: 12 })
     await pick(p, "Удалить")
     await sheet(p).getByText("Удалить и у собеседника (Тест)").click()
     await sheet(p).getByRole("button", { name: "Удалить", exact: true }).click()
     assert.deepEqual((await last(p)).action, { kind: "delete", revoke: true })
     await bubble(p, 1).waitFor({ state: "detached" })
+  },
+  async "several messages are chosen, copied, forwarded and deleted"(p) {
+    await right(p, bubble(p, 1), { x: 14, y: 12 })
+    await pick(p, "Выбрать")
+    const bar = p.locator(".pick-bar")
+    await bar.getByText("1 сообщение").waitFor()
+    // A press on a message only chooses it: the photo does not open.
+    await bubble(p, 4).click()
+    await bar.getByText("2 сообщения").waitFor()
+    assert.equal((await invoked(p, "viewer")).length, 0)
+    // With Shift everything up to the pressed one.
+    await bubble(p, 6).click({ modifiers: ["Shift"] })
+    const chosen = await p.locator('.entry[aria-selected="true"]').count()
+    assert.ok(chosen >= 4, String(chosen))
+    if (process.env.SHOTS) await p.waitForTimeout(300)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/pick.png" })
+    await p.keyboard.press("Escape")
+    await bar.waitFor({ state: "detached" })
+    await composer(p).waitFor()
+    // The words of several people are copied with their names.
+    await right(p, bubble(p, 1), { x: 14, y: 12 })
+    await pick(p, "Выбрать")
+    await bubble(p, 3).click()
+    await p.context().grantPermissions(["clipboard-read", "clipboard-write"])
+    await bar.getByLabel("Копировать текст").click()
+    await bar.waitFor({ state: "detached" })
+    const copied = await p.evaluate(() => navigator.clipboard.readText())
+    assert.match(copied, /^.+, \[.+\]\nПривет/)
+    await right(p, bubble(p, 1), { x: 14, y: 12 })
+    await pick(p, "Выбрать")
+    await bubble(p, 3).click()
+    await bar.getByLabel("Удалить").click()
+    await sheet(p).getByText("Удалить и у собеседника (Тест)").click()
+    await sheet(p).getByRole("button", { name: "Удалить", exact: true }).click()
+    await bubble(p, 1).waitFor({ state: "detached" })
+    assert.deepEqual(await p.evaluate(() => window.calls.findLast((c) => c.kind === "many")), { kind: "many", chat: 1, ids: [1, 3], action: { kind: "delete", revoke: true } })
+    await composer(p).waitFor()
+  },
+  async "photos of one post lie side by side"(_, open) {
+    const shot = (id, w, h, more) => message(id, "Фото", [], { plain: false, album: "77", attachment: file("photo", id % 2 ? "photo1.jpg" : "photo2.jpg", { width: w, height: h, ready: true }), ...more })
+    const { page: p, errors } = await open([
+      message(1, "Смотри, что привезли"),
+      shot(2, 1200, 800), shot(3, 800, 1200), shot(4, 1600, 900), shot(5, 1000, 1000), shot(6, 900, 1300, { caption: "Пять фото из отпуска" }),
+      message(9, "Красота!", [], { out: true }),
+      ...["Смета.xlsx", "Договор.pdf"].map((name, i) => message(20 + i, "Файл", [], { plain: false, album: "78", attachment: file("file", name, { ready: true }), caption: i ? "Оба файла" : null })),
+    ])
+    const album = p.locator(".album")
+    await album.waitFor()
+    assert.equal(await p.locator(".entry .bubble").count(), 4)
+    assert.equal(await album.locator(".picture").count(), 5)
+    // The tiles do not overlap and fill the frame.
+    const frame = await album.boundingBox()
+    const tiles = await album.locator(".picture").evaluateAll((l) => l.map((x) => x.getBoundingClientRect().toJSON()))
+    const area = tiles.reduce((s, t) => s + t.width * t.height, 0)
+    assert.ok(area / (frame.width * frame.height) > 0.95, String(area / (frame.width * frame.height)))
+    // The words belong to the whole post, the menu to the pressed photo.
+    await p.getByText("Пять фото из отпуска").waitFor()
+    await right(p, album.locator(".picture").nth(1))
+    await pick(p, "Выбрать")
+    await p.locator(".pick-bar").getByText("5 сообщений").waitFor()
+    await p.keyboard.press("Escape")
+    assert.equal(await p.locator(".album-files .document").count(), 2)
+    if (process.env.SHOTS) await p.waitForTimeout(300)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/album.png" })
+    assert.deepEqual(errors, [])
+  },
+  async "several files go in one post, without a sound or later"(p) {
+    const paste = (names) => p.evaluate(async (names) => {
+      const c = document.createElement("canvas")
+      c.width = 300
+      c.height = 200
+      c.getContext("2d").fillRect(0, 0, 300, 200)
+      const blob = await new Promise((f) => c.toBlob(f, "image/png"))
+      const data = new DataTransfer()
+      for (const n of names) data.items.add(new File([blob], n, { type: n.endsWith(".pdf") ? "application/pdf" : "image/png" }))
+      window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+    }, names)
+    await paste(["a.png", "b.png"])
+    const box = p.locator("dialog.attached")
+    await box.getByText("Отправить 2 фото").waitFor()
+    // More of them while the window is open.
+    await paste(["c.pdf"])
+    await box.getByText("Отправить 3 файла").waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/attach.png" })
+    await box.getByLabel("Убрать b.png").click()
+    assert.equal((await p.evaluate(() => window.calls.findLast((c) => c.kind === "discard"))).token, "t2")
+    await box.getByRole("button", { name: "Без сжатия" }).click()
+    await box.getByRole("button", { name: "По отдельности" }).click()
+    await box.getByLabel("Подпись").fill("Бумаги")
+    await box.getByRole("button", { name: "Отправить", exact: true }).click({ button: "right" })
+    await pick(p, "Без звука")
+    await box.waitFor({ state: "detached" })
+    const sent = await p.evaluate(() => window.calls.findLast((c) => c.kind === "send"))
+    assert.deepEqual([sent.attachments, sent.raw, sent.apart, sent.text, sent.how], [["t1", "t3"], true, true, "Бумаги", { silent: true }])
+    // Later: the usual moments, or any other.
+    await composer(p).fill("С днём рождения!")
+    await p.getByRole("button", { name: "Отправить", exact: true }).click({ button: "right" })
+    await pick(p, "Отправить позже")
+    const when = p.locator("dialog.when")
+    await when.getByRole("button", { name: "Завтра в 9:00" }).click()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/when.png" })
+    await when.getByRole("button", { name: "Отправить завтра в 09:00" }).click()
+    await p.waitForFunction(() => window.calls.findLast((c) => c.kind === "send")?.how?.at)
+    const at = new Date((await p.evaluate(() => window.calls.findLast((c) => c.kind === "send").how.at)) * 1000)
+    assert.deepEqual([at.getHours(), at.getMinutes(), Math.round((at - Date.now()) / 864e5) <= 2], [9, 0, true])
+    await p.getByText("Сообщение ждёт своего времени.").waitFor()
+    // What waits has its own window.
+    await p.evaluate(() => {
+      const at = Math.floor(Date.now() / 1000) + 7200
+      window.told = { waiting: [{ at, message: { ...window.blank, id: 501, text: "Не забудь паспорт", out: true, entities: [] } }] }
+      dialogs[0].scheduled = true
+      bump()
+    })
+    await p.getByLabel("Отложенные сообщения").click()
+    await p.locator("dialog.peek .bubble", { hasText: "Не забудь паспорт" }).click({ button: "right" })
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/waiting.png" })
+    await pick(p, "Отправить сейчас")
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "planned"))
+    assert.deepEqual(await p.evaluate(() => window.calls.findLast((c) => c.kind === "planned")), { kind: "planned", chat: 1, id: 501, action: { kind: "now" } })
+  },
+  async "an unfinished message is the same on all devices"(p) {
+    // It came from the phone.
+    await p.evaluate(() => {
+      dialogs[0].draft = { text: "Начал на телефоне", entities: [], answer: 0, date: 1 }
+      dialogs[1].draft = { text: "Позвони мне", entities: [], answer: 0, date: 1 }
+      bump()
+    })
+    await p.waitForFunction(() => document.querySelector(".composer textarea").value === "Начал на телефоне")
+    await p.locator(".dialog-row", { hasText: "Черновик" }).getByText("Позвони мне").waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/draft.png" })
+    await composer(p).fill("Начал на телефоне, дописал здесь")
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "draft"), null, { timeout: 4000 })
+    assert.equal((await p.evaluate(() => window.calls.findLast((c) => c.kind === "draft"))).text, "Начал на телефоне, дописал здесь")
+    // What is written here is not lost when something else comes from there.
+    await composer(p).fill("Важное")
+    await p.evaluate(() => {
+      dialogs[0].draft = { text: "Другое", entities: [], answer: 0, date: 2 }
+      bump()
+    })
+    await p.waitForTimeout(150)
+    assert.equal(await composer(p).inputValue(), "Важное")
+    // Leaving the chat saves it at once.
+    await p.locator(".dialog-row", { hasText: "Иван" }).click()
+    await p.waitForFunction(() => window.calls.findLast((c) => c.kind === "draft")?.text === "Важное")
+  },
+  async "names, tags and emoji are offered while writing"(p) {
+    await p.evaluate(() => {
+      dialogs[0].kind = "group"
+      window.told = { mention: (r) => [{ id: 31, title: "Аня", username: "anya", avatar: 501, emoji: "", premium: false }, { id: 32, title: "Пётр Без Имени", username: "", avatar: 0, emoji: "", premium: false }].filter((x) => x.title.toLowerCase().startsWith(r.query.toLowerCase())), commands: { commands: [{ name: "start", about: "Начать", bot: "games_bot" }], button: "" } }
+      window.got.searchEmojis = { emoji_keywords: [{ emoji: "🐱", keyword: "кот" }, { emoji: "😺", keyword: "кот" }] }
+      bump()
+    })
+    const box = composer(p)
+    await box.click()
+    await p.keyboard.type("Hi @")
+    const list = p.locator(".suggest")
+    await list.getByText("Пётр").waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/suggest.png" })
+    await p.keyboard.press("ArrowDown")
+    await p.keyboard.press("Enter")
+    await list.waitFor({ state: "detached" })
+    // Somebody without a public name is named by a link to him.
+    assert.equal(await box.inputValue(), "Hi Пётр Без Имени ")
+    await p.keyboard.type("@")
+    await list.getByText("Аня").waitFor()
+    await p.keyboard.press("Tab")
+    assert.equal(await box.inputValue(), "Hi Пётр Без Имени @anya ")
+    await p.keyboard.type(":ko")
+    await list.getByText("🐱").waitFor()
+    await p.keyboard.press("Enter")
+    await p.keyboard.press("Enter")
+    const sent = await p.evaluate(() => window.calls.findLast((c) => c.kind === "send"))
+    assert.equal(sent.text, "Hi Пётр Без Имени @anya 🐱 ")
+    assert.deepEqual(sent.entities, [{ offset: 3, length: 14, type: { "@type": "textEntityTypeMentionName", user_id: 32 } }])
+    await p.keyboard.type("/st")
+    await list.getByText("Начать").waitFor()
+    await p.keyboard.press("Enter")
+    assert.equal(await box.inputValue(), "/start@games_bot ")
+    // A mention and a new reaction are one press away.
+    await p.evaluate(() => {
+      Object.assign(dialogs[0], { mentions: 2, hearts: 1 })
+      window.told.unseen = (r) => (r.hearts ? 1 : 3)
+      bump()
+    })
+    await p.getByLabel("К упоминанию").click()
+    await p.locator(".entry.matched", { has: bubble(p, 3) }).waitFor()
+    await p.getByLabel("К новой реакции").click({ button: "right" })
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "readAllChatReactions"))
+  },
+  async "links of Telegram open here, others show what is behind them"(p) {
+    await p.evaluate(() => {
+      const link = { url: "https://example.com/news", site: "Example", title: "Заголовок статьи", text: "Короткое описание того, что написано на странице.", large: false, above: false, video: false, duration: 0, photo: null }
+      state.newer = false
+      window.told = {
+        preload: link,
+        follow: (r) => (r.url.includes("+") ? { kind: "invite", link: r.url, title: "Клуб походников", text: "Ходим по выходным", members: 128, channel: false, request: true, paid: false, photo: null, people: [{ id: 31, title: "Аня", avatar: 501 }] } : r.url.includes("ivan") ? { kind: "user", user: 2 } : { kind: "message", chat: 1, id: 3 }),
+        posts: [{ id: 700, text: "Старое сообщение, которого нет на экране", sender: "Аня", out: false }],
+      }
+      window.said = (m) => { window.chats[1].push({ ...window.blank, date: Math.floor(Date.now() / 1000), ...m }); bump() }
+      window.said({ id: 41, text: "Читай https://example.com/news", entities: [{ "@type": "textEntity", offset: 6, length: 24, type: { "@type": "textEntityTypeUrl" } }], link })
+      window.said({ id: 42, text: "Заходи: https://t.me/+abc и спроси @ivan", entities: [{ "@type": "textEntity", offset: 8, length: 17, type: { "@type": "textEntityTypeUrl" } }, { "@type": "textEntity", offset: 35, length: 5, type: { "@type": "textEntityTypeMention" } }] })
+      window.said({ id: 43, text: "Да, именно так", reply: 700, quote: "", entities: [] })
+      window.said({ id: 44, text: "Вот про это", reply: 700, quote: "которого нет", entities: [] })
+    })
+    const card = bubble(p, 41).locator(".link-card")
+    await card.getByText("Заголовок статьи").waitFor()
+    // An answered message that is not loaded is shown all the same.
+    await bubble(p, 43).getByText("Старое сообщение").waitFor()
+    await bubble(p, 44).getByText("которого нет", { exact: true }).waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/links.png" })
+    await bubble(p, 42).locator("a").click()
+    const enter = p.locator("dialog.enter")
+    await enter.getByText("Клуб походников").waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/enter.png" })
+    await enter.getByRole("button", { name: "Подать заявку" }).click()
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "join" && c.link === "https://t.me/+abc"))
+    await bubble(p, 42).getByText("@ivan").click()
+    await p.locator("dialog.profile").waitFor()
+    await p.keyboard.press("Escape")
+    // The preview of the own link can be left out.
+    await composer(p).fill("example.com/news")
+    await p.getByLabel("Без предпросмотра ссылки").click()
+    await p.keyboard.press("Enter")
+    await composer(p).press("Enter")
+    await p.waitForFunction(() => window.calls.findLast((c) => c.kind === "send")?.plain === true)
+    // Only a part of a message is answered.
+    await p.evaluate(() => {
+      const words = document.querySelector('.bubble[data-mid="1"] .rich')
+      const range = document.createRange()
+      range.selectNodeContents(words.querySelector("strong"))
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+    })
+    await bubble(p, 1).locator("strong").click({ button: "right" })
+    await pick(p, "Ответить на цитату")
+    await p.locator(".context-line", { hasText: "Ответ на цитату" }).getByText("Привет", { exact: true }).waitFor()
+    await composer(p).fill("И тебе")
+    await composer(p).press("Enter")
+    const sent = await p.evaluate(() => window.calls.findLast((c) => c.kind === "send"))
+    assert.deepEqual([sent.answer, sent.quote.text, sent.quote.position, sent.quote.entities.length], [1, "Привет", 0, 1])
+  },
+  async "people of the whole Telegram are found, groups and channels are made"(p) {
+    await p.evaluate(() => {
+      window.told = { find: [{ id: 2, title: "Иван", username: "" }, { id: 90, title: "Иванна Чужая", avatar: 501, emoji: "", premium: false, verified: false, username: "ivanna", status: { kind: "offline", at: 1 } }, { id: -91, title: "Иваново сегодня", avatar: 0, emoji: "", premium: false, verified: true, username: "ivanovo", status: { kind: "channel", members: 5200 } }] }
+    })
+    const search = p.getByLabel("Поиск по чатам")
+    await search.fill("Иван")
+    const found = p.locator(".found")
+    await found.getByText("Иваново сегодня").waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/found.png" })
+    // Those who are in the list already are not repeated.
+    assert.equal(await found.locator(".dialog-row").count(), 2)
+    await found.getByText("Иваново сегодня").click()
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "visit" && c.chat === -91))
+    await search.fill("")
+    await p.getByLabel("Меню", { exact: true }).click()
+    await p.getByText("Создать группу").click()
+    const people = p.locator("dialog.share")
+    await people.locator(".people button").first().click()
+    await people.getByRole("button", { name: "Дальше · 1" }).click()
+    const made = p.locator("dialog.new-chat")
+    await made.getByLabel("Название").fill("Поход")
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/group.png" })
+    await made.getByRole("button", { name: "Создать", exact: true }).click()
+    await made.waitFor({ state: "detached" })
+    const group = await p.evaluate(() => window.calls.findLast((c) => c.kind === "create"))
+    assert.deepEqual([group.title, group.channel, group.users.length], ["Поход", false, 1])
+    await p.getByLabel("Меню", { exact: true }).click()
+    await p.getByText("Создать канал").click()
+    await made.getByLabel("Название").fill("Заметки")
+    await made.getByLabel("Описание").fill("Обо всём")
+    await made.getByRole("button", { name: "Создать", exact: true }).click()
+    await p.waitForFunction(() => window.calls.findLast((c) => c.kind === "create")?.channel)
   },
   async "deleted messages stay, with their own menu"(p) {
     const gone = bubble(p, 8)
@@ -285,7 +567,7 @@ const scenarios = {
     await gone.locator(".wave").waitFor()
     await right(p, gone, { x: 60, y: 8 })
     // Telegram knows nothing about it any more, so nothing may be asked.
-    assert.deepEqual(await rows(p), ["Сохранить как…", "Убрать с компьютера"])
+    assert.deepEqual(await rows(p), ["Сохранить как…", "Выбрать", "Убрать с компьютера"])
     await pick(p, "Сохранить как…")
     assert.equal((await invoked(p, "save_attachment")).length, 1)
     assert.equal((await invoked(p, "inspect")).filter((o) => o.request.id === 8).length, 0)
@@ -1144,7 +1426,7 @@ const scenarios = {
     await p.keyboard.press("Enter")
     await p.locator(".attached-photo").waitFor({ state: "detached" })
     const sent = await p.evaluate(() => window.calls.findLast((c) => c.kind === "send"))
-    assert.deepEqual([sent.text, sent.attachment], ["Закат", "t"])
+    assert.deepEqual([sent.text, sent.attachments], ["Закат", ["t2"]])
     assert.equal(await composer(p).inputValue(), "")
     // The next message can be written at once. Latin, because only that is typed here with
     // real presses of keys.

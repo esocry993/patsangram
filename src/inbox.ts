@@ -2,6 +2,7 @@ import type { Paint } from "./Backdrop"
 import type { Entity } from "./format"
 import { invoke } from "@tauri-apps/api/core"
 import { useEffect, useState } from "react"
+import { group, type Row } from "./rows"
 import type { Presence } from "./when"
 
 export interface Dialog {
@@ -38,7 +39,29 @@ export interface Dialog {
   archived: boolean
   // Known only from a folder so far.
   apart?: boolean
+  // Messages wait there for their time.
+  scheduled?: boolean
+  // Unread messages that name the user, and new reactions to own ones.
+  mentions?: number
+  hearts?: number
+  // The unfinished message that all devices share.
+  draft?: { text: string; entities: Entity[]; answer: number; date: number }
 }
+// What stands behind a link of a message. See links.rs.
+export type Link = {
+  url: string
+  site: string
+  title: string
+  text: string
+  large: boolean
+  above: boolean
+  video: boolean
+  duration: number
+  photo: import("./Media").Attachment | null
+}
+// How a message goes out. -1 means when the other side comes online.
+export type How = { silent?: boolean; at?: number }
+export type Quote = { text: string; entities: Entity[]; position: number }
 export type Folder = {
   id: number
   name: { text: string; entities: Entity[] }
@@ -86,6 +109,9 @@ export interface Message {
   call: Past | null
   gift: Present | null
   poll: Poll | null
+  link?: Link
+  // The part of the other message that is answered.
+  quote?: string
   // What a bot offers to press under its message.
   buttons?: Button[][]
   text: string
@@ -342,9 +368,53 @@ type Command =
       chat: number
       text: string
       answer?: number
-      attachment?: string
+      quote?: Quote
+      // Staged files in their order.
+      attachments?: string[]
+      // Without compression; every file in its own message; without a link preview.
+      raw?: boolean
+      apart?: boolean
+      plain?: boolean
+      how?: How
     }
-  | { kind: "discard"; chat: number }
+  | {
+      kind: "many"
+      chat: number
+      ids: number[]
+      action:
+        | { kind: "delete"; revoke: boolean }
+        | {
+            kind: "forward"
+            target: number
+            text?: string
+            copy?: boolean
+            bare?: boolean
+            how?: How
+          }
+    }
+  // A message that waits for its time.
+  | {
+      kind: "planned"
+      chat: number
+      id: number
+      action: { kind: "now" | "delete" } | { kind: "at"; at: number }
+    }
+  | {
+      kind: "draft"
+      chat: number
+      text: string
+      entities: Entity[]
+      answer?: number
+    }
+  | {
+      kind: "create"
+      title: string
+      about: string
+      channel: boolean
+      users: number[]
+    }
+  | { kind: "join"; link: string }
+  | { kind: "discard"; chat: number; token?: string }
   | { kind: "seen"; chat: number; ids: number[] }
   | { kind: "sponsor"; chat: number; id: number }
 
@@ -365,6 +435,7 @@ const reasons: Record<string, string> = {
   sold: "Этот подарок уже раскупили.",
   price: "Цена выросла, подарок не куплен. Список обновлён.",
   invalid: "Действие сейчас недоступно.",
+  requested: "Заявка отправлена. Администраторы её рассмотрят.",
 }
 export const explain = (e: unknown) =>
   reasons[String(e)] ?? "Telegram не подтвердил действие. Проверьте соединение."
@@ -393,26 +464,34 @@ export function keep<T extends { id: number }>(old: T[], next: T[]): T[] {
     : list
 }
 
-export type View = Inbox & { first: number }
+// Photos of one post are one row.
+export type View = Inbox & { first: number; rows: Row[] }
 // The list grows upwards, so its first index has to move back with every older page.
 export function merge(old: View | null, next: Inbox): View {
-  const { messages } = next
+  const here = old?.active === next.active
+  const messages = here ? keep(old!.messages, next.messages) : next.messages
+  const rows =
+    here && messages === old!.messages
+      ? old!.rows
+      : group(messages, here ? old!.rows : [])
   let first = 1_000_000
   if (
     old?.active === next.active &&
     old.anchor === next.anchor &&
     old.messages.length
   ) {
-    const added = messages.findIndex((m) => m.id === old.messages[0].id)
+    const top = old.messages[0].id
+    const added = rows.findIndex((r) => r.some((m) => m.id === top))
     first = old.first - Math.max(0, added)
   }
-  if (!old) return { ...next, first }
+  if (!old) return { ...next, first, rows }
   return {
     ...next,
     first,
     dialogs: keep(old.dialogs, next.dialogs),
     current: same(old.current, next.current) ? old.current : next.current,
-    messages: keep(old.messages, messages),
+    messages,
+    rows,
     folders: same(old.folders, next.folders) ? old.folders : next.folders,
     ads: keep(old.ads, next.ads),
     pins: keep(old.pins, next.pins),

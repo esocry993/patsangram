@@ -746,7 +746,8 @@ input[type="search"]::-webkit-search-cancel-button {
 .bubble.framed:not(.only) {
   padding: 0;
 }
-.bubble.framed:not(.only) > :not(.picture, .quick-reply, .author, .lost) {
+.bubble.framed:not(.only)
+  > :not(.picture, .album, .quick-reply, .author, .lost) {
   margin-inline: 11px;
 }
 .bubble.framed:not(.only) > .rich {
@@ -760,7 +761,9 @@ input[type="search"]::-webkit-search-cancel-button {
 .bubble.framed:not(.only) > .quoted {
   width: calc(100% - 22px);
 }
-.bubble.framed:not(.only) > :is(.name, .forwarded, .quoted) + .picture {
+.bubble.framed:not(.only)
+  > :is(.name, .forwarded, .quoted)
+  + :is(.picture, .album) {
   margin-top: 6px;
 }
 .bubble.framed:not(.only) > .reaction-row {
@@ -1172,26 +1175,26 @@ input[type="search"]::-webkit-search-cancel-button {
   background: #0008 center / cover;
 }
 /* A caption goes on below it, a name stands above. */
-.framed:not(.only):has(> :is(.rich, .reaction-row)) > .picture {
+.framed:not(.only):has(> :is(.rich, .reaction-row)) > :is(.picture, .album) {
   border-bottom-right-radius: 0;
   border-bottom-left-radius: 0;
 }
-[data-tail] .framed.last:not(.only) > .picture {
+[data-tail] .framed.last:not(.only) > :is(.picture, .album) {
   border-bottom-left-radius: 0;
 }
-[data-tail] .framed.out.last:not(.only) > .picture {
+[data-tail] .framed.out.last:not(.only) > :is(.picture, .album) {
   border-bottom-right-radius: 0;
 }
 [data-tail]
   .framed.out.last:not(.only):not(:has(> :is(.rich, .reaction-row)))
-  > .picture {
+  > :is(.picture, .album) {
   border-bottom-left-radius: var(--radius);
 }
-.framed:not(.only) > :is(.name, .forwarded, .quoted) + .picture {
+.framed:not(.only) > :is(.name, .forwarded, .quoted) + :is(.picture, .album) {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
-.only .picture {
+.only > :is(.picture, .album) {
   border-radius: var(--radius);
 }
 .picture > :is(img, video) {

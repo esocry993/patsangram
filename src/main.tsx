@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client"
 import "./style.css"
 import "./chat.css"
+import "./parts.css"
 import "./glass.css"
 import { App } from "./App"
 import { Frame } from "./Frame"

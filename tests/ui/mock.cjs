@@ -202,7 +202,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (cmd === "update_ready") return !!window.updated
           if (cmd === "update") return window.stuck ? Promise.reject() : new Promise(() => {})
           if (cmd === "signals") return new Promise((f) => (window.signal = f))
-          if (cmd === "paste_file") return { token: "t", name: o.name, size: o.data.length, format: "photo" }
+          if (cmd === "paste_file") return { token: "t" + (window.pasted = (window.pasted ?? 0) + 1), name: o.name, size: o.data.length, format: o.name.endsWith(".pdf") ? "file" : "photo" }
           if (cmd === "find_messages") return { hits: [{ chat: 1, id: 1, date: now, title: "Тест", text: "Привет, " + o.query.text }], next: "" }
           if (cmd === "archive") {
             const r = o.request
@@ -225,6 +225,8 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (cmd === "inspect") {
             const r = o.request
             if (r.kind === "get") return structuredClone(window.got[r.name + (r.args.setting?.["@type"] ?? "")] ?? window.got[r.name]) ?? Promise.reject("failed")
+            // Questions with one prepared answer, or a function of the question.
+            if (window.told?.[r.kind] !== undefined) return structuredClone(typeof window.told[r.kind] === "function" ? window.told[r.kind](r) : window.told[r.kind])
             if (r.kind === "names") return r.ids.map((id) => ({ id, title: { 31: "Аня", 32: "Пётр" }[id] ?? "Кто-то", username: id === 31 ? "anya" : "", avatar: id === 31 ? 501 : 0 }))
             if (r.kind === "replies") return window.replies
             if (r.kind === "tools") return { info: false, story: false, stories: false, owner: false, boost: false, poll: false, export: true, protected: false, sign: false, clear: true, revoke: false, group: null, discussion: 0, direct: 0, title: dialogs.find((d) => d.id === r.chat).title, avatar: 501, username: "", about: "", link: "", admins: 0, members: 0, ...window.may }
@@ -356,7 +358,8 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
               if (c.action.kind === "edit") Object.assign(list[i], { entities: formatted(c.action.entities), edited: true }, list[i].plain ? { text: c.action.text } : { caption: c.action.text })
               if (c.action.kind === "forget" || c.action.kind === "delete") list.splice(i, 1)
             }
-            if (c.kind === "send") list.push({ ...window.blank, id: 1000 + state.revision, date: now, out: true, text: c.text, entities: formatted(c.entities) })
+            if (c.kind === "many" && c.action.kind === "delete") for (const id of c.ids) list.splice(list.findIndex((x) => x.id === id), 1)
+            if (c.kind === "send" && !c.how?.at) list.push({ ...window.blank, id: 1000 + state.revision, date: now, out: true, text: c.text, entities: formatted(c.entities) })
             window.bump()
           }
         },
