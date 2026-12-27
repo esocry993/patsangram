@@ -336,6 +336,10 @@
 [data-phone] .easel-bar > span {
   right: 10px;
 }
+/* There is only one screen, and nothing to put over it. */
+[data-phone] .controls > div > span:last-child > :not(:last-child) {
+  display: none;
+}
 [data-phone] .viewer .controls {
   bottom: calc(var(--bottom) + 10px);
 }

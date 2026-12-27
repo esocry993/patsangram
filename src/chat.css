@@ -3809,6 +3809,67 @@ mark {
 .side.right {
   right: 0;
 }
+/* A video in the corner of the screen: nothing but the picture, the buttons come with the
+   mouse. */
+.viewer[data-small] {
+  overflow: hidden;
+  border-radius: 12px;
+  background: #000;
+}
+.viewer[data-small] > :is(.side, .viewer-close, footer) {
+  display: none;
+}
+.viewer[data-small] .stage {
+  inset: 0;
+}
+.viewer[data-small] .stage > video {
+  max-width: 100vw;
+  max-height: 100vh;
+}
+.viewer[data-small] .stage[data-turned] > video {
+  max-width: 100vh;
+  max-height: 100vw;
+}
+.corner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 6px;
+  background: linear-gradient(rgb(0 0 0 / 50%), transparent 46%);
+  opacity: 0;
+  pointer-events: none;
+}
+:root:not([data-still]) .corner {
+  transition: opacity 0.16s;
+}
+.stage:hover:not([data-idle]) .corner,
+.corner:focus-within {
+  opacity: 1;
+}
+.corner .flat {
+  width: 34px;
+  height: 34px;
+  color: #fff;
+  pointer-events: auto;
+}
+.corner .player-play {
+  position: absolute;
+  inset: 0;
+  width: 56px;
+  height: 56px;
+  margin: auto;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 46%);
+}
+.corner > i {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  background: #fff;
+}
 /* The panel of a video: the sound, the pause in the middle, the rest on the right, and
    the time below. It hides while nobody touches the mouse. */
 .controls {
