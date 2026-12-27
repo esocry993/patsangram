@@ -31,6 +31,9 @@ export type Settings = {
   animations: boolean
   // Photos open over the whole screen, as the last one was left.
   viewerFull: boolean
+  // What the notifications tell, and whether they are heard.
+  alertShow: "all" | "name" | "none"
+  alertSound: boolean
   // How loud videos are, from 0 to 1.
   volume: number
   recent: string[]
@@ -50,7 +53,7 @@ export const defaults: Settings = {
   font: 15,
   radius: 16,
   tail: true,
-  glass: false,
+  glass: true,
   wide: false,
   square: false,
   side: 340,
@@ -67,6 +70,8 @@ export const defaults: Settings = {
   confirmVoice: false,
   animations: true,
   viewerFull: false,
+  alertShow: "all",
+  alertSound: true,
   volume: 1,
   recent: [],
   recentCustom: [],

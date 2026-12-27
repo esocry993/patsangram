@@ -303,17 +303,20 @@ export function Sidebar({
         <button className="flat" aria-label="Меню" onClick={menu}>
           <Icon name="menu" size={24} />
         </button>
-        <input
-          type="search"
-          placeholder="Поиск"
-          aria-label="Поиск по чатам"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && text) find(text)
-            if (e.key === "Escape") setQuery("")
-          }}
-        />
+        <span className="seeker">
+          <input
+            type="search"
+            placeholder="Поиск"
+            aria-label="Поиск по чатам"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && text) find(text)
+              if (e.key === "Escape") setQuery("")
+            }}
+          />
+          <Icon name="search" size={17} />
+        </span>
         <button
           className="flat"
           title="Новая история"

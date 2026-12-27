@@ -22,7 +22,6 @@ zeroize = "1"
 
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-notification = "2"
 libloading = "0.8"
 sha2 = "0.11"
 miniz_oxide = { version = "0.8", features = ["with-alloc"] }
@@ -32,7 +31,7 @@ rfd = { version = "0.15", default-features = false }
 # The same bindings that Tauri itself is built with, see desktop::thrift.
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_Networking_WinHttp","Win32_Security","Win32_System_Threading","Win32_System_Registry","Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_Networking_WinHttp","Win32_Security","Win32_System_Threading","Win32_System_SystemInformation","Win32_Media_Audio","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Input_KeyboardAndMouse"] }
 
 # What Windows does itself: requests over HTTPS and sealing of the saved texts.
 [target.'cfg(not(windows))'.dependencies]

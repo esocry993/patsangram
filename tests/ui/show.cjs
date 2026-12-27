@@ -30,7 +30,7 @@ const saved = {
   ],
 }
 ;(async () => {
-  const { browser, page: p, errors } = await start(rows, {}, "", saved)
+  const { browser, page: p, errors } = await start(rows, {}, "", { ...saved, settings: { ...saved.settings, glass: true } })
   await p.setViewportSize({ width: 1100, height: 700 })
   const shot = async (name) => (await p.waitForTimeout(500), p.screenshot({ path: `${dir}/${name}.png` }))
   await p.locator('[data-mid="8"]').waitFor()
@@ -43,9 +43,10 @@ const saved = {
   await p.keyboard.press("Escape")
   await p.getByLabel("Меню").click()
   await p.getByRole("button", { name: "Настройки", exact: true }).click()
-  await p.locator(".settings .row", { hasText: "Оформление" }).click()
+  await p.locator(".settings .row", { hasText: "Кастомизация" }).click()
   await shot("settings")
   await p.getByRole("button", { name: "Светлая", exact: true }).click()
+  await p.getByRole("tab", { name: "Обои" }).click()
   await p.getByRole("button", { name: "Закат", exact: true }).click()
   await p.keyboard.press("Escape")
   await shot("light")

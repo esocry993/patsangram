@@ -65,6 +65,11 @@ export function Slider({
         min={min}
         max={max}
         value={value}
+        style={
+          {
+            "--at": ((value - min) / (max - min)) * 100 + "%",
+          } as React.CSSProperties
+        }
         onChange={(e) => set(Number(e.target.value))}
       />
       <output>

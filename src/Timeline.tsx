@@ -51,7 +51,7 @@ function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
       let high = 0
       let low = 0
       for (const part of chat.children) {
-        if (part === list || part.classList.contains("wall")) continue
+        if (part === list || part.classList.contains("walls")) continue
         const { offsetHeight } = part as HTMLElement
         if (part.compareDocumentPosition(list) & 4) high += offsetHeight
         else low += offsetHeight
@@ -81,7 +81,7 @@ function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
       // The list itself: a smaller window, or the keyboard of a phone.
       sizes.observe(list)
       for (const part of chat.children)
-        if (part !== list && !part.classList.contains("wall"))
+        if (part !== list && !part.classList.contains("walls"))
           sizes.observe(part)
       measure()
     }
@@ -466,6 +466,8 @@ function Meta({ m, chat, over }: { m: Message; chat: Dialog; over?: boolean }) {
       <time title={full(m.date)}>{time(m.date, s.seconds)}</time>
       {m.out &&
         !m.deleted &&
+        // Nobody reads a post for the whole channel, it only shows how it is sent.
+        (chat.kind !== "channel" || ["failed", "pending"].includes(m.state)) &&
         (m.state === "failed" ? (
           <span role="alert" title="Не отправлено">
             <Icon name="warn" size={15} />
@@ -547,8 +549,11 @@ export function Bubble({
       </div>
     )
   const a = m.attachment
+  // A channel speaks for itself, also when its owner writes: the posts stand on the left.
+  const channel = chat.kind === "channel"
+  const mine = m.out && !channel
   const group = chat.kind === "group" && !m.out
-  const named = group && first && !!m.sender
+  const named = (group || channel) && first && !!m.sender
   const plain = m.caption ?? m.text
   // Ranges are counted in the original text, so only bare text is tidied up.
   const words =
@@ -580,6 +585,7 @@ export function Bubble({
   ) : (
     <Meta m={m} chat={chat} over={covered || !!emoji} />
   )
+  const seen = reactions && m.reactions.length > 0
   let body: ReactNode
   if (m.gift)
     body = (
@@ -649,7 +655,7 @@ export function Bubble({
     <article
       className={
         "bubble" +
-        (m.out ? " out" : "") +
+        (mine ? " out" : "") +
         (last ? " last" : "") +
         (bare || emoji ? " bare" : "") +
         (a && !words && !picture && !bare && !m.gift ? " compact" : "") +
@@ -689,9 +695,9 @@ export function Bubble({
       )}
       {named && (
         <button
-          className={"name tone" + Math.abs(m.from % 7)}
+          className={"name tone" + Math.abs((channel ? chat.id : m.from) % 7)}
           dir="auto"
-          onClick={() => m.from && person(m.from)}
+          onClick={() => (channel ? person(chat.id) : m.from && person(m.from))}
         >
           {clean(m.sender)}
           <Badge who={m} size={17} />
@@ -705,14 +711,14 @@ export function Bubble({
       {m.reply !== 0 && (
         <button className="quoted" onClick={() => jump(m.reply)}>
           <b dir="auto">
-            {quoted ? (quoted.out ? "Вы" : quoted.sender) : "Ответ"}
+            {quoted ? (quoted.out && !channel ? "Вы" : quoted.sender) : "Ответ"}
           </b>
           <span dir="auto">{quoted?.text ?? "Показать сообщение"}</span>
         </button>
       )}
       {body}
-      {!(covered && picture) && meta}
-      {reactions && m.reactions.length > 0 && (
+      {!(covered && picture) && (!seen || covered || !!emoji) && meta}
+      {seen && (
         <div className="reaction-row">
           {m.reactions.map((r) => (
             <button
@@ -725,10 +731,12 @@ export function Bubble({
                 void react(chat.id, m.id, r, r.chosen).catch(() => {})
               }
             >
-              {r.paid ? <StarIcon size={20} /> : <Face of={r} />}{" "}
+              {r.paid ? <StarIcon size={16} /> : <Face of={r} />}{" "}
               <span>{r.count}</span>
             </button>
           ))}
+          {/* The time shares the line with them, so a message grows by one line at most. */}
+          {!covered && !emoji && meta}
         </div>
       )}
       {reply && (
@@ -746,7 +754,7 @@ export function Bubble({
   if (!m.buttons?.length || m.deleted) return bubble
   // The buttons are as wide as the message above them.
   return (
-    <div className={"with-buttons" + (m.out ? " out" : "")}>
+    <div className={"with-buttons" + (mine ? " out" : "")}>
       {bubble}
       <Buttons
         chat={chat.id}

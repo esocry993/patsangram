@@ -66,15 +66,20 @@
   text-align: center;
 }
 
-/* Chat list */
+/* The list of chats is a plate of its own on the wallpaper, as in Telegram for macOS. */
 aside {
   position: relative;
+  z-index: 1;
   flex: none;
   max-width: 60vw;
+  margin: 8px 0 8px 8px;
   display: flex;
   flex-direction: column;
+  border-radius: 16px;
   background: var(--side);
-  border-right: 1px solid var(--edge);
+  box-shadow:
+    0 0 0 0.5px rgb(255 255 255 / 8%),
+    0 2px 14px rgb(0 0 0 / 24%);
 }
 aside > header {
   display: flex;
@@ -90,10 +95,31 @@ aside input,
   outline: none;
   min-width: 0;
 }
-aside input {
+/* What to look for stands in the middle until something is written. */
+.seeker {
+  position: relative;
   flex: 1;
+  min-width: 0;
+}
+aside input {
+  width: 100%;
   height: 36px;
   padding: 0 15px;
+}
+.seeker .icon {
+  position: absolute;
+  top: 50%;
+  left: calc(50% - 40px);
+  color: var(--dim);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+aside input:placeholder-shown:not(:focus) {
+  padding-left: 37px;
+  text-align: center;
+}
+aside input:is(:focus, :not(:placeholder-shown)) + .icon {
+  visibility: hidden;
 }
 input::placeholder,
 textarea::placeholder {
@@ -125,6 +151,8 @@ input[type="search"]::-webkit-search-cancel-button {
 .dialog-list {
   flex: 1;
   min-height: 0;
+  overflow: clip;
+  border-radius: 0 0 16px 16px;
 }
 /* Without a background of its own the list is no separate layer for the graphics card,
    and every step of scrolling would draw the whole window again. */
@@ -132,6 +160,7 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--side);
 }
 .dialog-row {
+  position: relative;
   display: flex;
   align-items: center;
   /* The same number stands in Sidebar.tsx. */
@@ -143,11 +172,22 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 11px;
   text-align: left;
 }
+/* A thin line between the chats, from the text to the edge. */
+.dialog-row::after {
+  content: "";
+  position: absolute;
+  inset: auto -6px 0 67px;
+  height: 1px;
+  background: var(--line);
+}
 .dialog-row:hover {
   background: var(--hover);
 }
 .dialog-row[aria-current="true"] {
   background: var(--chosen);
+}
+.dialog-row[aria-current="true"]::after {
+  content: none;
 }
 .dialog-row[aria-current="true"] .row-line * {
   color: inherit;
@@ -290,7 +330,12 @@ input[type="search"]::-webkit-search-cancel-button {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  /* Blurred wallpaper is larger than the chat. "hidden" could still be scrolled by it. */
+}
+/* The wallpaper goes on under the list of chats. Blurred, it is larger than the window. */
+.walls {
+  position: fixed;
+  inset: var(--bar) 0 0;
+  z-index: -1;
   overflow: clip;
 }
 .empty {
@@ -299,7 +344,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .wall {
   position: absolute;
   inset: 0;
-  z-index: -1;
 }
 .doodles {
   opacity: 0.07;
@@ -310,11 +354,10 @@ input[type="search"]::-webkit-search-cancel-button {
 [data-theme="light"] .shade {
   opacity: 0.4;
 }
-/* The head of a chat lies over the messages: the name in the middle, the buttons on the
-   right, as in Telegram for macOS. */
+/* The head of a chat lies over the messages, as in Telegram for macOS: a long plate with
+   the photo and the name, and a second one with the buttons. */
 .chat-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  display: flex;
   align-items: center;
   gap: 8px;
   padding: 8px 10px 4px;
@@ -336,31 +379,37 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .head-side {
   display: flex;
-  justify-self: start;
+  flex: none;
   align-items: center;
 }
+.head-side:first-child {
+  display: none;
+}
 .head-side:last-child {
-  justify-self: end;
-  padding: 0 3px;
-  border-radius: 22px;
+  padding: 0 5px;
+  border-radius: 24px;
 }
 .head-side:last-child .flat {
-  height: 44px;
+  height: 48px;
 }
 .head-side:last-child .flat:hover:enabled {
   background: none;
 }
 .person {
-  height: 44px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 2px 24px;
-  border-radius: 22px;
-  text-align: center;
-}
-.person .with-badge {
   display: flex;
-  justify-content: center;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  min-width: 0;
+  padding: 0 18px 0 5px;
+  border-radius: 24px;
+  text-align: left;
+}
+.person .avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 14px;
 }
 .person small {
   line-height: 1.25;
@@ -402,6 +451,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .history {
   position: relative;
+  overflow: clip;
   flex: 1;
   min-height: 0;
   margin: calc(-1 * var(--high, 0px)) 0 calc(-1 * var(--low, 0px));
@@ -686,54 +736,61 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--dim);
   font-style: italic;
 }
+/* Small and without a plate: a reaction is a part of the message, in the line of the time. */
 .reaction-row {
   clear: both;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding-top: 7px;
+  align-items: center;
+  gap: 1px 8px;
+  padding-top: 4px;
 }
-/* A solid plate of its own, so that an emoji of any colour is seen on any message, on a
-   photo and on the wallpaper. The own reaction has a ring and no other colour under it. */
 .reaction-row button {
-  --plate: #0f1a25;
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 2px 11px 2px 8px;
-  border-radius: 15px;
-  background: var(--plate);
-  color: #fff;
-  font-size: 18px;
-  line-height: 24px;
+  gap: 4px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 15px;
+  line-height: 1;
   opacity: 1;
 }
-[data-theme="violet"] .reaction-row button {
-  --plate: #171629;
-}
-[data-theme="black"] .reaction-row button {
-  --plate: #0b0b0d;
-}
-[data-theme="light"] .reaction-row button {
-  --plate: #fff;
-  color: #17212b;
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 10%);
+.out .reaction-row button {
+  color: var(--out-dim);
 }
 .reaction-row button:hover:enabled {
-  background: color-mix(in srgb, var(--accent) 16%, var(--plate));
+  color: var(--text);
 }
 .reaction-row .custom-emoji {
-  width: 23px;
-  height: 23px;
+  width: 18px;
+  height: 18px;
 }
 .reaction-row button > span:last-child {
-  font-size: 13.5px;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.reaction-row button[aria-pressed="true"] > span:last-child {
+  color: var(--accent);
   font-weight: 700;
 }
-.reaction-row button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 24%, var(--plate));
-  box-shadow: inset 0 0 0 1.5px var(--accent);
+.reaction-row > .meta {
+  position: static;
+  float: none;
+  margin: 0 -3px 0 auto;
+  padding-left: 8px;
+}
+/* On the wallpaper itself, under a photo or a sticker, they need something behind them. */
+.bubble:is(.only, .bare) > .reaction-row button {
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 34%);
+  color: #fff;
+}
+.bubble:is(.only, .bare) > .reaction-row {
+  gap: 4px;
 }
 .jump {
   position: absolute;
@@ -958,12 +1015,11 @@ input[type="search"]::-webkit-search-cancel-button {
   width: 46px;
   height: 46px;
   border-radius: 50%;
-  background: var(--accent);
-  color: var(--in);
+  background: var(--play);
+  color: #fff;
 }
-.out .round-button {
-  background: var(--out-dim);
-  color: var(--out);
+[data-theme="light"] .out .round-button {
+  background: #59b356;
 }
 .voice,
 .document {
@@ -987,20 +1043,24 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: none;
   width: 2.5px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--text) 42%, transparent);
 }
 .wave i.past {
   background: var(--accent);
 }
 .out .wave i {
-  background: color-mix(in srgb, var(--out-dim) 45%, transparent);
+  background: color-mix(in srgb, var(--text) 46%, transparent);
 }
 .out .wave i.past {
-  background: var(--out-dim);
+  background: #fff;
+}
+[data-theme="light"] .out .wave i.past {
+  background: #3f9a3d;
 }
 .voice small {
   display: block;
   margin-top: 2px;
+  color: color-mix(in srgb, var(--text) 72%, transparent);
   line-height: 1.2;
 }
 .out :is(.voice, .document) small {
@@ -2258,6 +2318,8 @@ input[type="search"]::-webkit-search-cancel-button {
 .update {
   display: flex;
   flex: none;
+  margin: 6px 8px 8px;
+  border-radius: 12px;
   align-items: center;
   justify-content: center;
   gap: 9px;
@@ -3238,6 +3300,88 @@ input[role="switch"]:checked::before {
 input[role="switch"]:disabled {
   opacity: 0.5;
 }
+/* A thin line that is filled up to a white round handle, as on a Mac. */
+.slider input[type="range"] {
+  --thumb: 20px;
+  appearance: none;
+  flex: 0 1 190px;
+  height: 20px;
+  background: linear-gradient(
+      to right,
+      var(--accent) var(--at),
+      rgb(128 140 152 / 34%) 0
+    )
+    center / 100% 4px no-repeat;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.slider input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 42%);
+}
+.slider output {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+/* The folder of the looks: a little chat, the tabs under it, and one plate at a time. */
+.look-top {
+  position: sticky;
+  top: -4px;
+  z-index: 2;
+  display: grid;
+  gap: 12px;
+  margin: -4px -14px 0;
+  padding: 4px 14px 2px;
+  background: var(--sheet);
+}
+.sample {
+  position: relative;
+  isolation: isolate;
+  height: 188px;
+  overflow: hidden;
+  border-radius: 16px;
+  font-size: var(--font);
+}
+.sample > i {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.sample .person {
+  flex: none;
+  padding-right: 22px;
+}
+.sample-list {
+  position: absolute;
+  inset: auto 14px 12px;
+  display: grid;
+  gap: 6px;
+}
+.look-tabs {
+  display: flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--card);
+}
+.look-tabs button {
+  flex: 1;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--dim);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.look-tabs button:hover {
+  color: var(--text);
+}
+.look-tabs button[aria-selected="true"] {
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+  color: var(--text);
+}
 .swatches {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -3249,8 +3393,19 @@ input[role="switch"]:disabled {
   gap: 5px;
   font-size: 12.5px;
 }
-.swatches.walls {
-  grid-template-columns: repeat(3, 1fr);
+/* One line that is moved sideways, so the rest stays in sight. */
+.swatches.walls-line {
+  grid-template-columns: none;
+  grid-auto-columns: 92px;
+  grid-auto-flow: column;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.walls-line i {
+  height: 116px;
+}
+.walls-line button {
+  white-space: nowrap;
 }
 .swatches i {
   position: relative;
@@ -5430,9 +5585,14 @@ mark {
   .back {
     display: grid;
   }
+  .head-side:first-child {
+    display: flex;
+  }
   .messenger aside {
-    width: 100% !important;
+    width: auto !important;
     max-width: none;
+    flex: 1;
+    margin-right: 8px;
   }
   .messenger.opened aside,
   .messenger:not(.opened) .empty,
@@ -5937,4 +6097,127 @@ mark {
   width: 100%;
   height: calc(100% - var(--bar));
   pointer-events: none;
+}
+
+/* The notifications of the program, in a transparent window of their own */
+.popups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 14px 10px;
+}
+.popups-all {
+  align-self: flex-end;
+  padding: 4px 12px;
+  border-radius: 12px;
+  background: var(--menu);
+  color: var(--dim);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.popups-all:hover {
+  color: var(--text);
+}
+.popup {
+  position: relative;
+  border-radius: 18px;
+  background: var(--menu);
+  box-shadow:
+    inset 0 0 0 0.5px rgb(255 255 255 / 20%),
+    inset 0 1px 0.5px rgb(255 255 255 / 16%),
+    0 4px 12px rgb(0 0 0 / 42%);
+}
+[data-theme="light"] .popup {
+  box-shadow:
+    inset 0 0 0 0.5px rgb(0 0 0 / 12%),
+    0 4px 12px rgb(0 0 0 / 26%);
+}
+:root:not([data-still]) .popup {
+  animation: popup 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+:root:not([data-still]) .popup-out {
+  opacity: 0;
+  translate: 40px 0;
+  transition: 0.16s ease-in;
+}
+@keyframes popup {
+  from {
+    opacity: 0;
+    translate: 60px 0;
+  }
+}
+.popup-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 72px;
+  padding: 11px 34px 11px 12px;
+  border-radius: inherit;
+  outline: none;
+  text-align: left;
+}
+.popup-face {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+.popup-face > img:only-child {
+  width: 100%;
+  height: 100%;
+}
+/* From whom it comes: the sign of the program at the photo. */
+.popup-face > img:not(:only-child) {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  width: 20px;
+  height: 20px;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 50%));
+}
+.popup-text {
+  min-width: 0;
+}
+.popup-text > * {
+  display: block;
+  overflow: hidden;
+}
+.popup-text b {
+  font-size: 14.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.popup-text > span {
+  display: -webkit-box;
+  color: color-mix(in srgb, var(--text) 78%, transparent);
+  font-size: 13.5px;
+  line-height: 1.32;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.popup-text i {
+  color: var(--accent);
+  font-style: normal;
+}
+.popup-close {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: var(--dim);
+  opacity: 0;
+}
+.popup:hover .popup-close {
+  opacity: 1;
+}
+.popup-close:hover {
+  background: rgb(128 140 152 / 22%);
+  color: var(--text);
 }

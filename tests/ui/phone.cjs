@@ -307,7 +307,7 @@ const scenarios = {
     await wait(450)
     await shot(p, "settings")
     assert.equal(await p.locator(".settings .row", { hasText: "Уведомления" }).count(), 0)
-    for (const name of ["Конфиденциальность", "Настройки чатов", "Оформление", "Устройства", "Удалённые сообщения"]) {
+    for (const name of ["Конфиденциальность", "Настройки чатов", "Кастомизация", "Устройства", "Удалённые сообщения"]) {
       await p.locator(".settings .row", { hasText: name }).tap()
       await wait(250)
       const wide = await p.evaluate(() => [...document.querySelectorAll("dialog[open] *")].filter((e) => e.scrollWidth > e.clientWidth + 1 && ["auto", "scroll"].includes(getComputedStyle(e).overflowX) && !e.closest(".ribbon, .reel, .colors")).map((e) => e.className))
