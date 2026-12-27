@@ -261,6 +261,19 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "received") return { items: [{ sticker: { file: 700, emoji: "🎁" }, date: now, from: { id: 2, name: "Аня", avatar: 501 }, text: "С днём рождения", stars: 50, title: null, private: true, refunded: false, facts: { total: 1000, left: 3 }, paint: null }, { sticker: { file: 701, emoji: "🎁" }, date: now, from: null, text: "", stars: 0, title: "Котик #42", private: false, refunded: false,
               facts: { owner: { id: 1, name: "Тест", avatar: 502 }, address: "", name: "Cat-42", issued: 7000, total: 10000, sale: 0, burned: false, first: { from: { id: 2, name: "Иван" }, to: { id: 1, name: "Тест" }, date: 1.765e9, text: "Держи" },
                 traits: [{ label: "Модель", name: "Космос", rare: "1,5%" }, { label: "Фон", name: "Сирень", rare: "2%" }, { label: "Узор", name: "Звезда", rare: "редкий" }] }, paint: { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } }], next: "", total: 2 }
+            if (r.kind === "ledger") {
+              const anna = { id: 2, name: "Аня", avatar: 501 }
+              const all = [
+                { id: "a", stars: -100, date: now - 3600, refund: false, kind: "GiftPurchase", who: anna, sticker: { file: 700, emoji: "🎁" }, title: null, count: 0 },
+                { id: "b", stars: 100, date: now - 3700, refund: false, kind: "PremiumBotDeposit", who: null, sticker: null, title: null, count: 0 },
+                { id: "c", stars: -3, date: now - 90000, refund: false, kind: "ChannelPaidReactionSend", who: { id: -5, name: "Новости гор", avatar: 0 }, sticker: null, title: null, count: 0 },
+                { id: "d", stars: 0.6, date: now - 95000, refund: false, kind: "AffiliateProgramCommission", who: anna, sticker: null, title: null, count: 0 },
+                { id: "e", stars: -25, date: now - 99000, refund: true, kind: "BotInvoicePurchase", who: { id: 9, name: "Игровой бот", avatar: 502 }, sticker: null, title: "Монеты", count: 0 },
+                ...Array.from({ length: 40 }, (_, i) => ({ id: "f" + i, stars: i % 4 ? -1 - i : 50, date: now - 200000 - i * 9000, refund: false, kind: i % 4 ? "PaidMessageSend" : "UserDeposit", who: anna, sticker: null, title: null, count: i % 4 ? 2 : 0 })),
+              ].filter((t) => r.way === "all" || t.stars < 0 === (r.way === "out"))
+              const from = Number(r.offset || 0)
+              return { balance: 63.6, items: all.slice(from, from + 15), next: from + 15 < all.length ? String(from + 15) : "" }
+            }
             // 39 photos of one chat, they come in small pages.
             const inAlbum = (i) => ({ id: 201 + i, date: now - 864000 + i * 9000, out: false, sender: "Лесная тропа", caption: i === 38 ? "первый снег в этом году" : null, file: { ...saved.shots[i % 2], ready: false, key: String(i).padStart(32, "0") + saved.shots[i % 2].key.slice(32) } })
             if (r.kind === "place") return 39 - (r.id - 201)

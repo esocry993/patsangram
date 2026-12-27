@@ -21,7 +21,7 @@ import { known, Profile, profile } from "./Profile"
 import { Sheet, type Point } from "./Picker"
 import { quietly } from "./native"
 import { SettingsView, type Section } from "./SettingsView"
-import { TopUp } from "./Stars"
+import { StarsHome } from "./Ledger"
 import { Sidebar } from "./Sidebar"
 import { Splash } from "./Splash"
 import { Timeline } from "./Timeline"
@@ -383,7 +383,13 @@ export function Messenger({ network, logout, authError }: Props) {
       )}
       {window_?.kind === "contacts" && <Contacts pick={write} close={close} />}
       {window_?.kind === "stars" && (
-        <TopUp balance={data?.stars ?? 0} close={close} />
+        <StarsHome
+          balance={data?.stars ?? 0}
+          person={(id) =>
+            show({ kind: "profile", id, back: { kind: "stars" } })
+          }
+          close={close}
+        />
       )}
       {window_?.kind === "gift" && (
         <SendGift

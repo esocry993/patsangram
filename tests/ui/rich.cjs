@@ -734,10 +734,49 @@ const scenarios = {
     await p.getByRole("button", { name: "Подарить за 50" }).waitFor()
     assert.equal(await p.evaluate(() => window.calls.some((c) => c.kind === "gift")), false)
   },
+  async "stars: the balance and the history come before the payment"(p) {
+    await p.evaluate(() => ((state.stars = 63), bump()))
+    await p.getByLabel("Меню").click()
+    await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
+    const box = sheet(p)
+    const lines = box.locator(".ledger .row")
+    await lines.first().waitFor()
+    assert.match(await box.locator(".stars-balance").innerText(), /63,6/)
+    // Nothing is asked about the payment yet.
+    const asked = async (kind) => (await invoked(p, "inspect")).filter((x) => x.request.kind === kind).length
+    assert.equal(await asked("offers"), 0)
+    const text = async (n) => (await lines.nth(n).innerText()).split("\n").filter(Boolean)
+    assert.deepEqual((await text(0)).filter((_, i) => i !== 2), ["Аня", "Подарок отправлен", "−100"])
+    assert.deepEqual((await text(1)).filter((_, i) => i !== 2), ["Пополнение", "Premium Bot", "+100"])
+    assert.deepEqual((await text(3)).at(-1), "+0,6")
+    assert.equal((await text(4))[1], "Возврат · Монеты · Покупка в боте")
+    if (process.env.SHOTS) await p.waitForTimeout(700), await p.screenshot({ path: process.env.SHOTS + "/ledger.png" })
+    // The next page comes with scrolling.
+    assert.equal(await lines.count(), 15)
+    await lines.last().scrollIntoViewIfNeeded()
+    await p.waitForFunction(() => document.querySelectorAll(".ledger .row").length >= 30)
+    await box.getByRole("tab", { name: "Поступления" }).click()
+    await p.waitForFunction(() => { const l = [...document.querySelectorAll(".ledger em")]; return l.length > 3 && l.every((e) => e.innerText.startsWith("+")) })
+    await box.getByRole("tab", { name: "Списания" }).click()
+    await p.waitForFunction(() => { const l = [...document.querySelectorAll(".ledger em")]; return l.length > 3 && l.every((e) => e.innerText.startsWith("−")) })
+    // A line leads to the person and back.
+    await box.getByRole("tab", { name: "Все" }).click()
+    await lines.first().click()
+    await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()
+    await p.keyboard.press("Escape")
+    await p.locator(".stars-home").waitFor()
+    // Only the button leads to the packs, and the way back is here again.
+    await click(p, "Пополнить баланс")
+    await sheet(p).locator(".offers .row").first().waitFor()
+    assert.equal(await asked("offers"), 1)
+    await p.keyboard.press("Escape")
+    await p.locator(".stars-home").waitFor()
+  },
   async "stars: a saved card and a page of the payment system"(p) {
     await p.evaluate(() => (window.checkout = { terms: "", cards: [{ id: "c1", title: "Visa *4242" }], provider: { kind: "page", url: "https://pay.example/form" } }))
     await p.getByLabel("Меню").click()
     await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
+    await click(p, "Пополнить баланс")
     const box = sheet(p)
     await box.locator(".offers .row").nth(3).click()
     await p.evaluate(() => (window.paid = [{ error: "password", code: "" }, { error: "wrong", code: "" }]))
@@ -759,10 +798,10 @@ const scenarios = {
     await box.getByText("Ждём Telegram").waitFor()
     assert.equal(await count(), 3)
     await click(p, "Готово")
+    await p.locator(".stars-home").waitFor()
     // Telegram may refuse to sell, and says why.
     await p.evaluate(() => (window.offers = { error: "rejected", code: "STARS_BLOCKED" }))
-    await p.getByLabel("Меню").click()
-    await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
+    await click(p, "Пополнить баланс")
     await sheet(p).getByText("Telegram отказал в оплате. Код: STARS_BLOCKED").waitFor()
   },
   async "the start shows only the icon"(p) {

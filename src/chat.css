@@ -4130,6 +4130,145 @@ mark {
   color: var(--accent);
 }
 
+/* The stars of the account */
+.sheet.box.stars-home {
+  width: min(410px, calc(100vw - 24px));
+  height: min(720px, calc(100dvh - 40px));
+}
+.stars-hero {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 26px 0 16px;
+  text-align: center;
+}
+.stars-hero > i {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+}
+.stars-hero > i > svg:not(.icon) {
+  position: absolute;
+  fill: #f7a81b;
+  opacity: 0.75;
+  transform: translate(var(--x), var(--y));
+}
+.stars-hero > i > svg:nth-of-type(odd) {
+  fill: #ffd75e;
+}
+.stars-hero h3 {
+  font-size: 20px;
+  font-weight: 650;
+}
+.stars-hero p {
+  max-width: 290px;
+  color: var(--dim);
+  line-height: 1.4;
+}
+.stars-hero .primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: min(270px, 100%);
+  margin-top: 6px;
+  padding: 11px;
+  border-radius: 10px;
+}
+.stars-balance {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.stars-tabs {
+  position: sticky;
+  z-index: 1;
+  top: 55px;
+  display: flex;
+  gap: 18px;
+  margin: 0 -20px;
+  padding: 0 20px;
+  border-block: 1px solid var(--edge);
+  background: var(--menu);
+}
+.stars-tabs button {
+  padding: 12px 0 10px;
+  border-bottom: 2.5px solid transparent;
+  color: var(--dim);
+  font-weight: 600;
+}
+.stars-tabs button[aria-selected="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ledger {
+  margin: 4px -12px 0;
+}
+.ledger > p {
+  padding: 18px 12px;
+  color: var(--dim);
+  text-align: center;
+}
+.ledger .row {
+  gap: 13px;
+  width: 100%;
+  padding: 5px 12px;
+  border-radius: 11px;
+  opacity: 1;
+}
+.ledger .avatar {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.ledger .star-face {
+  background: linear-gradient(140deg, #a45cff, #4f7bff);
+}
+.ledger-text {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+  text-align: left;
+}
+.ledger-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ledger-text > b {
+  font-weight: 600;
+}
+.ledger-text > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.ledger-text .gift-art {
+  flex: none;
+  width: 19px;
+  height: 19px;
+}
+.ledger-text small {
+  color: var(--dim);
+  font-size: 12.5px;
+}
+.ledger em {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ledger em[data-spent] {
+  color: var(--danger);
+}
+
 /* Buying stars */
 .offers {
   display: grid;
@@ -4700,6 +4839,16 @@ mark {
   .sheet.box.grown[open] {
     animation: none;
   }
+  /* The sparks fly out of the star once and stay. */
+  .stars-hero > i > .star-icon {
+    animation: star-in 0.5s cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
+  .stars-hero > i > svg:not(.icon) {
+    animation: spark 0.7s cubic-bezier(0.16, 0.9, 0.3, 1) var(--wait) backwards;
+  }
+  .ledger {
+    animation: fade 0.18s ease-out;
+  }
   .late {
     transition:
       grid-template-rows 0.28s cubic-bezier(0.2, 0.9, 0.3, 1),
@@ -4902,6 +5051,18 @@ mark {
   from {
     opacity: 0;
     transform: translateX(-46px);
+  }
+}
+@keyframes star-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6) rotate(-24deg);
+  }
+}
+@keyframes spark {
+  from {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.3) rotate(-90deg);
   }
 }
 @keyframes open-photo {

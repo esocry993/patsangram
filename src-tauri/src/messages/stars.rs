@@ -393,6 +393,7 @@ impl Model {
                 let name = kind(of).trim_start_matches("starTransactionType");
                 let who = [
                     of["owner_id"].clone(),
+                    of["sender_id"].clone(),
                     json!({"user_id":of["user_id"]}),
                     json!({"chat_id":of["chat_id"]}),
                 ]
