@@ -1,0 +1,11 @@
+name: Предложение
+description: Чего не хватает
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Что добавить и зачем
+      description: Режим призрака, отключение рекламы и сохранение одноразовых фото запрещены правилами Telegram API, их не будет.
+    validations:
+      required: true

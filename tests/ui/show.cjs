@@ -1,0 +1,54 @@
+// Pictures for the README. Everybody and everything on them is invented:
+//   node tests/ui/show.cjs [folder]   (after npm run build)
+const { start, message, entity: e, file, mini } = require("./mock.cjs")
+const dir = process.argv[2] ?? "docs/images"
+const now = Math.floor(Date.now() / 1000)
+const wave = Buffer.from(Array.from({ length: 63 }, (_, i) => Math.round(120 + 110 * Math.sin(i / 3) * Math.cos(i / 7)))).toString("base64")
+const inn = (more) => ({ out: false, sender: "Анна", ...more })
+let t = now - 9000
+const at = (add) => ({ date: (t += add) })
+const rows = [
+  message(1, "Привет! Как съездили?", [], inn(at(0))),
+  message(2, "Отлично 😂 погода просто огонь 🔥", [], at(60)),
+  message(3, "Фото", [], { ...at(20), plain: false, caption: "", attachment: file("photo", "photo1.jpg", { width: 1280, height: 860, mini: mini.photo1 }), reactions: [{ emoji: "❤️", count: 1, chosen: false }] }),
+  message(4, "Голосовое сообщение", [], inn({ ...at(200), plain: false, caption: "", attachment: file("voice", "voice.ogg", { duration: 7, waveform: wave }) })),
+  message(5, "Я взял билеты на субботу, только никому не говори", [], inn({ ...at(1200), deleted: now - 500 })),
+  message(6, "Поздно, уже видел 😎", [], { ...at(60), reply: 5 }),
+  message(7, "Голосовое сообщение", [], inn({ ...at(20), deleted: now - 90, plain: false, caption: "", attachment: file("voice", "voice.ogg", { duration: 31, waveform: wave }) })),
+  message(8, "Тогда встречаемся в восемь у входа", [e(18, 8, "Bold")], { ...at(400) }),
+]
+const saved = {
+  dialogs: [
+    { id: 1, title: "Анна", avatar: 501, tick: "checks", preview: "Тогда встречаемся в восемь у входа", pinned: true, read: 10 },
+    { id: -5, title: "Поход в горы 🏔", kind: "group", preview: "Аня: кто берёт палатку?", unread: 14 },
+    { id: 7, title: "Избранное", saved: true, preview: "Список покупок" },
+    { id: 2, title: "Иван Петров", avatar: 502, premium: true, muted: true, preview: "Голосовое сообщение" },
+    { id: -9, title: "Новости города", kind: "channel", preview: "Завтра до +4", write: false, verified: true },
+    { id: 3, title: "Мария", preview: "ок 👌" },
+    { id: 4, title: "Кирилл", preview: "Скинь потом фотки", tick: "check" },
+    { id: -6, title: "Настолки по пятницам 🎲", kind: "group", preview: "Лёша: сегодня в семь", unread: 3 },
+  ],
+}
+;(async () => {
+  const { browser, page: p, errors } = await start(rows, {}, "", saved)
+  await p.setViewportSize({ width: 1100, height: 700 })
+  const shot = async (name) => (await p.waitForTimeout(500), p.screenshot({ path: `${dir}/${name}.png` }))
+  await p.locator('[data-mid="8"]').waitFor()
+  await p.evaluate(() => document.fonts.ready)
+  await p.waitForTimeout(900)
+  await shot("chat")
+  await p.locator('[data-mid="6"]').click({ button: "right", position: { x: 40, y: 20 } })
+  await p.locator(".sheet.context").waitFor()
+  await shot("menu")
+  await p.keyboard.press("Escape")
+  await p.getByLabel("Меню").click()
+  await p.getByRole("button", { name: "Настройки", exact: true }).click()
+  await p.locator(".settings .row", { hasText: "Оформление" }).click()
+  await shot("settings")
+  await p.getByRole("button", { name: "Светлая", exact: true }).click()
+  await p.getByRole("button", { name: "Закат", exact: true }).click()
+  await p.keyboard.press("Escape")
+  await shot("light")
+  console.log(errors)
+  await browser.close()
+})()

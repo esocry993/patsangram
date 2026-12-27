@@ -1,0 +1,27 @@
+name: Ошибка
+description: Что-то работает не так
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Не прикладывайте** папку `dev.rustgram.desktop`, базы, API hash, коды входа и чужие переписки. На снимках закройте имена и номера.
+  - type: input
+    id: version
+    attributes:
+      label: Версия и система
+      placeholder: 0.6.0, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Что сделать, чтобы увидеть ошибку
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Что происходит и что должно быть
+    validations:
+      required: true
