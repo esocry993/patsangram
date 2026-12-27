@@ -2605,7 +2605,7 @@ div.read-line:hover {
   height: 100%;
 }
 /* It has no edge at the bottom: the colour goes out into the window. */
-:is(.hero, .own-photo, .drawer-head) > .backdrop {
+:is(.hero, .own-photo) > .backdrop {
   --fade: 62px;
   mask-image: linear-gradient(
     #000 calc(100% - var(--fade)),
@@ -2614,9 +2614,6 @@ div.read-line:hover {
     rgb(0 0 0 / 12%) calc(100% - var(--fade) * 0.16),
     transparent
   );
-}
-.drawer-head > .backdrop {
-  --fade: 44px;
 }
 .hero {
   display: flex;
@@ -2936,9 +2933,6 @@ div.read-line:hover {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  margin-bottom: -12px;
-  padding-bottom: 42px;
-  border-bottom: 0;
   color: #fff;
 }
 .drawer-head.painted:hover {
