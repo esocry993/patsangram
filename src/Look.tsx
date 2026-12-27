@@ -23,7 +23,7 @@ const accents = [
   "#4fc16d",
   "#2ec4b6",
 ]
-const tabs = ["Тема", "Обои", "Сообщения", "Окно"] as const
+const tabs = ["Тема", "Обои", "Сообщения", "Вид"] as const
 
 // A little chat made of the real parts: every change is seen in it at once.
 function Sample({ s }: { s: Settings }) {
@@ -215,7 +215,7 @@ export function Look() {
           <Switch label="Широкие сообщения" on={s.wide} set={set("wide")} />
         </Group>
       )}
-      {tab === "Окно" && (
+      {tab === "Вид" && (
         <Group>
           <Switch
             label="Стекло"

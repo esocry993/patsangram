@@ -1813,7 +1813,7 @@ const scenarios = {
     await p.getByLabel("Меню").click()
     await click(p, "Настройки")
     await p.locator(".settings .row", { hasText: "Кастомизация" }).click()
-    await p.getByRole("tab", { name: "Окно" }).click()
+    await p.getByRole("tab", { name: "Вид" }).click()
     await sheet(p).getByRole("switch", { name: /^Стекло/ }).click()
     await p.keyboard.press("Escape")
     assert.ok((await filters()) >= 5)
