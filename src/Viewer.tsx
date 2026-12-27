@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { Forward } from "./Actions"
 import { gallery, type Shot } from "./gallery"
 import type { Upload } from "./Composer"
-import { command, useInbox } from "./inbox"
+import { command, set, useInbox } from "./inbox"
 import { source, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { still } from "./motion"
@@ -12,6 +12,7 @@ import { PhotoEditor } from "./PhotoEditor"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Ring } from "./player"
+import { change, settings } from "./settings"
 import type { Page } from "./Shared"
 import { day, length, time } from "./when"
 
@@ -190,7 +191,8 @@ export function Viewer({ first }: { first: string }) {
     setCame(by > 0 ? " from-right" : " from-left")
     setAt(next.id)
   }
-  const [full, setFull] = useState(false)
+  // The next photos open the same way.
+  const [full, setFull] = useState(() => settings().viewerFull)
   const [leaving, setLeaving] = useState(false)
   const close = () => {
     if (leaving) return
@@ -205,7 +207,10 @@ export function Viewer({ first }: { first: string }) {
   }
   const expand = () =>
     void invoke<boolean>("expand_viewer")
-      .then(setFull)
+      .then((viewerFull) => {
+        setFull(viewerFull)
+        change({ viewerFull })
+      })
       .catch(() => {})
   // A press beside the picture closes the window, a pull moves it.
   const grip = useRef<{ x: number; y: number }>(undefined)
@@ -225,6 +230,17 @@ export function Viewer({ first }: { first: string }) {
     return () => window.removeEventListener("view", show)
   }, [])
   const frame = useRef<HTMLElement>(null)
+  // The picture ends where the caption begins, however long it is.
+  const foot = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const line = foot.current
+    if (!line) return
+    const watcher = new ResizeObserver(() =>
+      frame.current?.style.setProperty("--foot", line.offsetHeight + "px"),
+    )
+    watcher.observe(line)
+    return () => watcher.disconnect()
+  }, [mode === "edit"])
   const zoom = useRef<(by: number, at?: Point) => void>(undefined)
   const wheel = useRef({ sum: 0, time: 0 })
   const live = useRef({ step, mode })
@@ -232,7 +248,7 @@ export function Viewer({ first }: { first: string }) {
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
       if (mode !== "look" || document.querySelector("dialog[open]")) return
-      if (e.key === "Escape") full ? expand() : close()
+      if (e.key === "Escape") close()
       if (e.ctrlKey && e.code === "KeyC") copy()
       if (e.ctrlKey && e.code === "KeyS") save()
       if (e.ctrlKey && ["Equal", "NumpadAdd"].includes(e.code))
@@ -254,6 +270,10 @@ export function Viewer({ first }: { first: string }) {
         document.querySelector("dialog[open]")
       )
         return
+      // A long caption is scrolled itself.
+      const text = (e.target as Element).closest<HTMLElement>("footer > p")
+      if (text && text.scrollHeight > text.clientHeight + 1 && !e.ctrlKey)
+        return
       e.preventDefault()
       const by = e.deltaY || e.deltaX
       if (e.ctrlKey)
@@ -274,12 +294,22 @@ export function Viewer({ first }: { first: string }) {
     return () => box.removeEventListener("wheel", turn)
   }, [])
   const src = source(key)
+  // Telegram has to know which stories were seen, their author sees it too.
+  const told = shot?.story && `${shot.story.chat}/${shot.story.id}`
+  useEffect(() => {
+    const story = shot?.story
+    if (!story || !ready) return
+    const args = { story_poster_chat_id: story.chat, story_id: story.id }
+    void set("openStory", args).catch(() => {})
+    return () => void set("closeStory", args).catch(() => {})
+  }, [told, ready])
   const save = () =>
+    !file?.locked &&
     void invoke("save_attachment", { key }).catch(() =>
       setError("Не удалось сохранить файл."),
     )
   function copy() {
-    if (file?.kind !== "photo" || !ready) return
+    if (file?.kind !== "photo" || !ready || file.locked) return
     copyImage(src)
       .then(() => setNote("Изображение скопировано"))
       .catch(() => setNote("Не удалось скопировать"))
@@ -318,6 +348,7 @@ export function Viewer({ first }: { first: string }) {
       ref={frame}
       className={"viewer" + (leaving ? " leaving-view" : "")}
       data-full={full || undefined}
+      data-told={shot?.caption ? "" : undefined}
       onPointerDown={(e) => {
         const on = (e.target as Element).closest(
           "button, input, footer, .photo-editor, dialog",
@@ -406,13 +437,15 @@ export function Viewer({ first }: { first: string }) {
           >
             <Icon name="close" />
           </button>
-          <footer>
+          <footer ref={foot}>
             <div className="viewer-who">
               {shot && (
                 <>
                   <b>
                     {shot.deleted && <Icon name="trash" size={15} />}
-                    {(names[shot.file.kind] ?? "Файл") + number}
+                    {(shot.story
+                      ? "История"
+                      : (names[shot.file.kind] ?? "Файл")) + number}
                   </b>
                   <small dir="auto">
                     {[
@@ -436,7 +469,7 @@ export function Viewer({ first }: { first: string }) {
                 className="flat"
                 title="Рисовать"
                 aria-label="Рисовать"
-                disabled={!ready || file?.kind !== "photo"}
+                disabled={!ready || file?.kind !== "photo" || file.locked}
                 onClick={() => setMode("edit")}
               >
                 <Icon name="brush" />
@@ -445,7 +478,7 @@ export function Viewer({ first }: { first: string }) {
                 className="flat"
                 title="Сохранить как…"
                 aria-label="Сохранить как"
-                disabled={!ready}
+                disabled={!ready || file?.locked}
                 onClick={save}
               >
                 <Icon name="save" />
@@ -497,19 +530,20 @@ export function Viewer({ first }: { first: string }) {
                   close()
                 },
               },
-            file?.kind === "photo" && {
-              icon: "copy",
-              label: "Копировать",
-              hint: "Ctrl+C",
-              run: copy,
-            },
+            file?.kind === "photo" &&
+              !file.locked && {
+                icon: "copy",
+                label: "Копировать",
+                hint: "Ctrl+C",
+                run: copy,
+              },
             mine &&
               !shot?.deleted && {
                 icon: "forward",
                 label: "Переслать",
                 run: () => setMode("forward"),
               },
-            {
+            !file?.locked && {
               icon: "save",
               label: "Сохранить как…",
               hint: "Ctrl+S",

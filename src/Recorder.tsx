@@ -253,7 +253,7 @@ export function Recorder({
         </div>
       )}
       <button
-        className="flat danger"
+        className="flat round danger"
         aria-label="Удалить запись"
         onClick={cancel}
       >
@@ -303,7 +303,7 @@ export function Recorder({
         <p>{status}</p>
       )}
       <button
-        className="flat send"
+        className="flat round send"
         aria-label="Отправить запись"
         disabled={!!error || !(active || preview)}
         onClick={() =>
@@ -334,7 +334,7 @@ export function RecordButton({
   return (
     <button
       type="button"
-      className="flat"
+      className="flat round"
       disabled={disabled}
       aria-label={round ? "Записать кружок" : "Записать голосовое"}
       title={

@@ -1,5 +1,5 @@
 .messenger {
-  height: 100dvh;
+  height: calc(100dvh - var(--bar));
   display: flex;
   font-size: 14px;
   background: var(--chat);
@@ -318,6 +318,14 @@ input[type="search"]::-webkit-search-cancel-button {
   background: var(--side);
   border-bottom: 1px solid var(--edge);
 }
+.chat-head,
+.pinned {
+  position: relative;
+  z-index: 1;
+}
+.head-side {
+  display: contents;
+}
 .person {
   display: flex;
   align-items: center;
@@ -372,6 +380,7 @@ input[type="search"]::-webkit-search-cancel-button {
   position: relative;
   flex: 1;
   min-height: 0;
+  margin-bottom: calc(-1 * var(--low, 0px));
   display: flex;
   flex-direction: column;
 }
@@ -392,8 +401,12 @@ input[type="search"]::-webkit-search-cancel-button {
   padding: 6px clamp(10px, 2vw, 22px) 0;
   font-size: var(--font);
 }
+.entry.start {
+  height: var(--over-list, 0px);
+  padding: 0;
+}
 .entry.end {
-  height: 8px;
+  height: calc(var(--low, 0px) + 4px);
   padding: 0;
 }
 .entry.joined {
@@ -653,34 +666,52 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: 4px;
   padding-top: 7px;
 }
+/* A solid plate of its own, so that an emoji of any colour is seen on any message, on a
+   photo and on the wallpaper. The own reaction has a ring and no other colour under it. */
 .reaction-row button {
-  padding: 2px 9px;
-  border-radius: 14px;
-  background: rgb(128 150 175 / 22%);
-  font-size: 14px;
-}
-.reaction-row button {
+  --plate: #0f1a25;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  min-height: 30px;
+  padding: 2px 11px 2px 8px;
+  border-radius: 15px;
+  background: var(--plate);
+  color: #fff;
+  font-size: 18px;
+  line-height: 24px;
   opacity: 1;
 }
+[data-theme="violet"] .reaction-row button {
+  --plate: #171629;
+}
+[data-theme="black"] .reaction-row button {
+  --plate: #0b0b0d;
+}
+[data-theme="light"] .reaction-row button {
+  --plate: #fff;
+  color: #17212b;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 10%);
+}
+.reaction-row button:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 16%, var(--plate));
+}
 .reaction-row .custom-emoji {
-  width: 19px;
-  height: 19px;
+  width: 23px;
+  height: 23px;
 }
 .reaction-row button > span:last-child {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
 }
 .reaction-row button[aria-pressed="true"] {
-  background: var(--accent);
-  color: #0c1822;
+  background: color-mix(in srgb, var(--accent) 24%, var(--plate));
+  box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 .jump {
   position: absolute;
-  right: 18px;
-  bottom: 14px;
+  right: 12px;
+  bottom: calc(var(--low, 0px) + 8px);
   width: 44px;
   height: 44px;
   display: grid;
@@ -701,11 +732,16 @@ input[type="search"]::-webkit-search-cancel-button {
   font-style: normal;
 }
 .read-only {
-  width: 100%;
-  padding: 14px;
+  position: relative;
+  z-index: 1;
+  width: calc(100% - 20px);
+  margin: 2px 10px 10px;
+  padding: 12px;
+  border-radius: 22px;
   text-align: center;
   background: var(--side);
   color: var(--dim);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 22%);
 }
 .notice {
   position: fixed;
@@ -1066,23 +1102,71 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--dim);
 }
 
-/* Input */
+/* Input
+   The line lies over the wallpaper: a round button, the field and another round button. */
 .composer {
   position: relative;
-  background: var(--side);
-  border-top: 1px solid var(--edge);
+  z-index: 1;
+  padding: 2px 10px 10px;
+  pointer-events: none;
+}
+.composer > * {
+  pointer-events: auto;
 }
 .composer form,
+.composer > .line-pill,
 .recorder {
   display: flex;
   align-items: flex-end;
-  gap: 2px;
-  min-height: 52px;
-  padding: 6px 8px;
+  gap: 8px;
+}
+.composer form {
+  pointer-events: none;
+}
+.composer form > * {
+  pointer-events: auto;
+}
+.line-pill {
+  --round: 22px;
+  flex: 1;
+  min-width: 0;
+  border-radius: var(--round);
+  background: var(--side);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 22%);
+}
+.composer > .line-pill {
+  display: block;
+}
+.line-field {
+  display: flex;
+  align-items: flex-end;
+  min-height: 44px;
+  padding: 2px 5px 2px 10px;
+}
+.composer .round {
+  width: 44px;
+  height: 44px;
+  background: var(--side);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 22%);
+}
+.composer .round:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 9%, var(--side));
+}
+.line-pill .round {
+  width: 40px;
+  height: 40px;
+  background: none;
+  box-shadow: none;
+}
+.composer .send.round:not(.line-pill *) {
+  background: var(--button);
+  color: #fff;
 }
 .recorder {
   align-items: center;
   gap: 10px;
+  min-height: 44px;
+  padding: 2px 4px;
 }
 .recorder p {
   flex: 1;
@@ -1210,7 +1294,7 @@ input[type="search"]::-webkit-search-cancel-button {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 8px 12px 0 16px;
+  margin: 7px 6px 0 14px;
   padding: 2px 0 2px 12px;
   color: var(--accent);
 }
@@ -1228,12 +1312,15 @@ input[type="search"]::-webkit-search-cancel-button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 12px 0 18px;
+  margin-bottom: 6px;
+  padding: 6px 8px 6px 18px;
+  border-radius: 18px;
+  background: var(--menu);
 }
 .counter {
   position: absolute;
-  right: 60px;
-  top: -22px;
+  right: 66px;
+  top: -24px;
   padding: 1px 8px;
   border-radius: 9px;
   background: var(--side);
@@ -2252,13 +2339,18 @@ input[type="search"]::-webkit-search-cancel-button {
   flex-direction: column;
 }
 .sheet::backdrop {
+  /* The bar of the window stays as it is. */
+  top: var(--bar);
   background: rgb(0 0 0 / 46%);
 }
 .sheet.box {
   outline: 1px solid var(--line);
   outline-offset: -1px;
   width: min(400px, 94vw);
-  max-height: 90vh;
+  max-height: calc(92vh - var(--bar));
+}
+.sheet.box:not(.drawer) {
+  top: var(--bar);
 }
 .sheet > header {
   display: flex;
@@ -2571,24 +2663,25 @@ div.read-line:hover {
   justify-items: center;
   text-align: center;
 }
-.portrait > .handle {
-  margin: 2px 0 1px;
-  font-size: 14px;
-}
-.portrait > .handle:hover {
-  text-decoration: underline;
-}
 .portrait h2 {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 12px;
-  font-size: 20px;
+  gap: 5px;
+  max-width: 100%;
+  margin-top: 9px;
+  font-size: 17px;
   font-weight: 600;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
-.portrait h2 .icon {
+.portrait h2 .name-badge .icon {
   color: var(--accent);
+}
+.portrait > small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
 }
 .portrait small.online {
   color: var(--accent);
@@ -2604,31 +2697,19 @@ div.read-line:hover {
   width: 100%;
   height: 100%;
 }
-/* It has no edge at the bottom: the colour goes out into the window. */
-:is(.hero, .own-photo) > .backdrop {
-  --fade: 62px;
-  mask-image: linear-gradient(
-    #000 calc(100% - var(--fade)),
-    rgb(0 0 0 / 82%) calc(100% - var(--fade) * 0.72),
-    rgb(0 0 0 / 42%) calc(100% - var(--fade) * 0.4),
-    rgb(0 0 0 / 12%) calc(100% - var(--fade) * 0.16),
-    transparent
-  );
-}
 .hero {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   margin: 0 -18px;
-  padding: 26px 18px 16px;
+  padding: 24px 12px 12px;
+  background: var(--side);
 }
 .hero.painted {
   position: relative;
   isolation: isolate;
   flex: none;
   overflow: hidden;
-  margin-bottom: -14px;
-  padding-bottom: 34px;
 }
 .sheet .hero.painted .portrait :is(h2, small, .icon) {
   color: #fff;
@@ -2637,7 +2718,7 @@ div.read-line:hover {
   opacity: 0.72;
 }
 .hero.painted .card-actions button {
-  background: rgb(0 0 0 / 24%);
+  background: rgb(0 0 0 / 26%);
   color: #fff;
 }
 .hero.painted .card-actions .icon {
@@ -2829,8 +2910,9 @@ div.read-line:hover {
 /* Main menu slides from the left */
 .sheet.box.drawer {
   margin: 0;
+  top: var(--bar);
   width: 300px;
-  height: 100dvh;
+  height: calc(100dvh - var(--bar));
   max-height: none;
   border-radius: 0;
   background: var(--side);
@@ -2920,10 +3002,8 @@ div.read-line:hover {
 }
 .me.painted,
 .own-photo.painted {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  color: #fff;
+  margin-bottom: 0;
+  padding: 64px 14px 18px;
 }
 .own-photo.painted {
   margin-bottom: -14px;
@@ -3336,21 +3416,21 @@ mark {
 }
 .viewer .stage {
   position: absolute;
-  inset: 0 0 66px;
+  inset: 0 0 var(--foot, 66px);
   display: grid;
   place-items: center;
   overflow: hidden;
 }
 .viewer .stage > :is(img, video) {
   max-width: calc(100vw - 148px);
-  max-height: calc(100vh - 112px);
+  max-height: calc(100vh - var(--foot, 66px) - 46px);
   min-width: 0;
   min-height: 0;
   object-fit: contain;
 }
 /* Laid on its side, so its width has to fit the height of the window. */
 .viewer .stage[data-turned] > :is(img, video) {
-  max-width: calc(100vh - 112px);
+  max-width: calc(100vh - var(--foot, 66px) - 46px);
   max-height: calc(100vw - 148px);
 }
 .viewer[data-full] .stage {
@@ -3363,6 +3443,16 @@ mark {
 .viewer[data-full] .stage[data-turned] > :is(img, video) {
   max-width: 100vh;
   max-height: 100vw;
+}
+/* Over the whole screen only a caption takes some place from the picture. */
+.viewer[data-full][data-told] .stage {
+  bottom: var(--foot, 66px);
+}
+.viewer[data-full][data-told] .stage > :is(img, video) {
+  max-height: calc(100vh - var(--foot, 66px));
+}
+.viewer[data-full][data-told] .stage[data-turned] > :is(img, video) {
+  max-width: calc(100vh - var(--foot, 66px));
 }
 .viewer[data-full] > footer {
   background: linear-gradient(transparent, rgb(0 0 0 / 74%));
@@ -3428,9 +3518,12 @@ mark {
 }
 .viewer > footer > p {
   grid-column: 2;
-  max-width: min(620px, 46vw);
-  max-height: 20vh;
+  max-width: min(680px, 48vw);
+  /* Three lines, the rest is scrolled. */
+  max-height: calc(4.35em + 14px);
+  line-height: 1.45;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 7px 13px;
   border-radius: 8px;
   background: rgb(0 0 0 / 42%);
@@ -3873,16 +3966,233 @@ mark {
 
 /* Profiles */
 .sheet.box.profile {
-  width: min(440px, calc(100vw - 24px));
+  width: min(392px, calc(100vw - 24px));
+  /* One height for all pages, the window does not jump from one to another. */
+  height: min(780px, calc(92vh - var(--bar)));
+  --gap: 9px;
 }
 .profile > .sheet-body {
+  gap: 0;
+  padding: 0;
+  scrollbar-width: none;
+}
+/* Flat parts with bands between them, as in Telegram on a computer. */
+.profile .place {
+  gap: var(--gap);
+  min-height: 100%;
+}
+.profile:not(.inner) .place > :is(.part, .facts):last-child {
+  flex: 1;
+  align-content: start;
+}
+.sheet.box.profile:not(.inner) {
+  background: color-mix(in srgb, var(--side) 88%, #5b7da0);
+}
+[data-theme="black"] .sheet.box.profile:not(.inner) {
+  background: #1a1a1d;
+}
+[data-theme="light"] .sheet.box.profile:not(.inner) {
+  background: #eaeef2;
+}
+.sheet.box.profile.inner {
+  background: var(--side);
+}
+.profile.inner .place,
+.profile.inner:not(.covered) .sheet-body > :not(.place) {
   padding-inline: 14px;
 }
-.profile .hero {
-  margin: 0 -14px;
+.profile.inner .place {
+  padding-bottom: 14px;
 }
-.profile .hero:not(.painted) {
-  margin-bottom: -10px;
+.profile :is(.part, .facts) {
+  border-radius: 0;
+  background: var(--side);
+}
+.profile .part .row {
+  min-height: 42px;
+  gap: 24px;
+  padding: 6px 20px 6px 18px;
+}
+.profile .part > .row + .row::before,
+.profile .facts button + button::before {
+  display: none;
+}
+.profile .part .row > em {
+  color: var(--accent);
+}
+.profile .part:has(> .row) {
+  padding: 6px 0;
+}
+.profile .facts {
+  position: relative;
+  padding: 7px 0;
+}
+.profile .facts button:not(.flat) {
+  padding: 6px 18px 7px;
+}
+.profile .facts b {
+  font-size: 14.5px;
+}
+.profile .facts .code-button {
+  position: absolute;
+  right: 12px;
+  margin-top: -20px;
+}
+.profile .channel-card {
+  gap: 14px;
+  padding: 11px 18px 12px;
+}
+.profile .channel-card small {
+  font-size: 13.5px;
+}
+.profile .hero {
+  margin: 0 0 calc(-1 * var(--gap));
+  border-bottom: 1px solid var(--line);
+}
+.portrait-face {
+  position: relative;
+}
+.portrait .avatar.large {
+  width: 82px;
+  height: 82px;
+  font-size: 30px;
+}
+/* A story of the last day: a ring in the colours of Telegram, grey when it was seen. */
+.portrait-photo.ring {
+  padding: 3px;
+  margin: -5.5px;
+  border: 2.5px solid transparent;
+  background:
+    linear-gradient(var(--hole, #0e1621), var(--hole, #0e1621)) padding-box,
+    linear-gradient(200deg, #3ddc9a, #3a9bf4) border-box;
+}
+.portrait-photo.ring[data-seen] {
+  background:
+    linear-gradient(var(--hole, #0e1621), var(--hole, #0e1621)) padding-box,
+    linear-gradient(#7d8a97, #7d8a97) border-box;
+}
+.gift-tag {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  padding: 1px 9px 2px;
+  border: 1px solid rgb(255 255 255 / 34%);
+  border-radius: 12px;
+  background: rgb(8 9 11 / 88%);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+.level path {
+  fill: currentColor;
+}
+.level text {
+  fill: var(--hole, var(--side));
+  font-weight: 700;
+}
+.hero.painted {
+  --hole: #101114;
+}
+.sheet .hero.painted .portrait small .level {
+  color: #fff;
+}
+.profile .card-actions {
+  gap: 9px;
+}
+.profile .card-actions button {
+  max-width: none;
+  gap: 3px;
+  padding: 8px 4px 7px;
+  border-radius: 9px;
+}
+.song-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  align-self: center;
+  max-width: 100%;
+  margin: -3px 0 -2px;
+  padding: 2px 10px;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 22%);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+.hero.painted .song-pill {
+  color: #fff;
+}
+.song-pill:hover {
+  background: rgb(128 140 152 / 24%);
+}
+.song-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.song-pill > .icon {
+  flex: none;
+}
+.song-pill b {
+  font-weight: 700;
+}
+/* Stories of a profile and their albums */
+.profile .stories {
+  flex: 1;
+  align-content: start;
+}
+.albums {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: color-mix(in srgb, var(--text) 5%, var(--side));
+}
+.albums button {
+  flex: none;
+  padding: 10px 14px;
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 600;
+}
+.albums[data-none] button {
+  flex: 1;
+}
+.albums button:hover {
+  background: rgb(128 140 152 / 12%);
+}
+.albums button[aria-pressed="true"] {
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.stories .shots {
+  gap: 1px;
+}
+.stories .shots button {
+  aspect-ratio: 9 / 13;
+  border-radius: 0;
+}
+.stories .shared > p {
+  padding: 26px 20px;
+  color: var(--dim);
+  text-align: center;
+}
+.code figure {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 26px 26px 18px;
+  border-radius: 18px;
+  background: #fff;
+  color: #2f8fdb;
+  font-weight: 700;
+}
+.code canvas {
+  width: min(210px, 60vw);
+  image-rendering: pixelated;
 }
 .profile .people.part {
   max-height: none;
@@ -4022,10 +4332,6 @@ mark {
 .gifted > .reaction-row {
   justify-content: center;
   padding-top: 5px;
-}
-.gifted > .reaction-row button:not([aria-pressed="true"]) {
-  background: rgb(0 0 0 / 46%);
-  color: #fff;
 }
 .present :is(.sticker-art, .present-icon) {
   width: 132px;
@@ -5012,7 +5318,7 @@ mark {
     animation: rise 0.18s ease-out;
   }
   .composer .send .icon,
-  .composer form > .flat:last-child .icon,
+  .composer form > .round:last-child .icon,
   .sent .new,
   .row-line em.new,
   .reaction-row button {
@@ -5189,4 +5495,181 @@ mark {
     opacity: 0;
     transform: scale(0.6);
   }
+}
+
+/* The bar of the window with the lights of macOS */
+:root {
+  --bar: 0px;
+}
+:root[data-framed] {
+  --bar: 30px;
+}
+[data-framed] body {
+  background: var(--side);
+}
+.frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: var(--bar);
+  background: var(--side);
+  color: var(--dim);
+  cursor: default;
+}
+.frame b {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.frame > span {
+  position: absolute;
+  left: 12px;
+  display: flex;
+  gap: 8px;
+}
+.frame button {
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  outline: none;
+}
+.frame button svg {
+  opacity: 0;
+  fill: none;
+  stroke: rgb(0 0 0 / 62%);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+}
+.frame[data-over] svg {
+  opacity: 1;
+}
+.frame [name="close"] {
+  background: #ff5f57;
+}
+.frame [name="hide"] {
+  background: #febc2e;
+}
+.frame [name="size"] {
+  background: #28c840;
+}
+.frame[data-away]:not([data-over]) button {
+  background: color-mix(in srgb, var(--dim) 45%, var(--side));
+}
+
+/* What bots offer to press */
+.keys {
+  display: grid;
+  gap: 6px;
+  max-height: 34vh;
+  margin-top: 8px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.keys > div,
+.bot-buttons > div {
+  display: flex;
+  gap: 6px;
+}
+.keys button,
+.bot-buttons :is(button, a) {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 13px;
+  background: var(--side);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+  text-decoration: none;
+}
+.keys button > span:last-child,
+.bot-buttons :is(button, a) > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.keys button:hover:enabled {
+  background: color-mix(in srgb, var(--text) 9%, var(--side));
+}
+.with-buttons {
+  display: grid;
+  gap: 4px;
+  width: fit-content;
+  min-width: min(230px, 80%);
+  max-width: min(80%, 480px);
+}
+.with-buttons.out {
+  margin-left: auto;
+}
+[data-wide] .with-buttons {
+  max-width: 86%;
+}
+.with-buttons > .bubble {
+  width: auto;
+  max-width: none;
+}
+.with-buttons:has(> .in-group) > .bot-buttons {
+  margin-left: 42px;
+}
+.bot-buttons {
+  display: grid;
+  gap: 4px;
+}
+.bot-buttons > div {
+  gap: 4px;
+}
+.bot-buttons :is(button, a) {
+  min-height: 36px;
+  background: color-mix(in srgb, var(--in) 78%, transparent);
+}
+.bot-buttons :is(button:enabled, a):hover {
+  background: color-mix(in srgb, var(--text) 12%, var(--in));
+}
+.bot-buttons a > .icon {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  opacity: 0.6;
+}
+.bot-buttons [data-busy] {
+  animation: typing 1s infinite;
+}
+:is(.keys, .bot-buttons) .primary {
+  background: var(--button);
+  color: #fff;
+}
+:is(.keys, .bot-buttons) .danger {
+  background: #c8453c;
+  color: #fff;
+}
+:is(.keys, .bot-buttons) .success {
+  background: #3d9a50;
+  color: #fff;
+}
+.bot-menu {
+  flex: none;
+  height: 34px;
+  margin: 5px 0;
+  padding: 0 15px;
+  border-radius: 17px;
+  background: var(--button);
+  color: #fff;
+  font-weight: 600;
+}
+.bot-commands.sheet {
+  width: 300px;
+}
+.bot-commands .row small {
+  color: var(--dim);
+}
+.bot-commands .sheet-body {
+  max-height: 50vh;
 }

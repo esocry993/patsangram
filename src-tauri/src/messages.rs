@@ -1,5 +1,6 @@
 use crate::dialogs::*;
 pub mod actions;
+mod bots;
 pub mod calls;
 mod format;
 mod manage;
@@ -56,6 +57,21 @@ pub enum Command {
         duration: u32,
         length: u32,
         answer: Option<i64>,
+    },
+    // A button of the keyboard that a bot has put under the message line.
+    Press {
+        chat: i64,
+        row: usize,
+        column: usize,
+    },
+    // That keyboard is not needed any more.
+    Unkey {
+        chat: i64,
+    },
+    // A track in the own profile, by the key of the file.
+    Song {
+        key: String,
+        on: bool,
     },
     // The chat itself: pin, mute, read, clear, leave.
     Dialog {
@@ -237,6 +253,11 @@ pub struct Message {
     call: Option<calls::Past>,
     gift: Option<stars::Present>,
     poll: Option<Value>,
+    // What a bot offers to press under its message.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    buttons: Vec<Vec<Value>>,
+    #[serde(skip)]
+    payloads: HashMap<bots::Spot, String>,
     // The part of a chat where the message belongs.
     #[serde(skip)]
     topic: Value,
@@ -291,6 +312,8 @@ pub struct Inbox {
     stowed: bool,
     // Pinned messages of the open chat, the newest first.
     pins: Vec<Value>,
+    // The keyboard of a bot under the message line.
+    keyboard: Option<Value>,
     // Files outside the open chat, by key.
     #[serde(skip)]
     shelf: Arc<HashMap<String, Attachment>>,
@@ -330,6 +353,7 @@ struct Thread {
     ads: Vec<Message>,
     wall: Option<shelf::Wall>,
     pins: Vec<Value>,
+    keyboard: Option<Value>,
 }
 #[derive(Default)]
 pub struct Model {
@@ -398,6 +422,7 @@ impl Model {
             giving: self.dialogs.giving(t.chat),
             stowed: self.dialogs.vault_more(),
             pins: t.pins.clone(),
+            keyboard: t.keyboard.clone(),
             shelf: self.shelf.items.clone(),
         }
     }
@@ -530,6 +555,24 @@ impl Model {
                 send(q);
                 return;
             }
+            Command::Press { chat, row, column }
+                if chat != 0 && chat == current && self.dialogs.writable(chat) =>
+            {
+                let Some((content, answer, once)) = self.press((row, column)) else {
+                    let _ = reply.send(Err("invalid"));
+                    return;
+                };
+                self.send_content(chat, answer, content, reply, &mut send);
+                if let Some(q) = once.then(|| self.drop_keys()).flatten() {
+                    send(q)
+                }
+                return;
+            }
+            Command::Unkey { chat } if chat != 0 && chat == current => {
+                if let Some(q) = self.drop_keys() {
+                    send(q)
+                }
+            }
             Command::Sticker { chat, answer, .. }
             | Command::Voice { chat, answer, .. }
             | Command::Round { chat, answer, .. }
@@ -561,14 +604,17 @@ impl Model {
                 self.generation += 1;
                 self.dialogs.focus = chat;
                 // The line above the chat stays while another part of it is loaded.
-                let pins = if chat == current {
-                    std::mem::take(&mut self.thread.pins)
+                // So does the keyboard below it.
+                let (pins, keyboard) = if chat == current {
+                    let t = &mut self.thread;
+                    (std::mem::take(&mut t.pins), t.keyboard.take())
                 } else {
-                    vec![]
+                    Default::default()
                 };
                 self.thread = Thread {
                     chat,
                     pins,
+                    keyboard,
                     anchor: id,
                     newer: id != 0,
                     external: !self.dialogs.available(chat),
@@ -577,6 +623,9 @@ impl Model {
                 send(json!({"@type":"openChat","chat_id":chat}));
                 send(self.page());
                 send(self.pinned(0));
+                if let Some(q) = self.keys() {
+                    send(q)
+                }
                 self.wall(&mut send);
                 for id in self.dialogs.wanted(chat) {
                     send(json!({"@type":"getUserFullInfo","user_id":id,"@extra":{"full":id}}))
@@ -895,6 +944,8 @@ impl Model {
             call: calls::Past::parse(&m["content"]),
             gift,
             poll: manage::poll(&m["content"]),
+            buttons: bots::buttons(&m["reply_markup"]),
+            payloads: bots::payloads(&m["reply_markup"]),
             topic: m["topic_id"].clone(),
             from: num(&from["user_id"]),
             forward: match kind(origin) {
@@ -1172,6 +1223,12 @@ impl Model {
             }
             return;
         }
+        if let Some(generation) = extra["keys"].as_u64() {
+            if generation == self.generation && kind(v) == "message" {
+                self.show_keys(v)
+            }
+            return;
+        }
         if extra["ads"].as_u64() == Some(self.generation) {
             self.thread.ads = list(&v["messages"])
                 .iter()
@@ -1235,6 +1292,7 @@ impl Model {
                 self.dirty = true;
             }
             "updateMessageIsPinned" => send(self.pinned(0)),
+            "updateChatReplyMarkup" => self.show_keys(&v["reply_markup_message"]),
             "updateChatAction" => {
                 let from = &v["sender_id"];
                 let id = num(&from["user_id"]) + num(&from["chat_id"]);
@@ -1321,7 +1379,9 @@ impl Model {
                             None
                         };
                     } else {
-                        m.edited = num(&v["edit_date"]) > 0
+                        m.edited = num(&v["edit_date"]) > 0;
+                        m.buttons = bots::buttons(&v["reply_markup"]);
+                        m.payloads = bots::payloads(&v["reply_markup"]);
                     }
                     self.dirty = true
                 }

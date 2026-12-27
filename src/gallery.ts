@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Attachment } from "./Media"
+import { settings } from "./settings"
 
 export type Shot = {
   file: Attachment
@@ -8,6 +9,8 @@ export type Shot = {
   // The message, when it is one. Without it these are photos of a profile.
   id?: number
   caption?: string | null
+  // Telegram counts who has seen a story.
+  story?: { chat: number; id: number }
 }
 // With a chat the window finds the other photos and videos of this chat itself.
 export type Album = { shots: Shot[]; chat: number }
@@ -19,7 +22,11 @@ export function showGallery(shots: Shot[], index: number, chat = 0) {
     const album: Album = { shots: shots.slice(0, 500), chat }
     localStorage.setItem(key, JSON.stringify(album))
   } catch {}
-  return invoke("viewer", { key: shots[index].file.key })
+  return invoke("viewer", {
+    key: shots[index].file.key,
+    full: settings().viewerFull,
+    secret: shots.some((s) => s.file.locked),
+  })
 }
 export function gallery(): Album {
   try {

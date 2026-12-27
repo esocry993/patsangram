@@ -150,15 +150,15 @@ export function OwnActions({
           void choosePicture().then((src) => src && setSource(src))
         }
       >
-        <Icon name="camera" size={24} />
+        <Shape name="camera" size={22} />
         Новое фото
       </button>
       <button onClick={story}>
-        <Icon name="story" size={24} />
+        <Icon name="story" size={22} />
         История
       </button>
       <button onClick={edit}>
-        <Icon name="edit" size={24} />
+        <Icon name="pencil" size={22} />
         Изменить
       </button>
       {source && (
@@ -441,7 +441,9 @@ export function Account({ me, logout }: { me: number; logout: () => void }) {
   return (
     <>
       <div className={"own-photo" + (card.paint ? " painted" : "")}>
-        {card.paint && <Backdrop paint={card.paint} unit={58} middle={128} />}
+        {card.paint && (
+          <Backdrop paint={card.paint} unit={58} middle={128} deep />
+        )}
         <button
           aria-label="Новое фото"
           title="Новое фото"

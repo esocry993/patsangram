@@ -81,9 +81,39 @@ pub enum Inspect {
         ids: Vec<i64>,
     },
     Replies,
+    // Old stories: all of the own ones, or those that a profile shows to everybody.
     Stories {
         chat: i64,
         from: i64,
+        #[serde(default)]
+        page: bool,
+        #[serde(default)]
+        album: i64,
+        #[serde(default)]
+        limit: i64,
+    },
+    Albums {
+        chat: i64,
+    },
+    // The stories of the last day, the oldest first.
+    Live {
+        chat: i64,
+    },
+    // The music of a profile.
+    Songs {
+        id: i64,
+        from: i64,
+    },
+    // A button under a message of a bot.
+    Press {
+        chat: i64,
+        id: i64,
+        row: usize,
+        column: usize,
+    },
+    // What a bot understands after a slash.
+    Commands {
+        id: i64,
     },
     // Everything below belongs to a person or a chat, open or not.
     Photos {
@@ -189,7 +219,19 @@ pub(super) enum Step {
     Plain,
     Tools(i64),
     Replies,
-    Stories,
+    // Where the page of an album has begun, for the others nothing.
+    Stories(Option<i64>),
+    Albums,
+    // The stories that are still to be asked for, and those that have come.
+    Live {
+        chat: i64,
+        rest: Vec<i64>,
+        items: Vec<Value>,
+        read: i64,
+    },
+    Songs(i64),
+    Callback,
+    Commands,
     Card(i64),
     Members(i64, Value),
     Sessions,
@@ -384,6 +426,13 @@ impl Model {
         let t = &self.thread;
         Some(match request {
             Inspect::Profile { id } => Query::Ask(self.dialogs.full_info(id)?, Step::Card(id)),
+            Inspect::Commands { id } => Query::Ask(self.dialogs.full_info(id)?, Step::Commands),
+            Inspect::Press {
+                chat,
+                id,
+                row,
+                column,
+            } => return self.callback(chat, id, (row, column)),
             Inspect::Sessions => Query::Ask(json!({"@type":"getActiveSessions"}), Step::Sessions),
             Inspect::Properties { chat, id } | Inspect::Reactions { chat, id }
                 if chat != 0 && chat == t.chat && t.rows.contains_key(&id) =>
@@ -463,6 +512,10 @@ impl Model {
                 ))
             }
             Step::Card(id) => ready(self.dialogs.profile(id, v)?),
+            Step::Commands => ready(bots::commands(v)),
+            Step::Callback if kind(v) == "callbackQueryAnswer" => {
+                ready(json!({"text":v["text"],"alert":v["show_alert"],"url":v["url"]}))
+            }
             Step::Members(id, mut full) => {
                 full["members"] = v["members"].clone();
                 ready(self.dialogs.profile(id, &full)?)
@@ -521,7 +574,9 @@ impl Model {
             step @ (Step::Plain
             | Step::Tools(_)
             | Step::Replies
-            | Step::Stories
+            | Step::Stories(_)
+            | Step::Albums
+            | Step::Live { .. }
             | Step::Posts
             | Step::Forwards) => self.managed(step, v),
             step @ (Step::Market

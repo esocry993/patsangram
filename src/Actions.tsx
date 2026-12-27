@@ -5,6 +5,7 @@ import { Rows } from "./Menu"
 import { Icon } from "./icons"
 import {
   command,
+  explain,
   type Action,
   type Dialog,
   type Emote,
@@ -222,6 +223,15 @@ export function Actions({
                 void copyImage(source(file.key)).catch(() =>
                   report("Не удалось скопировать."),
                 ),
+            },
+          !!saved &&
+            !!file.song && {
+              icon: "music",
+              label: "Добавить в профиль",
+              run: () =>
+                void command({ kind: "song", key: file.key, on: true })
+                  .then(() => report("Трек теперь в вашем профиле."))
+                  .catch((e) => report(explain(e))),
             },
           !!saved && {
             icon: "save",

@@ -44,6 +44,8 @@ export interface Attachment {
   pack?: string
   lost: boolean
   spoiler: boolean
+  // It may be seen, but not saved.
+  locked?: boolean
   progress: number | null
   ready: boolean
   failed: boolean

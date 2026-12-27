@@ -69,9 +69,7 @@ export function Sheet({
     const edge = box.getBoundingClientRect().top + 46
     ref.current?.toggleAttribute(
       "data-scrolled",
-      name
-        ? top > 0 && name.getBoundingClientRect().bottom < edge
-        : top > 60,
+      name ? top > 0 && name.getBoundingClientRect().bottom < edge : top > 60,
     )
   }
   return createPortal(

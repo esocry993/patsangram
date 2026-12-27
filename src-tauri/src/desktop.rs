@@ -135,11 +135,12 @@ pub fn introduce(_: &std::path::Path) {}
 
 // Shows a photo or a video of the open chat in its own window.
 #[tauri::command]
-pub async fn viewer(app: AppHandle, key: String) -> Result<(), ()> {
+pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Result<(), ()> {
     if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(());
     }
     if let Some(w) = app.get_webview_window("viewer") {
+        let _ = w.set_content_protected(secret);
         w.eval(format!(
             "window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
         ))
@@ -179,6 +180,10 @@ pub async fn viewer(app: AppHandle, key: String) -> Result<(), ()> {
         }
         None => window.inner_size(1000.0, 720.0).center(),
     }
+    // As the last photo was left, see settings.ts.
+    .fullscreen(full)
+    // What its author does not let others save is not seen on screenshots either.
+    .content_protected(secret)
     .build()
     .map(|_| ())
     .map_err(|_| ())
@@ -192,6 +197,22 @@ pub async fn expand_viewer(window: WebviewWindow) -> Result<bool, ()> {
     let full = !window.is_fullscreen().map_err(|_| ())?;
     window.set_fullscreen(full).map_err(|_| ())?;
     Ok(full)
+}
+// The page draws the bar of the main window itself, see Frame.tsx.
+#[tauri::command]
+pub async fn frame(window: WebviewWindow, act: String) -> Result<(), ()> {
+    if window.label() != "main" {
+        return Err(());
+    }
+    match act.as_str() {
+        "drag" => window.start_dragging(),
+        "hide" => window.minimize(),
+        "close" => window.close(),
+        "size" if window.is_maximized().unwrap_or(false) => window.unmaximize(),
+        "size" => window.maximize(),
+        _ => return Err(()),
+    }
+    .map_err(|_| ())
 }
 // Without a frame the window is moved by the place around the picture.
 #[tauri::command]

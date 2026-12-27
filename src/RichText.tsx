@@ -223,6 +223,7 @@ export function Editor({
   previous,
   handle,
   label = "Сообщение",
+  hint,
 }: {
   value: Draft
   change: (d: Draft) => void
@@ -235,6 +236,8 @@ export function Editor({
   previous?: () => void
   handle: React.RefObject<EditorHandle | null>
   label?: string
+  // Seen in the empty field instead of the label.
+  hint?: string
 }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const mirror = useRef<HTMLDivElement>(null)
@@ -401,7 +404,7 @@ export function Editor({
         rows={1}
         dir="auto"
         aria-label={label}
-        placeholder={label}
+        placeholder={hint || label}
         readOnly={disabled}
         value={value.text}
         onScroll={(e) => {

@@ -134,7 +134,7 @@ button:disabled {
 .splash {
   display: grid;
   place-items: center;
-  height: 100dvh;
+  height: calc(100dvh - var(--bar));
   background: #0e1621;
 }
 .splash img {
@@ -165,7 +165,7 @@ button:disabled {
 .login {
   background: radial-gradient(ellipse at top, #1d3750, transparent 70%);
   overflow: auto;
-  height: 100dvh;
+  height: calc(100dvh - var(--bar));
 }
 .login section {
   background: var(--side);

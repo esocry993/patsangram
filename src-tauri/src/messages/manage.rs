@@ -20,6 +20,7 @@ const GET: &[&str] = &[
     "getChatBoostLink",
     "canPostStory",
     "getSuitablePersonalChats",
+    "getPhoneNumberInfo",
 ];
 const SET: &[&str] = &[
     "setUserPrivacySettingRules",
@@ -44,6 +45,14 @@ const SET: &[&str] = &[
     "toggleChatHasProtectedContent",
     "setPollAnswer",
     "deleteStory",
+    "toggleStoryIsPostedToChatPage",
+    "createStoryAlbum",
+    "deleteStoryAlbum",
+    "addStoryAlbumStories",
+    "removeStoryAlbumStories",
+    // Telegram counts a view only when it is told about it.
+    "openStory",
+    "closeStory",
 ];
 fn named(list: &[&str], name: &str, mut args: Value) -> Option<Value> {
     if !list.contains(&name) || !args.is_object() {
@@ -230,12 +239,52 @@ impl Model {
                 .map(|m| json!({"id":m["id"],"date":m["date"],"text":body(&m["content"])}))
                 .collect(),
             Step::Replies => self.replies.values().cloned().collect(),
-            Step::Stories => {
+            Step::Albums => list(&v["albums"])
+                .iter()
+                .map(|a| json!({"id":a["id"],"name":a["name"]}))
+                .collect(),
+            Step::Live {
+                chat,
+                mut rest,
+                mut items,
+                mut read,
+            } => {
+                if kind(v) == "chatActiveStories" {
+                    read = num(&v["max_read_story_id"]);
+                    let all = list(&v["stories"]).iter().rev();
+                    rest = all
+                        .filter(|s| s["is_live"] != true)
+                        .map(|s| num(&s["story_id"]))
+                        .take(40)
+                        .collect();
+                } else {
+                    items.extend(self.story(v));
+                }
+                // One after another, the oldest first.
+                if let Some(id) = rest.pop() {
+                    return Some(Query::Ask(
+                        json!({"@type":"getStory","story_poster_chat_id":chat,"story_id":id,"only_local":false}),
+                        Step::Live {
+                            chat,
+                            rest,
+                            items,
+                            read,
+                        },
+                    ));
+                }
+                json!({"items":items,"read":read})
+            }
+            Step::Stories(from) => {
                 let items: Vec<_> = list(&v["stories"])
                     .iter()
                     .filter_map(|s| self.story(s))
                     .collect();
-                let next = list(&v["stories"]).last().map_or(0, |s| num(&s["id"]));
+                let last = list(&v["stories"]).last();
+                // An album is counted from its beginning, the rest goes on after a story.
+                let next = match from {
+                    Some(at) => last.map_or(0, |_| at + list(&v["stories"]).len() as i64),
+                    None => last.map_or(0, |s| num(&s["id"])),
+                };
                 json!({"items":items,"total":v["total_count"],"next":next})
             }
             _ => return None,
@@ -248,11 +297,15 @@ impl Model {
             "storyContentVideo" => json!({"@type":"messageVideo","video":s["content"]["video"]}),
             _ => return None,
         };
-        let file = self.shelf.put(Attachment::parse(&c)?);
+        let mut file = Attachment::parse(&c)?;
+        // Its author does not want it to be saved.
+        file.locked = s["can_be_forwarded"] == false && s["can_be_deleted"] != true;
+        let file = self.shelf.put(file);
         let thumb = people::small(&c).map(|a| self.shelf.put(a));
         Some(
             json!({"id":s["id"],"date":s["date"],"out":true,"sender":"","file":file,"thumb":thumb.map(|t| t.key),
-            "text":string(&s["caption"]["text"]),"links":[],"views":num(&s["interaction_info"]["view_count"]),"kept":s["is_posted_to_chat_page"]}),
+            "text":string(&s["caption"]["text"]),"caption":string(&s["caption"]["text"]),"links":[],"views":num(&s["interaction_info"]["view_count"]),"kept":s["is_posted_to_chat_page"],
+            "album":s["can_be_added_to_album"]==true,"albums":s["album_ids"],"toggle":s["can_toggle_is_posted_to_chat_page"]==true,"erase":s["can_be_deleted"]==true}),
         )
     }
     // Who shared a post where everybody can see it.
@@ -436,6 +489,19 @@ fn the_page_is_understood() {
         json!({"kind":"act","chat":1,"id":2,"action":{"kind":"react","emoji":"","custom":"5","remove":false}})
     ));
     assert!(inspect(json!({"kind":"stories","chat":1,"from":0})));
+    assert!(inspect(
+        json!({"kind":"stories","chat":1,"from":0,"page":true,"limit":1})
+    ));
+    assert!(inspect(json!({"kind":"albums","chat":1})));
+    assert!(inspect(json!({"kind":"live","chat":1})));
+    assert!(inspect(json!({"kind":"songs","id":1,"from":0})));
+    assert!(inspect(json!({"kind":"commands","id":1})));
+    assert!(inspect(
+        json!({"kind":"press","chat":1,"id":2,"row":0,"column":0})
+    ));
+    assert!(command(json!({"kind":"press","chat":1,"row":0,"column":0})));
+    assert!(command(json!({"kind":"unkey","chat":1})));
+    assert!(command(json!({"kind":"song","key":"0","on":true})));
     assert!(inspect(json!({"kind":"peek","chat":1,"from":0})));
     assert!(inspect(json!({"kind":"fetch","key":"0"})));
 }
