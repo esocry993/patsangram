@@ -13,7 +13,12 @@ openssl=45e844fa2a14ec92d146bd8f5778ac130b6625fb
 
 take() {
   git init -q "$work/$3"
-  git -C "$work/$3" fetch -q --depth 1 "$1" "$2"
+  # The network of a fresh machine is not always there at once.
+  for pause in 5 20 60 0; do
+    git -C "$work/$3" fetch -q --depth 1 "$1" "$2" && break
+    [ $pause != 0 ] || return 1
+    sleep $pause
+  done
   git -C "$work/$3" checkout -q FETCH_HEAD
   [ "$(git -C "$work/$3" rev-parse HEAD)" = "$2" ]
 }
