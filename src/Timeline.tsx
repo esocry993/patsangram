@@ -239,11 +239,6 @@ export function Timeline({
 }) {
   useReadReceipts(chat.id)
   const ref = useRef<VirtuosoHandle>(null)
-<<<<<<< HEAD
-=======
-  const box = useRef<HTMLDivElement>(null)
-  const keep = useEdges(box)
->>>>>>> main
   const { reactions } = useSettings()
   const [bottom, setBottom] = useState(true)
   const [action, setAction] = useState<{ id: number; spot: Spot }>()
@@ -322,7 +317,7 @@ export function Timeline({
     [],
   )
   const area = useRef<HTMLDivElement>(null)
-  useEdges(area)
+  const keep = useEdges(area)
   useAnswerPull(area, (id) => {
     const m = byId.get(id)
     return m && answerable(chat, m) ? () => reply(id) : undefined
