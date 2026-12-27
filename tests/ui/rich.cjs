@@ -845,9 +845,9 @@ const scenarios = {
   async "rare actions of a profile are behind the dots"(p) {
     await p.getByLabel("Открыть профиль").click()
     await p.locator(".facts").waitFor()
-    assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Звонок", "Видео", "Звук", "Ещё"])
+    assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Чат", "Звонок", "Звук", "Ещё"])
     await click(p, "Ещё")
-    assert.deepEqual(await rows(p), ["Подарить подарок", "Поиск в чате", "Изменить контакт", "Обои чата", "Удалённые сообщения", "Заблокировать"])
+    assert.deepEqual(await rows(p), ["Подарить подарок", "Видеозвонок", "Поиск в чате", "Изменить контакт", "Обои чата", "Удалённые сообщения", "Заблокировать"])
     // The menu does not leave the window.
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.x >= 0 && box.x + box.width <= 1080 && box.y + box.height <= 740)
@@ -1628,6 +1628,21 @@ const scenarios = {
     await p.waitForTimeout(80)
     assert.deepEqual(await sent(), [])
   },
+  async "deleted messages are closed by a press beside them"(p) {
+    const box = p.locator(".records-box")
+    for (const side of [(b) => [b.x - 30, b.y + 60], (b) => [b.x + b.width + 30, b.y + 60], (b) => [b.x + 60, b.y - 12], (b) => [b.x + 60, b.y + b.height + 12]]) {
+      await p.getByLabel("Действия с чатом").click()
+      await pick(p, "Удалённые сообщения")
+      await box.waitFor()
+      await p.waitForTimeout(250)
+      const b = await box.boundingBox()
+      await p.mouse.click(b.x + 40, b.y + b.height - 5)
+      await p.waitForTimeout(60)
+      assert.equal(await box.count(), 1)
+      await p.mouse.click(...side(b))
+      await box.waitFor({ state: "detached" })
+    }
+  },
   async "a blocked person has a profile"(p) {
     await p.getByLabel("Меню").click()
     await click(p, "Настройки")
@@ -1635,8 +1650,16 @@ const scenarios = {
     await p.locator(".settings .row", { hasText: "Заблокированные" }).click()
     await sheet(p).getByText("@anya").waitFor()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/blocked2.png" })
+    await p.evaluate(() => (window.stranger = 31))
     await sheet(p).getByRole("button", { name: "Аня" }).click()
     await p.locator(".facts").waitFor()
+    // The chat and the contact are at hand, not behind the dots.
+    const buttons = sheet(p).locator(".card-actions button")
+    assert.deepEqual(await buttons.allInnerTexts(), ["Чат", "Звонок", "В контакты", "Ещё"])
+    if (process.env.SHOTS) await p.waitForTimeout(250), await p.screenshot({ path: process.env.SHOTS + "/blocked3.png" })
+    await click(p, "Ещё")
+    assert.ok(!(await rows(p)).includes("Добавить в контакты"))
+    await p.keyboard.press("Escape")
     assert.equal(await p.locator(".portrait .handle").innerText(), "@name31")
     // Closing the profile leads back to the list.
     await p.keyboard.press("Escape")

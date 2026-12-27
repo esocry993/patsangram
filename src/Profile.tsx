@@ -357,12 +357,12 @@ export function Profile({
   const callable = person && !card.bot
   const actions = card
     ? [
-        write &&
-          card.kind === "user" && {
-            icon: "chat",
-            label: "Написать",
-            run: () => write(card.id),
-          },
+        card.kind === "user" && {
+          icon: "chat",
+          label: "Чат",
+          // The chat that is open is under this window already.
+          run: () => (write ? write(card.id) : close()),
+        },
         callable && {
           icon: "phone",
           label: "Звонок",
@@ -370,14 +370,6 @@ export function Profile({
           hint: card.call ? undefined : "Человек не принимает звонки",
           run: () => call(false),
         },
-        callable &&
-          !write &&
-          card.video && {
-            icon: "video",
-            label: "Видео",
-            off: !card.call,
-            run: () => call(true),
-          },
         chat && {
           icon: muted ? "mute" : "bell",
           label: muted ? "Без звука" : "Звук",
@@ -390,6 +382,12 @@ export function Profile({
         },
         card.kind !== "user" &&
           search && { icon: "search", label: "Поиск", run: search },
+        person &&
+          !card.contact && {
+            icon: "user",
+            label: "В контакты",
+            run: contact,
+          },
         {
           icon: "dots",
           label: "Ещё",
@@ -418,7 +416,6 @@ export function Profile({
           run: () => gift(card.title),
         },
         callable &&
-          !!write &&
           !!card.video && {
             icon: "video",
             label: "Видеозвонок",
@@ -426,11 +423,12 @@ export function Profile({
           },
         card.kind === "user" &&
           search && { icon: "search", label: "Поиск в чате", run: search },
-        person && {
-          icon: card.contact ? "edit" : "user",
-          label: card.contact ? "Изменить контакт" : "Добавить в контакты",
-          run: contact,
-        },
+        person &&
+          !!card.contact && {
+            icon: "edit",
+            label: "Изменить контакт",
+            run: contact,
+          },
         person && { icon: "photo", label: "Обои чата", run: wall },
         archive && {
           icon: "trash",

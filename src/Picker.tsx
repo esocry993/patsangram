@@ -12,6 +12,17 @@ function place({ x, y }: Point) {
     : { left, top: y, bottom: "auto", maxHeight: window.innerHeight - y - 8 }
 }
 // With a point the sheet is a context menu, otherwise a centered dialog.
+// A press on the shade: it belongs to the dialog, but lies outside of its window.
+export function beside(e: React.MouseEvent) {
+  if (e.target !== e.currentTarget) return false
+  const box = e.currentTarget.getBoundingClientRect()
+  return (
+    e.clientX < box.left ||
+    e.clientX > box.right ||
+    e.clientY < box.top ||
+    e.clientY > box.bottom
+  )
+}
 export function Sheet({
   title,
   close,
