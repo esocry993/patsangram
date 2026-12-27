@@ -1,4 +1,4 @@
-use crate::dialogs::{body, kind, list, num, string, Dialogs};
+use crate::dialogs::{body, kind, list, num, Dialogs};
 use serde_json::{json, Value};
 use std::{
     collections::VecDeque,
@@ -292,6 +292,8 @@ mod screen {
 pub fn subscribe() -> Value {
     json!({"@type":"setOption","name":"notification_group_count_max","value":{"@type":"optionValueInteger","value":"25"},"@extra":"notification-option"})
 }
+// A phone has no window for them.
+#[cfg_attr(mobile, allow(dead_code))]
 enum News {
     Came {
         chat: i64,
@@ -392,7 +394,7 @@ fn a_popup_shows_no_more_than_is_allowed() {
     let mut n = json!({"id":7,"type":{"@type":"notificationTypeNewMessage","show_preview":true,"message":{"content":{"@type":"messageText","text":{"text":"я".repeat(900)}}}}});
     let p = popup(&n, 42, &dialogs);
     assert_eq!((num(&p["id"]), num(&p["chat"])), (7, 42));
-    assert_eq!(string(&p["text"]).chars().count(), 240);
+    assert_eq!(p["text"].as_str().unwrap().chars().count(), 240);
     n["type"]["show_preview"] = json!(false);
     assert_eq!(popup(&n, 42, &dialogs)["text"], "Новое сообщение");
 }
