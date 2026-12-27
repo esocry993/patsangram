@@ -310,36 +310,60 @@ input[type="search"]::-webkit-search-cancel-button {
 [data-theme="light"] .shade {
   opacity: 0.4;
 }
+/* The head of a chat lies over the messages: the name in the middle, the buttons on the
+   right, as in Telegram for macOS. */
 .chat-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
-  padding: 6px 12px;
-  background: var(--side);
-  border-bottom: 1px solid var(--edge);
+  gap: 8px;
+  padding: 8px 10px 4px;
+  pointer-events: none;
+}
+.chat-head > * {
+  pointer-events: auto;
 }
 .chat-head,
 .pinned {
   position: relative;
   z-index: 1;
 }
+.chat-head > .person,
+.head-side:last-child,
+.pinned {
+  background: var(--side);
+  box-shadow: 0 1px 5px rgb(0 0 0 / 22%);
+}
 .head-side {
-  display: contents;
+  display: flex;
+  justify-self: start;
+  align-items: center;
+}
+.head-side:last-child {
+  justify-self: end;
+  padding: 0 3px;
+  border-radius: 22px;
+}
+.head-side:last-child .flat {
+  height: 44px;
+}
+.head-side:last-child .flat:hover:enabled {
+  background: none;
 }
 .person {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  flex: 1;
+  height: 44px;
   min-width: 0;
-  padding: 2px 6px;
-  border-radius: 10px;
-  text-align: left;
+  max-width: 100%;
+  padding: 2px 24px;
+  border-radius: 22px;
+  text-align: center;
 }
-.person .avatar {
-  width: 40px;
-  height: 40px;
-  font-size: 15px;
+.person .with-badge {
+  display: flex;
+  justify-content: center;
+}
+.person small {
+  line-height: 1.25;
 }
 .person b,
 .person small {
@@ -380,7 +404,7 @@ input[type="search"]::-webkit-search-cancel-button {
   position: relative;
   flex: 1;
   min-height: 0;
-  margin-bottom: calc(-1 * var(--low, 0px));
+  margin: calc(-1 * var(--high, 0px)) 0 calc(-1 * var(--low, 0px));
   display: flex;
   flex-direction: column;
 }
@@ -401,8 +425,11 @@ input[type="search"]::-webkit-search-cancel-button {
   padding: 6px clamp(10px, 2vw, 22px) 0;
   font-size: var(--font);
 }
+.history > .pill {
+  margin-top: calc(var(--high, 0px) + 8px);
+}
 .entry.start {
-  height: var(--over-list, 0px);
+  height: calc(var(--high, 0px) + 4px);
   padding: 0;
 }
 .entry.end {
@@ -1551,9 +1578,10 @@ input[type="search"]::-webkit-search-cancel-button {
   align-items: center;
   min-width: 0;
   height: 48px;
+  margin: 4px 10px 0;
   padding-right: 12px;
-  border-bottom: 1px solid var(--edge);
-  background: var(--side);
+  border-radius: 24px;
+  overflow: hidden;
 }
 .pin-main {
   display: flex;
@@ -5842,7 +5870,4 @@ mark {
   width: 100%;
   height: calc(100% - var(--bar));
   pointer-events: none;
-}
-.blast[hidden] {
-  display: none;
 }

@@ -188,23 +188,12 @@ export function Messenger({ network, logout, authError }: Props) {
               >
                 <Icon name="back" />
               </button>
-              {/* On glass the photo stands apart from the name, as on an iPhone. */}
-              {s.glass && (
-                <button
-                  className="head-face"
-                  aria-label="Фото профиля"
-                  onClick={() => show({ kind: "profile", id: selected.id })}
-                >
-                  <Avatar chat={selected} />
-                </button>
-              )}
             </span>
             <button
               className="person"
               aria-label="Открыть профиль"
               onClick={() => show({ kind: "profile", id: selected.id })}
             >
-              {!s.glass && <Avatar chat={selected} />}
               <span className="detail">
                 <b dir="auto" className="with-badge">
                   <span>{clean(selected.title) || "Без имени"}</span>

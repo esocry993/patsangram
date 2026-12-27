@@ -13,6 +13,8 @@ export type Point = { x: number; y: number }
 // Grow away from the nearest edge, so that late rows do not move the menu.
 function place({ x, y }: Point) {
   const left = Math.max(8, Math.min(x, window.innerWidth - 258))
+  // A menu never lies over the bar of the window.
+  const bar = document.querySelector<HTMLElement>(".frame")?.offsetHeight ?? 0
   // For what grows wider later, see the reactions.
   const edge = { "--left": left + "px" }
   return y > window.innerHeight / 2
@@ -21,7 +23,7 @@ function place({ x, y }: Point) {
         left,
         top: "auto",
         bottom: window.innerHeight - y,
-        maxHeight: y - 8,
+        maxHeight: y - 8 - bar,
       }
     : {
         ...edge,

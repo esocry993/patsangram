@@ -17,7 +17,6 @@
 [data-glass]
   :is(
     .chat-head > .person,
-    .head-face,
     .head-side:last-child,
     .pinned,
     .composer .line-pill,
@@ -36,73 +35,6 @@
 [data-glass] .keys button:not(.primary, .danger, .success):hover:enabled,
 [data-glass] .read-only:is(button):hover {
   background: color-mix(in srgb, var(--text) 14%, var(--glass));
-}
-/* The head falls apart into a photo, a name and the buttons. */
-[data-glass] .conversation {
-  --over-list: calc(var(--high, 0px) + 4px);
-}
-[data-glass] .history {
-  margin-top: calc(-1 * var(--high, 0px));
-}
-[data-glass] .history > .pill {
-  margin-top: calc(var(--high, 0px) + 8px);
-}
-[data-glass] .chat-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
-  gap: 8px;
-  padding: 8px 10px 4px;
-  border: 0;
-  background: none;
-  pointer-events: none;
-}
-[data-glass] .chat-head > * {
-  pointer-events: auto;
-}
-[data-glass] .head-side {
-  display: flex;
-  justify-self: start;
-  align-items: center;
-  gap: 8px;
-}
-[data-glass] .head-side:last-child {
-  justify-self: end;
-  gap: 0;
-  padding: 0 3px;
-  border-radius: 22px;
-}
-[data-glass] .head-side:last-child .flat {
-  height: 44px;
-}
-[data-glass] .head-side:last-child .flat:hover:enabled {
-  background: none;
-}
-[data-glass] .head-face {
-  width: 44px;
-  height: 44px;
-  padding: 3px;
-  border-radius: 50%;
-}
-[data-glass] .head-face .avatar {
-  width: 38px;
-  height: 38px;
-  font-size: 14px;
-}
-[data-glass] .chat-head > .person {
-  height: 44px;
-  padding: 2px 24px;
-  border-radius: 22px;
-  text-align: center;
-}
-[data-glass] .chat-head .detail {
-  min-width: 0;
-}
-[data-glass] .chat-head .with-badge {
-  display: flex;
-  justify-content: center;
-}
-[data-glass] .chat-head small {
-  line-height: 1.25;
 }
 [data-glass] :is(.chat-head, .pinned, .composer, .read-only) {
   color: #fff;
@@ -130,12 +62,6 @@
 }
 [data-glass][data-theme="light"] .composer textarea::placeholder {
   color: rgb(20 30 40 / 60%);
-}
-[data-glass] .pinned {
-  margin: 4px 10px 0;
-  border: 0;
-  border-radius: 24px;
-  overflow: hidden;
 }
 [data-glass] .pin-main:hover {
   background: rgb(255 255 255 / 8%);

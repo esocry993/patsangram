@@ -1,11 +1,19 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { still } from "./motion"
 
 // The program opens with a bang, like the video montages of 2015: a flash, fire, sparks, a
 // ring and a window that shakes. Once per start: from its place near the clock the window
 // comes back without it. There is no sound, and nothing is left behind.
 const LONG = 1200
-let done = false
+// Lives as long as the program: a page that is loaded again is no new start.
+const DONE = "rustgram.bang"
+const first = () => {
+  try {
+    return !sessionStorage.getItem(DONE)
+  } catch {
+    return false
+  }
+}
 
 const between = (a: number, b: number) => a + Math.random() * (b - a)
 const out = (t: number) => 1 - (1 - t) ** 3
@@ -22,8 +30,10 @@ function ball(stops: [number, string][]) {
 }
 
 function explode(canvas: HTMLCanvasElement, end: () => void) {
-  const w = (canvas.width = canvas.offsetWidth)
-  const h = (canvas.height = canvas.offsetHeight)
+  // Fire is soft anyway: a large window does not need all of its points.
+  const small = Math.min(1, 1280 / canvas.offsetWidth)
+  const w = (canvas.width = canvas.offsetWidth * small)
+  const h = (canvas.height = canvas.offsetHeight * small)
   const g = canvas.getContext("2d")!
   const reach = Math.hypot(w, h) / 2
   const white = ball([
@@ -72,7 +82,8 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
   const start = performance.now()
   let frame = 0
   const draw = (now: number) => {
-    const t = Math.min(1, (now - start) / LONG)
+    // The time of the first frame can lie before the start.
+    const t = Math.min(1, Math.max(0, now - start) / LONG)
     g.globalCompositeOperation = "source-over"
     g.clearRect(0, 0, w, h)
     g.save()
@@ -150,7 +161,12 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
   }
   draw(start)
   frame = requestAnimationFrame(draw)
-  return () => cancelAnimationFrame(frame)
+  // A computer that is too slow for the frames is not made to wait for them.
+  const late = setTimeout(end, LONG + 300)
+  return () => {
+    clearTimeout(late)
+    cancelAnimationFrame(frame)
+  }
 }
 // Weaker with every push.
 function shake(window_: Element) {
@@ -170,17 +186,17 @@ function shake(window_: Element) {
 
 export function Blast() {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const [on, turn] = useState(() => first() && !still())
   useEffect(() => {
-    const box = canvas.current!
-    if (done || still()) return box.remove()
-    done = true
+    sessionStorage.setItem(DONE, "1")
+    if (!on) return
     const main = document.querySelector(".messenger")
     const moving = main?.animate ? shake(main) : undefined
-    const stop = explode(box, () => (box.hidden = true))
+    const stop = explode(canvas.current!, () => turn(false))
     return () => {
       stop()
       moving?.cancel()
     }
-  }, [])
-  return <canvas ref={canvas} className="blast" aria-hidden />
+  }, [on])
+  return on ? <canvas ref={canvas} className="blast" aria-hidden /> : null
 }
