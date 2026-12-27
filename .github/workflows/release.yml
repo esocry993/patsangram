@@ -49,7 +49,7 @@ jobs:
     name: iPhone
     needs: check
     # The machines with Apple processors are often all taken, then a job waits for nothing.
-    runs-on: macos-26-intel
+    runs-on: ${{ vars.MAC || 'macos-26-intel' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
