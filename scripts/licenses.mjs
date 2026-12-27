@@ -62,7 +62,7 @@ writeFileSync(
     "",
   ].join("\n"),
 )
-const odd = parts.filter(([, , l]) => !/MIT|Apache|BSD|ISC|Zlib|MPL-2\.0|Unicode|Unlicense|CC0|BSL-1\.0|0BSD|OFL|Public domain|BlueOak/i.test(l))
+const odd = parts.filter(([, , l]) => !/MIT|Apache|BSD|ISC|Zlib|MPL-2\.0|Unicode|Unlicense|CC0|BSL-1\.0|0BSD|OFL|Public domain|BlueOak|CDLA-Permissive/i.test(l))
 if (odd.length) {
   console.error("Look at these licenses: " + odd.map((o) => o.slice(0, 3).join(" ")).join(", "))
   process.exit(1)
