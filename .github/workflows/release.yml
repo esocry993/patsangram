@@ -43,10 +43,51 @@ jobs:
           path: release/*
           if-no-files-found: error
 
+  # The version for the iPhone lives in its own branch. It is not signed: AltStore does this
+  # on the computer of the user, with their own Apple ID.
+  iphone:
+    name: iPhone
+    needs: check
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ios
+      - name: Та же версия, что и у выпуска
+        if: github.ref_type == 'tag'
+        run: '[ "v$(node -p "require(\"./package.json\").version")" = "$GITHUB_REF_NAME" ]'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Готовая TDLib
+        id: tdlib
+        uses: actions/cache@v6
+        with:
+          path: release/tdlib
+          key: tdlib-${{ hashFiles('scripts/ios-tdlib.sh') }}
+      - name: TDLib из исходников
+        if: steps.tdlib.outputs.cache-hit != 'true'
+        run: scripts/ios-tdlib.sh release/tdlib
+      - run: scripts/ios.sh
+        env:
+          TDLIB_IOS: ${{ github.workspace }}/release/tdlib
+          UPDATE_REPO: ${{ github.repository }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iphone
+          path: |
+            release/*.ipa
+            release/altstore.json
+          if-no-files-found: error
+
   publish:
     name: Публикация
-    needs: windows
-    if: github.ref_type == 'tag'
+    needs: [windows, iphone]
+    # The Windows version does not wait for a repair of the other one.
+    if: always() && github.ref_type == 'tag' && needs.windows.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
