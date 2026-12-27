@@ -486,7 +486,7 @@ function Readers({
   )
 }
 
-function Forward({
+export function Forward({
   dialogs,
   pick,
   close,

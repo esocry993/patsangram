@@ -51,7 +51,20 @@ export interface Attachment {
 export const source = (key: string) => convertFileSrc(key, "rgmedia")
 export const isSticker = (a: Attachment) =>
   ["sticker", "clip", "tgs"].includes(a.kind)
-const view = (key: string) => invoke("viewer", { key })
+export const view = (chat: number, m: Message, file: Attachment) =>
+  showGallery(
+    [
+      {
+        file,
+        id: m.id,
+        title: m.out ? "Вы" : m.sender,
+        date: m.date,
+        caption: m.caption,
+      },
+    ],
+    0,
+    chat,
+  )
 
 // Files that are saved or opened as soon as they arrive.
 const waiting = new Map<string, "save" | "view">()
@@ -66,20 +79,28 @@ export async function act(
   file: Attachment,
   what: "save" | "view",
 ) {
-  if (file.ready) return what === "save" ? saveAs(file.key) : view(file.key)
+  if (file.ready)
+    return what === "save"
+      ? saveAs(file.key)
+      : showGallery([{ file, id, title: "", date: 0 }], 0, chat)
   waiting.set(file.key, what)
   if (file.progress === null) await fetching(chat, id, file)
 }
 // Called with every new state of the chat, also for messages that are off the screen.
-export function arrived(messages: Message[], problem: (text: string) => void) {
+export function arrived(
+  chat: number,
+  messages: Message[],
+  problem: (text: string) => void,
+) {
   if (!waiting.size) return
-  for (const { attachment: a } of messages) {
+  for (const m of messages) {
+    const a = m.attachment
     if (!a || !waiting.has(a.key) || !(a.ready || a.failed)) continue
     const what = waiting.get(a.key)
     waiting.delete(a.key)
     if (a.failed) problem("Telegram не отдал файл. Попробуйте ещё раз.")
     else
-      (what === "save" ? saveAs(a.key) : view(a.key)).catch(() =>
+      (what === "save" ? saveAs(a.key) : view(chat, m, a)).catch(() =>
         problem(
           what === "save"
             ? "Не удалось сохранить файл. Выберите другое место."

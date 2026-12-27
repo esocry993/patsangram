@@ -1,91 +1,194 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
+import { Forward } from "./Actions"
 import { gallery, type Shot } from "./gallery"
-import { command, useInbox, type Message } from "./inbox"
-import { source } from "./Media"
+import type { Upload } from "./Composer"
+import { command, useInbox } from "./inbox"
+import { source, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { still } from "./motion"
-import { copyImage, inspect } from "./native"
+import { base64, copyImage, quietly } from "./native"
+import { PhotoEditor } from "./PhotoEditor"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Ring } from "./player"
+import type { Page } from "./Shared"
 import { day, length, time } from "./when"
 
-const kinds = ["photo", "video", "gif"]
-// Profile photos and shared media are not messages of the open chat.
-const asMessage = ({ file, title, date }: Shot, i: number) =>
-  ({
-    id: -1 - i,
-    out: false,
-    sender: title,
-    date,
-    caption: null,
-    attachment: file,
-  }) as Message
-// A separate window. It follows the open chat of the main one for the arrows.
+// One of the photos that are looked through. The number of a message, or the place in a list.
+type Look = Shot & { id: number; deleted?: boolean }
+const NEAR = 4
+const names: Record<string, string> = {
+  photo: "Фото",
+  video: "Видео",
+  gif: "GIF",
+}
+export const HANDOVER = "rustgram.attached"
+
+// A separate window. It has all photos and videos of the chat, from the first to the last.
 export function Viewer({ first }: { first: string }) {
   const { data } = useInbox()
-  const [key, setKey] = useState(first)
-  const [last, setLast] = useState<Message>()
+  const [album, setAlbum] = useState(gallery)
+  const [start, setStart] = useState(first)
+  const [at, setAt] = useState(() => place(gallery().shots, first))
+  const [found, setFound] = useState<Look[]>([])
+  const [total, setTotal] = useState(0)
+  // One photo and its number, counted from the newest.
+  const [known, setKnown] = useState<{ id: number; from: number }>()
   const [error, setError] = useState("")
-  const [shots, setShots] = useState(gallery)
   const [loaded, setLoaded] = useState<Record<string, boolean>>({})
   const [menu, setMenu] = useState<Point>()
   const [note, setNote] = useState("")
-  const outside = shots.some((s) => s.file.key === key)
-  const items = outside
-    ? shots.map(asMessage)
-    : (data?.messages.filter(
-        (m) =>
+  const [turns, setTurns] = useState<Record<number, number>>({})
+  const [came, setCame] = useState("")
+  const [mode, setMode] = useState<"look" | "edit" | "forward">("look")
+  const chat = album.chat
+  const origin = place(album.shots, start)
+  const items = useMemo(() => {
+    const given = album.shots.map((s, i): Look => ({ ...s, id: s.id ?? i }))
+    if (!chat) return given
+    const all = new Map<number, Look>()
+    for (const s of [...found, ...given]) all.set(s.id, s)
+    // The open chat knows how the loading goes, and has what was deleted. When it stands at
+    // another place, only what lies between the found ones is taken, otherwise there is a hole.
+    if (data?.active === chat) {
+      const near = data.messages.some((m) => m.id === origin)
+      const ids = [...all.keys()]
+      const [low, high] = [Math.min(...ids), Math.max(...ids)]
+      for (const m of data.messages)
+        if (
           m.attachment &&
           !m.attachment.lost &&
-          kinds.includes(m.attachment.kind),
-      ) ?? [])
-  const index = items.findIndex((m) => m.attachment!.key === key)
-  // The chat may be changed meanwhile, the picture stays.
-  const message = items[index] ?? last
-  const file = message?.attachment
-  const ready = !!file && (outside ? !!loaded[key] : file.ready)
-  useEffect(() => {
-    if (!outside || loaded[key]) return
-    let live = true
-    inspect({ kind: "fetch", key })
-      .then(() => live && setLoaded((old) => ({ ...old, [key]: true })))
-      .catch(() => live && setError("Не удалось загрузить файл."))
-    return () => {
-      live = false
+          ["photo", "video"].includes(m.attachment.kind) &&
+          (near || (m.id >= low && m.id <= high))
+        )
+          all.set(m.id, {
+            id: m.id,
+            file: m.attachment,
+            title: m.out ? "Вы" : m.sender,
+            date: m.date,
+            caption: m.caption,
+            deleted: m.deleted > 0,
+          })
     }
-  }, [key, outside])
+    return [...all.values()].sort((a, b) => a.id - b.id)
+  }, [album, found, data?.messages, data?.active, chat, origin])
+  const index = items.findIndex((s) => s.id === at)
+  const last = useRef<Look>(undefined)
+  if (items[index]) last.current = items[index]
+  // The chat may be changed meanwhile, the picture stays.
+  const shot = items[index] ?? last.current
+  const file = shot?.file
+  const key = file?.key ?? start
+  const mine =
+    data?.active === chat &&
+    data.messages.some((m) => m.attachment?.key === key)
+  const ready = !!file && (file.ready || !!loaded[key])
+
+  // The neighbours: a page around the first photo, and more at the ends.
+  const ends = useRef({ old: false, new: false, busy: false })
+  function more(from: number, newer: number) {
+    const end = newer ? "new" : "old"
+    const own = ends.current
+    if (own.busy || own[end]) return
+    own.busy = true
+    quietly<Page>({ kind: "shared", id: chat, filter: "album", from, newer })
+      .then((p) => {
+        // Another album was opened meanwhile.
+        if (ends.current !== own) return
+        const next = p.items.flatMap((m): Look[] =>
+          m.file
+            ? [
+                {
+                  id: m.id,
+                  file: m.file,
+                  title: m.out ? "Вы" : m.sender,
+                  date: m.date,
+                  caption: m.caption,
+                },
+              ]
+            : [],
+        )
+        if (!next.some((s) => (newer ? s.id > from : s.id < from)))
+          own[end] = true
+        setTotal(p.total)
+        setFound((old) => {
+          const ids = new Set(old.map((s) => s.id))
+          return [...old, ...next.filter((s) => !ids.has(s.id))]
+        })
+      })
+      .catch(() => (own[end] = true))
+      .finally(() => (own.busy = false))
+  }
+  useEffect(() => {
+    ends.current = { old: false, new: false, busy: false }
+    setFound([])
+    setTotal(0)
+    setKnown(undefined)
+    if (chat && at && file?.kind !== "gif") more(at, 20)
+  }, [chat, start])
+  useEffect(() => {
+    if (!chat || index < 0 || !found.length) return
+    if (index < NEAR) more(items[0].id, 0)
+    else if (index >= items.length - NEAR) more(items.at(-1)!.id, 40)
+  }, [at, found.length])
+  const there = items.filter((s) => !s.deleted)
+  const rank = (id: number) => there.findIndex((s) => s.id === id)
+  const unknown = found.length > 0 && !known
+  useEffect(() => {
+    if (!unknown) return
+    const own = ends.current
+    // What was deleted has no number, the one beside it has.
+    const id = found.reduce((a, b) =>
+      Math.abs(b.id - at) < Math.abs(a.id - at) ? b : a,
+    ).id
+    quietly<number>({ kind: "place", chat, id })
+      .then((from) => ends.current === own && setKnown({ id, from }))
+      .catch(() => {})
+  }, [unknown])
+  const now = chat
+    ? total - (known?.from ?? 0) + 1 + rank(at) - rank(known?.id ?? 0)
+    : index + 1
+  const all = chat ? (known?.from ? total : 0) : items.length
+  // Nothing is shown until both numbers are known.
+  const number =
+    all > 1 && now > 0 && now <= all && rank(at) >= 0 ? ` ${now} из ${all}` : ""
+
+  // What is looked at is loaded, and its neighbours after it.
+  const bring = (s: Look | undefined) => {
+    if (!s || s.file.ready || loaded[s.file.key]) return Promise.resolve()
+    const { key } = s.file
+    return quietly({ kind: "fetch", key }).then(() =>
+      setLoaded((old) => (old[key] ? old : { ...old, [key]: true })),
+    )
+  }
+  useEffect(() => {
+    if (!file || ready) return
+    if (!mine) {
+      bring(shot).catch(() => setError("Не удалось загрузить файл."))
+      return
+    }
+    if (file.progress === null && !file.failed)
+      command({ kind: "fetch", chat, id: at, key }).catch(() =>
+        setError("Не удалось загрузить файл."),
+      )
+  }, [key, file?.ready, mine])
+  useEffect(() => {
+    if (!ready) return
+    for (const s of [items[index + 1], items[index - 1]])
+      if (s?.file.kind === "photo") bring(s).catch(() => {})
+  }, [at, ready])
   useEffect(() => {
     if (!note) return
     const timer = setTimeout(() => setNote(""), 2500)
     return () => clearTimeout(timer)
   }, [note])
-  useEffect(() => {
-    if (items[index]) setLast(items[index])
-  }, [data, key])
-  useEffect(() => {
-    if (
-      file &&
-      !outside &&
-      data &&
-      index >= 0 &&
-      !file.ready &&
-      file.progress === null &&
-      !file.failed
-    )
-      command({
-        kind: "fetch",
-        chat: data.active,
-        id: message!.id,
-        key: file.key,
-      }).catch(() => setError("Не удалось загрузить файл."))
-  }, [file?.key, file?.ready])
   function step(by: number) {
     const next = items[index + by]
     if (index < 0 || !next) return
     setError("")
-    setKey(next.attachment!.key)
+    setCame(by > 0 ? " from-right" : " from-left")
+    setAt(next.id)
   }
   const [full, setFull] = useState(false)
   const [leaving, setLeaving] = useState(false)
@@ -108,24 +211,68 @@ export function Viewer({ first }: { first: string }) {
   const grip = useRef<{ x: number; y: number }>(undefined)
   useEffect(() => {
     const show = (e: Event) => {
+      const next = (e as CustomEvent<string>).detail
+      const album = gallery()
       setLeaving(false)
-      setShots(gallery())
-      setKey((e as CustomEvent<string>).detail)
+      setError("")
+      setMode("look")
+      setCame("")
+      setAlbum(album)
+      setAt(place(album.shots, next))
+      setStart(next)
     }
     window.addEventListener("view", show)
     return () => window.removeEventListener("view", show)
   }, [])
+  const frame = useRef<HTMLElement>(null)
+  const zoom = useRef<(by: number, at?: Point) => void>(undefined)
+  const wheel = useRef({ sum: 0, time: 0 })
+  const live = useRef({ step, mode })
+  live.current = { step, mode }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (document.querySelector("dialog[open]")) return
+      if (mode !== "look" || document.querySelector("dialog[open]")) return
       if (e.key === "Escape") full ? expand() : close()
       if (e.ctrlKey && e.code === "KeyC") copy()
+      if (e.ctrlKey && e.code === "KeyS") save()
+      if (e.ctrlKey && ["Equal", "NumpadAdd"].includes(e.code))
+        zoom.current?.(1.3)
+      if (e.ctrlKey && ["Minus", "NumpadSubtract"].includes(e.code))
+        zoom.current?.(1 / 1.3)
+      if (e.ctrlKey && e.code === "Digit0") zoom.current?.(0)
       if (e.key === "ArrowLeft") step(-1)
       if (e.key === "ArrowRight") step(1)
     }
     window.addEventListener("keydown", keys)
     return () => window.removeEventListener("keydown", keys)
   })
+  // The wheel goes to the next photo, with Ctrl it enlarges this one.
+  useEffect(() => {
+    const turn = (e: WheelEvent) => {
+      if (
+        live.current.mode !== "look" ||
+        document.querySelector("dialog[open]")
+      )
+        return
+      e.preventDefault()
+      const by = e.deltaY || e.deltaX
+      if (e.ctrlKey)
+        return zoom.current?.(Math.exp(-by / 420), {
+          x: e.clientX,
+          y: e.clientY,
+        })
+      const w = wheel.current
+      if (e.timeStamp - w.time > 260) w.sum = 0
+      w.time = e.timeStamp
+      w.sum += by
+      if (Math.abs(w.sum) < 60) return
+      live.current.step(Math.sign(w.sum))
+      w.sum = 0
+    }
+    const box = frame.current!
+    box.addEventListener("wheel", turn, { passive: false })
+    return () => box.removeEventListener("wheel", turn)
+  }, [])
   const src = source(key)
   const save = () =>
     void invoke("save_attachment", { key }).catch(() =>
@@ -137,12 +284,44 @@ export function Viewer({ first }: { first: string }) {
       .then(() => setNote("Изображение скопировано"))
       .catch(() => setNote("Не удалось скопировать"))
   }
+  const quarter = turns[at] ?? 0
+  const target = data?.current?.write ? data.current : undefined
+  const open = (e: React.MouseEvent) => {
+    const box = e.currentTarget.getBoundingClientRect()
+    setMenu({ x: box.right - 250, y: box.top - 6 })
+  }
+  // The photo goes to the open chat, where a caption is written and it is sent.
+  async function hand(picture: Blob) {
+    if (!target) return
+    const data = await base64(picture)
+    const file = await invoke<Upload>("paste_file", {
+      chat: target.id,
+      name: "photo.jpg",
+      data,
+    })
+    file.preview = "data:image/jpeg;base64," + data
+    const channel = new BroadcastChannel(HANDOVER)
+    channel.postMessage({ chat: target.id, file })
+    channel.close()
+    await invoke("summon").catch(() => {})
+    close()
+  }
+  async function keep(picture: Blob) {
+    const saved = await invoke<boolean>("save_picture", {
+      name: "photo.jpg",
+      data: await base64(picture),
+    })
+    if (saved) setNote("Сохранено")
+  }
   return (
     <main
+      ref={frame}
       className={"viewer" + (leaving ? " leaving-view" : "")}
       data-full={full || undefined}
       onPointerDown={(e) => {
-        const on = (e.target as Element).closest("button, input, footer")
+        const on = (e.target as Element).closest(
+          "button, input, footer, .photo-editor, dialog",
+        )
         grip.current =
           e.button || on ? undefined : { x: e.clientX, y: e.clientY }
       }}
@@ -157,118 +336,258 @@ export function Viewer({ first }: { first: string }) {
       }}
       onContextMenu={(e) => {
         e.preventDefault()
-        if (ready) setMenu({ x: e.clientX, y: e.clientY })
+        if (ready && mode === "look") setMenu({ x: e.clientX, y: e.clientY })
       }}
     >
-      {!file || !ready ? (
-        <div className="viewer-wait" onClick={close}>
-          {file ? <Ring value={file.progress ?? 0} size={48} /> : "Загрузка…"}
-        </div>
-      ) : file.kind === "photo" ? (
-        <Photo key={key} src={src} close={close} />
+      {mode === "edit" ? (
+        <PhotoEditor
+          src={src}
+          target={target?.title}
+          send={hand}
+          save={keep}
+          close={() => setMode("look")}
+        />
       ) : (
-        <Film key={key} src={src} loop={file.kind === "gif"} close={close} />
+        <>
+          {!file || !ready ? (
+            <div className="viewer-wait" onClick={close}>
+              {file ? (
+                <>
+                  {file.mini && (
+                    <img src={"data:image/jpeg;base64," + file.mini} alt="" />
+                  )}
+                  <Ring value={file.progress ?? 0} size={48} />
+                </>
+              ) : (
+                "Загрузка…"
+              )}
+            </div>
+          ) : file.kind === "photo" ? (
+            <Photo
+              key={key}
+              src={src}
+              came={came}
+              quarter={quarter}
+              zoom={zoom}
+              close={close}
+            />
+          ) : (
+            <Film
+              key={key}
+              src={src}
+              came={came}
+              quarter={quarter}
+              loop={file.kind === "gif"}
+              close={close}
+            />
+          )}
+          {index > 0 && (
+            <button
+              className="side left"
+              aria-label="Предыдущее"
+              onClick={() => step(-1)}
+            >
+              <Icon name="left" size={34} />
+            </button>
+          )}
+          {index >= 0 && index < items.length - 1 && (
+            <button
+              className="side right"
+              aria-label="Следующее"
+              onClick={() => step(1)}
+            >
+              <Icon name="right" size={34} />
+            </button>
+          )}
+          <button
+            className="flat viewer-close"
+            aria-label="Закрыть"
+            onClick={close}
+          >
+            <Icon name="close" />
+          </button>
+          <footer>
+            <div className="viewer-who">
+              {shot && (
+                <>
+                  <b>
+                    {shot.deleted && <Icon name="trash" size={15} />}
+                    {(names[shot.file.kind] ?? "Файл") + number}
+                  </b>
+                  <small dir="auto">
+                    {[
+                      shot.title,
+                      shot.date > 0 &&
+                        day(shot.date).toLowerCase() + " в " + time(shot.date),
+                    ]
+                      .filter(Boolean)
+                      .join(" • ")}
+                  </small>
+                </>
+              )}
+            </div>
+            {(error || shot?.caption) && (
+              <p dir="auto" role={error ? "alert" : undefined}>
+                {error || shot?.caption}
+              </p>
+            )}
+            <div className="viewer-tools">
+              <button
+                className="flat"
+                title="Рисовать"
+                aria-label="Рисовать"
+                disabled={!ready || file?.kind !== "photo"}
+                onClick={() => setMode("edit")}
+              >
+                <Icon name="brush" />
+              </button>
+              <button
+                className="flat"
+                title="Сохранить как…"
+                aria-label="Сохранить как"
+                disabled={!ready}
+                onClick={save}
+              >
+                <Icon name="save" />
+              </button>
+              <button
+                className="flat"
+                title="Повернуть"
+                aria-label="Повернуть"
+                disabled={!ready}
+                onClick={() =>
+                  setTurns((old) => ({ ...old, [at]: (old[at] ?? 0) + 1 }))
+                }
+              >
+                <Icon name="turn" />
+              </button>
+              <button
+                className="flat"
+                title="Ещё"
+                aria-label="Ещё"
+                onClick={open}
+              >
+                <Icon name="dots3" />
+              </button>
+              <button
+                className="flat expand"
+                title={full ? "Обычный размер" : "На весь экран"}
+                aria-label={full ? "Обычный размер" : "На весь экран"}
+                onClick={expand}
+              >
+                <Icon name={full ? "shrink" : "expand"} />
+              </button>
+            </div>
+          </footer>
+        </>
       )}
-      {index > 0 && (
-        <button
-          className="side left"
-          aria-label="Предыдущее"
-          onClick={() => step(-1)}
-        >
-          <Icon name="left" size={34} />
-        </button>
-      )}
-      {index >= 0 && index < items.length - 1 && (
-        <button
-          className="side right"
-          aria-label="Следующее"
-          onClick={() => step(1)}
-        >
-          <Icon name="right" size={34} />
-        </button>
-      )}
-      <header>
-        {message && (
-          <span>
-            <b dir="auto">{message.out ? "Вы" : message.sender}</b>
-            <small>
-              {message.date > 0 &&
-                day(message.date) + " в " + time(message.date)}
-              {index >= 0 && items.length > 1
-                ? ` · ${index + 1} из ${items.length}`
-                : ""}
-            </small>
-          </span>
-        )}
-        <button
-          className="flat"
-          title="Сохранить как…"
-          aria-label="Сохранить как"
-          disabled={!ready}
-          onClick={save}
-        >
-          <Icon name="save" />
-        </button>
-        <button className="flat" aria-label="Закрыть" onClick={close}>
-          <Icon name="close" />
-        </button>
-      </header>
-      <button
-        className="flat expand"
-        title={full ? "Обычный размер" : "На весь экран"}
-        aria-label={full ? "Обычный размер" : "На весь экран"}
-        onClick={expand}
-      >
-        <Icon name={full ? "shrink" : "expand"} />
-      </button>
       {menu && (
         <Menu
           title="Просмотр"
           at={menu}
           close={() => setMenu(undefined)}
           items={[
+            !!chat &&
+              !shot?.deleted && {
+                icon: "chat",
+                label: "Показать в чате",
+                run: () => {
+                  void command({ kind: "jump", chat, id: at }).catch(() => {})
+                  void invoke("summon").catch(() => {})
+                  close()
+                },
+              },
             file?.kind === "photo" && {
               icon: "copy",
-              label: "Копировать изображение",
+              label: "Копировать",
               hint: "Ctrl+C",
               run: copy,
             },
-            { icon: "save", label: "Сохранить как…", run: save },
+            mine &&
+              !shot?.deleted && {
+                icon: "forward",
+                label: "Переслать",
+                run: () => setMode("forward"),
+              },
+            {
+              icon: "save",
+              label: "Сохранить как…",
+              hint: "Ctrl+S",
+              run: save,
+            },
             { icon: "close", label: "Закрыть", run: close },
           ]}
         />
       )}
-      {note && <div className="notice">{note}</div>}
-      {(error || message?.caption) && (
-        <footer dir="auto" role={error ? "alert" : undefined}>
-          {error || message?.caption}
-        </footer>
+      {mode === "forward" && (
+        <Forward
+          dialogs={data?.dialogs ?? []}
+          close={() => setMode("look")}
+          pick={(to) => {
+            setMode("look")
+            void command({
+              kind: "act",
+              chat,
+              id: at,
+              action: { kind: "forward", target: to },
+            })
+              .then(() => setNote("Переслано"))
+              .catch(() => setNote("Telegram не дал переслать"))
+          }}
+        />
       )}
+      {note && <div className="notice">{note}</div>}
     </main>
   )
 }
+const place = (shots: Shot[], key: string) => {
+  const i = shots.findIndex((s) => s.file.key === key)
+  return i < 0 ? 0 : (shots[i].id ?? i)
+}
 
-function Photo({ src, close }: { src: string; close: () => void }) {
+function Photo({
+  src,
+  came,
+  quarter,
+  zoom,
+  close,
+}: {
+  src: string
+  // From which side it comes.
+  came: string
+  quarter: number
+  zoom: React.RefObject<((by: number, at?: Point) => void) | undefined>
+  close: () => void
+}) {
   const [{ scale, x, y }, move] = useState({ scale: 1, x: 0, y: 0 })
+  const stage = useRef<HTMLDivElement>(null)
   const grabbed = useRef(false)
+  zoom.current = (by, at) =>
+    move((v) => {
+      const next = by ? Math.min(10, Math.max(1, v.scale * by)) : 1
+      if (next === 1) return { scale: 1, x: 0, y: 0 }
+      const box = stage.current!.getBoundingClientRect()
+      // The place under the pointer stays where it is.
+      const px = at ? at.x - box.left - box.width / 2 : 0
+      const py = at ? at.y - box.top - box.height / 2 : 0
+      const k = next / v.scale
+      return { scale: next, x: px - (px - v.x) * k, y: py - (py - v.y) * k }
+    })
   return (
     <div
-      className="stage"
+      ref={stage}
+      className={"stage" + came}
       data-zoomed={scale > 1 || undefined}
-      onWheel={(e) =>
-        move((v) => {
-          const next = Math.min(
-            8,
-            Math.max(1, v.scale * (e.deltaY < 0 ? 1.2 : 1 / 1.2)),
-          )
-          return next === 1 ? { scale: 1, x: 0, y: 0 } : { ...v, scale: next }
-        })
-      }
+      data-turned={quarter % 2 ? "" : undefined}
       onPointerDown={() => (grabbed.current = false)}
       onPointerMove={(e) => {
         if (e.buttons !== 1 || scale === 1) return
         grabbed.current = true
         move((v) => ({ ...v, x: v.x + e.movementX, y: v.y + e.movementY }))
+      }}
+      onDoubleClick={(e) => {
+        if (e.target !== e.currentTarget)
+          zoom.current?.(scale > 1 ? 0 : 2.5, { x: e.clientX, y: e.clientY })
       }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !grabbed.current) close()
@@ -278,7 +597,9 @@ function Photo({ src, close }: { src: string; close: () => void }) {
         src={src}
         alt="Фотография"
         draggable={false}
-        style={{ transform: `translate(${x}px, ${y}px) scale(${scale})` }}
+        style={{
+          transform: `translate(${x}px, ${y}px) scale(${scale}) rotate(${-90 * quarter}deg)`,
+        }}
       />
     </div>
   )
@@ -286,10 +607,14 @@ function Photo({ src, close }: { src: string; close: () => void }) {
 
 function Film({
   src,
+  came,
+  quarter,
   loop,
   close,
 }: {
   src: string
+  came: string
+  quarter: number
   loop: boolean
   close: () => void
 }) {
@@ -334,7 +659,8 @@ function Film({
     )
   return (
     <div
-      className="stage film"
+      className={"stage film" + came}
+      data-turned={quarter % 2 ? "" : undefined}
       onClick={(e) => e.target === e.currentTarget && close()}
     >
       <video
@@ -344,6 +670,7 @@ function Film({
         loop={loop}
         muted={loop}
         playsInline
+        style={{ transform: `rotate(${-90 * quarter}deg)` }}
         onClick={toggle}
         onTimeUpdate={sync}
         onDurationChange={sync}

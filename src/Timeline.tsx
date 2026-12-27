@@ -184,7 +184,7 @@ export function Timeline({
   const anchor = data.anchor
     ? data.messages.findIndex((m) => m.id === data.anchor)
     : -1
-  useEffect(() => arrived(data.messages, report), [data])
+  useEffect(() => arrived(chat.id, data.messages, report), [data])
   const arrived_ = useArrivals(data.messages)
   // What is already loaded is reached by scrolling, the rest is opened anew.
   const [lit, setLit] = useState(0)

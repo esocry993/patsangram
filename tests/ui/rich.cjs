@@ -548,7 +548,7 @@ const scenarios = {
     await p.waitForFunction(() => document.querySelectorAll(".shots img").length >= 6)
     await p.locator(".shots button").nth(2).click()
     const [{ key }] = await invoked(p, "viewer")
-    const stored = await p.evaluate(() => JSON.parse(localStorage["rustgram.gallery"]))
+    const stored = await p.evaluate(() => JSON.parse(localStorage["rustgram.gallery"]).shots)
     assert.deepEqual([stored.length, stored[2].file.key], [11, key])
     await p.locator(".shots button").first().click({ button: "right" })
     await pick(p, "Копировать изображение")
@@ -1931,15 +1931,72 @@ const list = () => [
 async function viewer() {
   const rows = list()
   rows.push(message(10, "Видео", [], { plain: false, caption: "Ролик", attachment: file("video", "video.webm", { width: 480, height: 300, duration: 4 }) }))
-  // The real key is only hexadecimal, so the mock maps the name through it.
-  const photo = rows[3].attachment
   const { browser, page: p, errors } = await start(rows, { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32))
+  const settled = () => p.waitForTimeout(260)
   try {
-    await p.evaluate((k) => window.dispatchEvent(new CustomEvent("view", { detail: k })), photo.key)
+    // What the main window leaves for this one: the photo that was pressed and its chat.
+    const show = (id, chat, more = {}) =>
+      p.evaluate(([id, chat, more]) => {
+        window.invoked.length = 0
+        const file = { ...window.shots[(id - 201) % 2], ready: true, key: String(id - 201).padStart(32, "0") + window.shots[(id - 201) % 2].key.slice(32), ...more.file }
+        localStorage.setItem("rustgram.gallery", JSON.stringify({ chat, shots: more.shots ?? [{ id, file, title: "Лесная тропа", date: Math.floor(Date.now() / 1000) - 7200, caption: more.caption ?? null }] }))
+        window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
+      }, [id, chat, more])
+    const which = () => p.locator(".viewer-who b").innerText()
+    const is = (text) => p.waitForFunction((t) => document.querySelector(".viewer-who b")?.innerText === t, text).catch(async () => { throw Error(text + " but " + (await which())) })
+    await show(239, 5, { caption: "первый снег в этом году" })
     await p.locator(".stage img").waitFor()
-    await p.waitForFunction(() => document.querySelector(".stage img").naturalWidth === 1280)
+    await is("Фото 39 из 39")
+    assert.match(await p.locator(".viewer-who small").innerText(), /^Лесная тропа • сегодня в \d\d:\d\d$/)
+    assert.equal(await p.locator(".viewer footer > p").innerText(), "первый снег в этом году")
+    assert.deepEqual(await p.locator(".viewer-tools button").evaluateAll((l) => l.map((b) => b.ariaLabel)), ["Рисовать", "Сохранить как", "Повернуть", "Ещё", "На весь экран"])
+    await settled()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/viewer.png" })
+    // The arrows and the wheel lead through the whole chat, page after page.
+    await p.keyboard.press("ArrowLeft")
+    await is("Фото 38 из 39")
+    await p.keyboard.press("ArrowRight")
+    await is("Фото 39 из 39")
+    await p.mouse.move(500, 300)
+    for (let i = 38; i >= 1; i--) {
+      await p.mouse.wheel(0, -120)
+      await is(`Фото ${i} из 39`)
+    }
+    await p.mouse.wheel(0, -120)
+    await settled()
+    assert.equal(await which(), "Фото 1 из 39")
+    // From the middle to the newer ones too.
+    await show(215, 5)
+    await is("Фото 15 из 39")
+    for (let i = 16; i <= 39; i++) {
+      await p.mouse.wheel(0, 120)
+      await is(`Фото ${i} из 39`)
+    }
+    // With Ctrl the wheel enlarges and does not turn the pages.
+    const wide = () => p.locator(".stage img").evaluate((e) => e.getBoundingClientRect().width)
+    const usual = await wide()
+    await p.keyboard.down("Control")
+    for (let i = 0; i < 4; i++) await p.mouse.wheel(0, -120)
+    await p.keyboard.up("Control")
+    await settled()
+    assert.ok((await wide()) > usual * 1.8)
+    assert.equal(await which(), "Фото 39 из 39")
+    await p.keyboard.press("Control+0")
+    await settled()
+    assert.ok(Math.abs((await wide()) - usual) < 2)
+    // A quarter to the left, the picture still fits above the panel.
+    await p.getByLabel("Повернуть").click()
+    await settled()
+    const box = await p.locator(".stage img").boundingBox()
+    assert.ok(box.height > box.width && box.y >= 0 && box.y + box.height <= 636, JSON.stringify(box))
+    // The dots: back to the message.
+    await p.getByLabel("Ещё").click()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/viewer-menu.png" })
+    await pick(p, "Показать в чате")
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "jump" && c.chat === 5 && c.id === 239))
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
     // Around the picture the window is half transparent, it has one cross and no title.
+    await show(239, 5)
     const alpha = () => p.locator(".viewer").evaluate((e) => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor, getComputedStyle(e).backgroundColor])
     assert.deepEqual(await alpha(), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "rgba(6, 8, 11, 0.68)"])
     assert.equal(await p.getByLabel("Закрыть").count(), 1)
@@ -1953,30 +2010,109 @@ async function viewer() {
     await p.locator(".viewer:not([data-full])").waitFor()
     assert.equal((await invoked(p, "close_viewer")).length, 0)
     // The window is pulled by the place around the picture.
-    await p.mouse.move(40, 350)
+    await p.mouse.move(40, 150)
     await p.mouse.down()
-    await p.mouse.move(70, 380, { steps: 3 })
+    await p.mouse.move(70, 180, { steps: 3 })
     assert.equal((await invoked(p, "drag_viewer")).length, 1)
     await p.mouse.up()
     // A press on the empty place, beside the picture or at the top, closes it.
-    const again = () => p.evaluate((k) => ((window.invoked.length = 0), window.dispatchEvent(new CustomEvent("view", { detail: k }))), photo.key)
-    for (const at of [[60, 660], [500, 20], [970, 480], [970, 180]]) {
+    for (const at of [[60, 560], [500, 8], [970, 480], [970, 180]]) {
       await p.waitForTimeout(200)
-      await again()
+      await show(239, 5)
       await p.locator(".viewer:not(.leaving-view)").waitFor()
       await p.mouse.click(...at)
       await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
     }
-    await again()
-    await p.keyboard.press("ArrowRight")
+    // The open chat: a video, and what was deleted.
+    await p.evaluate((key) => {
+      const m = window.chats[1].find((m) => m.attachment?.key === key)
+      localStorage.setItem("rustgram.gallery", JSON.stringify({ chat: 1, shots: [{ id: m.id, file: m.attachment, title: "Тест", date: m.date }] }))
+      window.dispatchEvent(new CustomEvent("view", { detail: key }))
+    }, rows.at(-1).attachment.key)
     await p.locator(".stage video").waitFor()
     await p.waitForFunction(() => document.querySelector(".stage video").currentTime > 0.2)
     await p.getByLabel("Пауза").click()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/film.png" })
+    assert.equal(await p.getByLabel("Рисовать").isDisabled(), true)
+    // Nothing else of this chat is known here, so there is no number.
+    assert.equal((await which()).trim(), "Видео")
     await p.getByLabel("Сохранить как").click()
-    await p.keyboard.press("Escape")
     assert.equal((await invoked(p, "save_attachment")).length, 1)
+    await p.keyboard.press("Escape")
     await p.waitForFunction(() => window.invoked.filter(([c]) => c === "close_viewer").length === 1)
+    assert.deepEqual(errors.filter((x) => !x.includes("404") && !x.includes("0".repeat(32))), [])
+  } finally {
+    await browser.close()
+  }
+}
+async function drawing() {
+  const { browser, page: p, errors } = await start(list(), { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32))
+  try {
+    await p.evaluate(() => {
+      const file = { ...window.shots[0], ready: true }
+      localStorage.setItem("rustgram.gallery", JSON.stringify({ chat: 0, shots: [{ file, title: "Анна", date: 0 }] }))
+      window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
+      window.handed = []
+      const channel = new BroadcastChannel("rustgram.attached")
+      channel.onmessage = (e) => window.handed.push(e.data)
+    })
+    await p.locator(".stage img").waitFor()
+    await p.getByLabel("Рисовать").click()
+    const canvas = p.locator(".easel canvas")
+    await p.waitForFunction(() => document.querySelector(".easel canvas").width === 1280)
+    const print = () => canvas.evaluate((c) => [c.width, c.height, c.toDataURL().length + c.toDataURL().slice(-60)].join())
+    const clean = await print()
+    const box = await canvas.boundingBox()
+    const at = (x, y) => [box.x + box.width * x, box.y + box.height * y]
+    const line = async (from, to) => {
+      await p.mouse.move(...at(...from))
+      await p.mouse.down()
+      await p.mouse.move(...at(...to), { steps: 8 })
+      await p.mouse.up()
+    }
+    // A red line where the mouse went, and nowhere else.
+    await line([0.2, 0.2], [0.8, 0.2])
+    const colour = (x, y) => canvas.evaluate((c, [x, y]) => [...c.getContext("2d").getImageData(c.width * x, c.height * y, 1, 1).data], [x, y])
+    assert.deepEqual((await colour(0.5, 0.2)).slice(0, 3), [255, 59, 48])
+    const drawn = await print()
+    assert.notEqual(drawn, clean)
+    await p.getByLabel("Стрелка").click()
+    await p.getByLabel("Цвет #ffcc00").click()
+    await line([0.2, 0.8], [0.6, 0.5])
+    await p.getByLabel("Маркер").click()
+    await line([0.1, 0.9], [0.9, 0.9])
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/editor.png" })
+    // Back and forward again.
+    await p.keyboard.press("Control+z")
+    await p.keyboard.press("Control+z")
+    assert.equal(await print(), drawn)
+    await p.getByLabel("Ластик").click()
+    await line([0.15, 0.2], [0.85, 0.2])
+    assert.notDeepEqual((await colour(0.5, 0.2)).slice(0, 3), [255, 59, 48])
+    await p.getByLabel("Отменить", { exact: true }).click()
+    assert.equal(await print(), drawn)
+    await p.getByLabel("Повернуть").click()
+    assert.match(await print(), /^\d+,1280,/)
+    await p.getByLabel("Повернуть").click()
+    // The frame of the crop is pulled by its corner.
+    await p.getByLabel("Обрезать", { exact: true }).click()
+    const corner = await p.locator('.crop-frame [data-at="se"]').boundingBox()
+    await p.mouse.move(corner.x + 11, corner.y + 11)
+    await p.mouse.down()
+    await p.mouse.move(...at(0.5, 0.5), { steps: 6 })
+    await p.mouse.up()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/crop.png" })
+    await p.locator(".paints").getByText("Обрезать").click()
+    const [w, h] = (await print()).split(",").map(Number)
+    assert.ok(Math.abs(w - 640) < 12 && Math.abs(h - 430) < 60, [w, h].join())
+    await p.getByRole("button", { name: "Сохранить", exact: true }).click()
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "save_picture"))
+    await p.getByRole("button", { name: "Отправить", exact: true }).click()
+    await p.waitForFunction(() => window.handed.length === 1)
+    const [{ chat, file }] = await p.evaluate(() => window.handed)
+    assert.equal(chat, 1)
+    assert.equal(file.format, "photo")
+    assert.ok(file.preview.startsWith("data:image/jpeg;base64,/9j/"))
     assert.deepEqual(errors.filter((x) => !x.includes("404") && !x.includes("0".repeat(32))), [])
   } finally {
     await browser.close()
@@ -2005,7 +2141,7 @@ async function viewer() {
     } finally {
       for (const b of [browser, ...more]) await b.close()
     }
-  }]), ["photo window with arrows, video and saving", viewer]]
+  }]), ["photo window with all photos of the chat", viewer], ["drawing on a photo", drawing]]
   for (const [name, run] of all) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue
     try {

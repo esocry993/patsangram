@@ -1,24 +1,30 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Attachment } from "./Media"
 
-// Pictures from outside the open chat, for the separate window.
 export type Shot = {
   file: Attachment
   title: string
   date: number
+  // The message, when it is one. Without it these are photos of a profile.
+  id?: number
+  caption?: string | null
 }
+// With a chat the window finds the other photos and videos of this chat itself.
+export type Album = { shots: Shot[]; chat: number }
+
+// The photo window is another page, it reads this when it opens.
 const key = "rustgram.gallery"
-export function showGallery(shots: Shot[], index: number) {
+export function showGallery(shots: Shot[], index: number, chat = 0) {
   try {
-    localStorage.setItem(key, JSON.stringify(shots.slice(0, 500)))
+    const album: Album = { shots: shots.slice(0, 500), chat }
+    localStorage.setItem(key, JSON.stringify(album))
   } catch {}
   return invoke("viewer", { key: shots[index].file.key })
 }
-export function gallery(): Shot[] {
+export function gallery(): Album {
   try {
-    const list = JSON.parse(localStorage.getItem(key) ?? "[]")
-    return Array.isArray(list) ? list : []
-  } catch {
-    return []
-  }
+    const { shots, chat } = JSON.parse(localStorage.getItem(key) ?? "{}")
+    if (Array.isArray(shots)) return { shots, chat: Number(chat) || 0 }
+  } catch {}
+  return { shots: [], chat: 0 }
 }

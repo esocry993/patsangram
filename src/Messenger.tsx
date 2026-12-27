@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, useRef } from "react"
 import { command, explain, useInbox, type Message } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Archive } from "./Archive"
@@ -25,6 +25,7 @@ import { TopUp } from "./Stars"
 import { Sidebar } from "./Sidebar"
 import { Splash } from "./Splash"
 import { Timeline } from "./Timeline"
+import { HANDOVER } from "./Viewer"
 import { clean, useSettings } from "./settings"
 import { doodles, wallpaper } from "./walls"
 import { status } from "./when"
@@ -97,6 +98,18 @@ export function Messenger({ network, logout, authError }: Props) {
       },
     }))
   }
+  // A photo that was drawn on in its own window waits for a caption here.
+  const latest = useRef({ chat, change })
+  latest.current = { chat, change }
+  useEffect(() => {
+    const channel = new BroadcastChannel(HANDOVER)
+    channel.onmessage = ({ data }) => {
+      const { chat, change } = latest.current
+      if (data.chat === chat)
+        change(chat)((old) => ({ ...old, file: data.file, editing: undefined }))
+    }
+    return () => channel.close()
+  }, [])
   const close = () => show(undefined)
   const call = (user: number, video: boolean) => {
     close()

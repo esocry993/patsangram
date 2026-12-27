@@ -110,6 +110,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
         state.waiting.splice(0).forEach((f) => f(inbox()))
       }
       window.chats = chats
+      window.shots = saved.shots
       // Mirrors messages/format.rs: TDLib returns sorted textEntity objects.
       const formatted = (list) =>
         list
@@ -179,6 +180,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (cmd === "avatar") return avatars[o.id] ?? null
           if (cmd === "alerts") return o.enabled ?? true
           if (cmd === "wallpaper") return true
+          if (cmd === "save_picture") return true
           if (cmd === "expand_viewer") return (window.wide = !window.wide)
           if (cmd === "release") return window.release ?? null
           if (cmd === "fetch_release") {
@@ -259,6 +261,16 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "received") return { items: [{ sticker: { file: 700, emoji: "🎁" }, date: now, from: { id: 2, name: "Аня" }, text: "С днём рождения", stars: 50, title: null, private: true, refunded: false, facts: { total: 1000, left: 3 }, paint: null }, { sticker: { file: 701, emoji: "🎁" }, date: now, from: null, text: "", stars: 0, title: "Котик #42", private: false, refunded: false,
               facts: { owner: { id: 1, name: "Тест" }, address: "", name: "Cat-42", issued: 7000, total: 10000, sale: 0, burned: false, first: { from: { id: 2, name: "Иван" }, to: { id: 1, name: "Тест" }, date: 1.765e9, text: "Держи" },
                 traits: [{ label: "Модель", name: "Космос", rare: "1,5%" }, { label: "Фон", name: "Сирень", rare: "2%" }, { label: "Узор", name: "Звезда", rare: "редкий" }] }, paint: { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } }], next: "", total: 2 }
+            // 39 photos of one chat, they come in small pages.
+            const inAlbum = (i) => ({ id: 201 + i, date: now - 864000 + i * 9000, out: false, sender: "Лесная тропа", caption: i === 38 ? "первый снег в этом году" : null, file: { ...saved.shots[i % 2], ready: false, key: String(i).padStart(32, "0") + saved.shots[i % 2].key.slice(32) } })
+            if (r.kind === "place") return 39 - (r.id - 201)
+            if (r.kind === "shared" && r.filter === "album" && r.id !== 5) return { items: [], total: 0, next: 0 }
+            if (r.kind === "shared" && r.filter === "album") {
+              const all = Array.from({ length: 39 }, (_, i) => inAlbum(i)).reverse()
+              const from = r.from ? all.findIndex((m) => m.id <= r.from) : 0
+              const page = all.slice(Math.max(0, from - Math.min(6, r.newer ?? 0)), from + 6)
+              return { items: page, total: 39, next: 0 }
+            }
             if (r.kind === "shared") {
               const row = (i, more) => ({ id: 100 - i, date: now - i * 700000, out: i % 2 === 0, sender: "Тест", file: null, thumb: null, text: "", links: [], ...more })
               const voice = (i) => row(i, { file: { ...saved.shots[0], key: String(i).padStart(32, "0") + "-voice.ogg", kind: "voice", duration: 7, waveform: "", name: "voice.ogg" } })
