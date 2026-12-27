@@ -81,6 +81,7 @@ export function StickerArt({
   useEffect(() => {
     let active = true
     let animation: AnimationItem | undefined
+    let watcher: IntersectionObserver | undefined
     let url = ""
     setBroken(false)
     function error() {
@@ -109,6 +110,15 @@ export function StickerArt({
           autoplay:
             !still && !matchMedia("(prefers-reduced-motion: reduce)").matches,
         })
+        // As many frames as there are in the file, not as many as the screen can show.
+        animation.setSubframe(false)
+        // Rows wait above and below the visible part, nobody sees them move there.
+        if (animation.autoplay) {
+          watcher = new IntersectionObserver(([e]) =>
+            e.isIntersecting ? animation?.play() : animation?.pause(),
+          )
+          watcher.observe(box.current)
+        }
         // Some begin with an empty picture, their middle tells more.
         if (still)
           animation.addEventListener("DOMLoaded", () => {
@@ -123,6 +133,7 @@ export function StickerArt({
     load().catch(error)
     return () => {
       active = false
+      watcher?.disconnect()
       animation?.destroy()
       if (url) URL.revokeObjectURL(url)
     }
@@ -188,7 +199,13 @@ export async function firstFrame(raw: string, side: number) {
   const src = raw.replace(/^tint:/, "")
   const canvas = document.createElement("canvas")
   canvas.width = canvas.height = side
-  const context = canvas.getContext("2d")!
+  const context = canvas.getContext("2d", { willReadFrequently: true })!
+  const place = (what: CanvasImageSource, width: number, height: number) => {
+    const scale = side / Math.max(width, height)
+    const [w, h] = [width * scale, height * scale]
+    context.drawImage(what, (side - w) / 2, (side - h) / 2, w, h)
+    return canvas
+  }
   if (src.startsWith("tgs:")) {
     const [player, data] = await Promise.all([
       import("lottie-web/build/player/lottie_light_canvas"),
@@ -202,30 +219,88 @@ export async function firstFrame(raw: string, side: number) {
       rendererSettings: { context, clearCanvas: true },
     } as unknown as Parameters<typeof player.default.loadAnimation>[0])
     animation.goToAndStop(0, true)
+    // Some begin with an empty picture, their middle tells more.
+    if (blank(canvas)) animation.goToAndStop((data.op - data.ip) / 2, true)
     const still = document.createElement("canvas")
     still.width = still.height = side
     still.getContext("2d")!.drawImage(canvas, 0, 0)
     animation.destroy()
     return still
   }
-  if (src.startsWith("webm:")) throw Error("video")
+  if (src.startsWith("webm:")) {
+    const url = URL.createObjectURL(
+      new Blob([bytes(src.slice(5))], { type: "video/webm" }),
+    )
+    const video = document.createElement("video")
+    try {
+      await new Promise((ready, fail) => {
+        video.onloadeddata = ready
+        video.onerror = fail
+        video.muted = true
+        video.preload = "auto"
+        video.src = url
+      })
+      return place(video, video.videoWidth, video.videoHeight)
+    } finally {
+      video.removeAttribute("src")
+      video.load()
+      URL.revokeObjectURL(url)
+    }
+  }
   const image = new Image()
   image.src = src
   await image.decode()
-  const scale = side / Math.max(image.naturalWidth, image.naturalHeight)
-  const [w, h] = [image.naturalWidth * scale, image.naturalHeight * scale]
-  context.drawImage(image, (side - w) / 2, (side - h) / 2, w, h)
-  return canvas
+  return place(image, image.naturalWidth, image.naturalHeight)
 }
-export function CustomEmoji({
-  id,
-  alt,
-  still,
-}: {
+// Lists show the same emoji again and again: an animation is opened once,
+// after that only its picture is used.
+const stills = new Map<string, string>()
+const drawing = new Map<string, Promise<void>>()
+function sketch(id: string) {
+  let work = drawing.get(id)
+  if (!work) {
+    work = customSource(id)
+      .then(async (raw) => {
+        const side = Math.round(44 * Math.max(1, devicePixelRatio || 1))
+        const image = (await firstFrame(raw, side)).toDataURL()
+        if (stills.size >= 600) stills.delete(stills.keys().next().value!)
+        stills.set(id, (raw.startsWith("tint:") ? "tint:" : "") + image)
+      })
+      .finally(() => drawing.delete(id))
+    drawing.set(id, work)
+  }
+  return work
+}
+function StillEmoji({ id, alt }: { id: string; alt: string }) {
+  const [, drawn] = useState("")
+  // What could not be drawn is shown the usual way.
+  const [other, setOther] = useState("")
+  useEffect(() => {
+    if (stills.has(id)) return
+    let live = true
+    sketch(id)
+      .then(() => live && drawn(id))
+      .catch(() => customSource(id).then((s) => live && setOther(s)))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [id])
+  const src = stills.get(id) ?? other
+  return (
+    <span className="custom-emoji">
+      {src ? <StickerArt src={src} alt={alt} still /> : alt}
+    </span>
+  )
+}
+export function CustomEmoji(props: {
   id: string
   alt: string
   still?: boolean
 }) {
+  return props.still ? <StillEmoji {...props} /> : <LiveEmoji {...props} />
+}
+function LiveEmoji({ id, alt }: { id: string; alt: string }) {
   const [src, setSrc] = useState("")
   useEffect(() => {
     let live = true
@@ -240,7 +315,7 @@ export function CustomEmoji({
   }, [id])
   return (
     <span className="custom-emoji">
-      {src ? <StickerArt src={src} alt={alt} still={still} /> : alt}
+      {src ? <StickerArt src={src} alt={alt} /> : alt}
     </span>
   )
 }

@@ -16,6 +16,45 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+// "Rustgram.exe --exit" ends the program that is running, as its own menu would.
+// It is for the build and for tests: nothing has to be killed half-way.
+const EXIT: &str = "--exit";
+#[cfg(windows)]
+pub fn asked_to_exit() -> bool {
+    use windows_sys::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
+    if std::env::args().nth(1).as_deref() != Some(EXIT) {
+        return false;
+    }
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE, 0, wide(EXIT_EVENT).as_ptr());
+        if !event.is_null() {
+            SetEvent(event);
+        }
+    }
+    true
+}
+#[cfg(windows)]
+const EXIT_EVENT: &str = "Local\\dev.rustgram.desktop.exit";
+#[cfg(windows)]
+pub fn listen_for_exit(app: AppHandle) {
+    use windows_sys::Win32::{
+        Foundation::WAIT_OBJECT_0,
+        System::Threading::{CreateEventW, WaitForSingleObject, INFINITE},
+    };
+    std::thread::spawn(move || unsafe {
+        let event = CreateEventW(std::ptr::null(), 0, 0, wide(EXIT_EVENT).as_ptr());
+        if !event.is_null() && WaitForSingleObject(event, INFINITE) == WAIT_OBJECT_0 {
+            app.exit(0)
+        }
+    });
+}
+#[cfg(not(windows))]
+pub fn asked_to_exit() -> bool {
+    std::env::args().nth(1).as_deref() == Some(EXIT)
+}
+#[cfg(not(windows))]
+pub fn listen_for_exit(_: AppHandle) {}
+
 // Two copies cannot share one session. The second one shows the window of the first.
 // After an update the old version is known to be closing, so its window does not count.
 #[cfg(windows)]
@@ -184,6 +223,70 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     }
     icon.build(app).map(|_| ())
 }
+
+// While the window is minimized or hidden the page needs no caches of its own. The browser
+// inside is told so, and told again when the window is back. The program goes on working.
+pub fn thrift(window: &tauri::Window, event: &tauri::WindowEvent) {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use tauri::WindowEvent::{CloseRequested, Focused, Resized};
+    static LOW: AtomicBool = AtomicBool::new(false);
+    static TURN: AtomicU32 = AtomicU32::new(0);
+    if window.label() != "main" || !matches!(event, CloseRequested { .. } | Focused(_) | Resized(_))
+    {
+        return;
+    }
+    let unseen =
+        |w: &WebviewWindow| w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(true);
+    let Some(main) = window.app_handle().get_webview_window("main") else {
+        return;
+    };
+    let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
+    if !unseen(&main) {
+        if LOW.swap(false, Ordering::Relaxed) {
+            memory(&main, false);
+        }
+        if matches!(event, Resized(_) | Focused(true)) {
+            return;
+        }
+    }
+    // A window that is back in a moment should not have to load anything again.
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        let calling = main
+            .try_state::<crate::dispatcher::Service>()
+            .is_none_or(|s| s.inbox.borrow().calling());
+        if TURN.load(Ordering::Relaxed) == turn
+            && !calling
+            && unseen(&main)
+            && !LOW.swap(true, Ordering::Relaxed)
+        {
+            memory(&main, true);
+        }
+    });
+}
+#[cfg(windows)]
+fn memory(window: &WebviewWindow, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    // An older WebView2 does not know this, then everything stays as it was.
+    let _ = window.with_webview(move |view| unsafe {
+        let _ = view
+            .controller()
+            .CoreWebView2()
+            .and_then(|core| core.cast::<ICoreWebView2_19>())
+            .and_then(|core| core.SetMemoryUsageTargetLevel(level));
+    });
+}
+#[cfg(not(windows))]
+fn memory(_: &WebviewWindow, _: bool) {}
 
 fn wallpaper_file(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_local_data_dir().ok()?.join("wallpaper"))

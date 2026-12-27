@@ -277,6 +277,9 @@ pub struct Inbox {
     shelf: Arc<HashMap<String, Attachment>>,
 }
 impl Inbox {
+    pub fn calling(&self) -> bool {
+        self.call.is_some()
+    }
     pub fn resource(&self, key: &str) -> Option<Attachment> {
         self.messages
             .iter()

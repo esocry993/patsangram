@@ -78,6 +78,9 @@ fn submit(service: tauri::State<'_, Service>, action: auth::Action) -> Result<()
 struct Tray(bool);
 
 fn main() {
+    if desktop::asked_to_exit() {
+        return;
+    }
     if !desktop::first_copy(update::again()) || update::at_start() {
         return;
     }
@@ -88,6 +91,7 @@ fn main() {
             desktop::main_window(app.handle())?;
             let dir = app.path().app_local_data_dir()?;
             desktop::introduce(&dir);
+            desktop::listen_for_exit(app.handle().clone());
             let listener = alerts::setup(app.handle(), dir.clone());
             app.manage(Service::start(dir, Some(listener)));
             app.manage(export::Exports::default());
@@ -123,6 +127,7 @@ fn main() {
             export::export_file
         ])
         .on_window_event(|window, event| {
+            desktop::thrift(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && window.state::<Tray>().0 {
                     api.prevent_close();

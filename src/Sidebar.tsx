@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from "react"
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { Virtuoso } from "react-virtuoso"
 import type { Dialog, View } from "./inbox"
@@ -36,22 +44,49 @@ function Shot({ chat }: { chat: Dialog }) {
   ) : null
 }
 
+// A small sign moves into its place when it appears in a row that is already here.
+// A row that has come by scrolling brings its signs with it.
+function Sign({
+  row,
+  children,
+}: {
+  row: RefObject<boolean>
+  children: (name: string | undefined) => ReactNode
+}) {
+  const [name] = useState(row.current ? "new" : undefined)
+  return children(name)
+}
+
+type Calls = {
+  open: (id: number) => void
+  menu: (id: number, at: Point) => void
+  peek: (id: number) => void
+}
+// The height of a row in chat.css.
+const ROW = 64
 const HOLD = 380
-function DialogRow({
+const REST = 120
+// Drawn again only when something in this very chat changes.
+const DialogRow = memo(function DialogRow({
   chat,
   selected,
-  open,
-  menu,
-  peek,
+  calls,
 }: {
   chat: Dialog
   selected: boolean
-  open: () => void
-  menu: (at: Point) => void
-  peek: () => void
+  calls: Calls
+  // Changes at midnight, the times are written anew then.
+  today: string
 }) {
-  // The status is animated only under the pointer, a long list stays quiet.
+  // The status is animated only under a resting pointer: a long list stays quiet,
+  // and the rows that fly past the pointer start nothing.
   const [hover, setHover] = useState(false)
+  const rest = useRef(0)
+  const here = useRef(false)
+  useEffect(() => {
+    here.current = true
+    return () => clearTimeout(rest.current)
+  }, [])
   const [held, setHeld] = useState(false)
   const hold = useRef<{ timer: number; x: number; y: number }>(undefined)
   const used = useRef(false)
@@ -68,7 +103,7 @@ function DialogRow({
       aria-current={selected}
       onClick={() => {
         // The press that has shown the preview must not open the chat.
-        if (!used.current) open()
+        if (!used.current) calls.open(chat.id)
         used.current = false
       }}
       onPointerDown={(e) => {
@@ -81,7 +116,7 @@ function DialogRow({
           timer: window.setTimeout(() => {
             used.current = true
             release()
-            peek()
+            calls.peek(chat.id)
           }, HOLD),
         }
       }}
@@ -92,14 +127,18 @@ function DialogRow({
       }}
       onPointerUp={release}
       onPointerCancel={release}
-      onPointerEnter={() => setHover(true)}
+      onPointerEnter={() => {
+        if (chat.emoji)
+          rest.current = window.setTimeout(() => setHover(true), REST)
+      }}
       onPointerLeave={() => {
+        clearTimeout(rest.current)
         setHover(false)
         release()
       }}
       onContextMenu={(e) => {
         e.preventDefault()
-        menu({ x: e.clientX, y: e.clientY })
+        calls.menu(chat.id, { x: e.clientX, y: e.clientY })
       }}
     >
       <Avatar chat={chat} online={chat.online} />
@@ -118,7 +157,16 @@ function DialogRow({
           </b>
           <span className="sent">
             {chat.tick && (
-              <Icon name={chat.tick} size={chat.tick === "clock" ? 14 : 17} />
+              <Sign key={chat.tick} row={here}>
+                {(name) => (
+                  <span className={name}>
+                    <Icon
+                      name={chat.tick}
+                      size={chat.tick === "clock" ? 14 : 17}
+                    />
+                  </span>
+                )}
+              </Sign>
             )}
             <time>{stamp(chat.date)}</time>
           </span>
@@ -129,9 +177,13 @@ function DialogRow({
             {clean(chat.preview) || "Нет сообщений"}
           </span>
           {chat.unread > 0 || chat.marked ? (
-            <em className={chat.muted ? "quiet" : undefined}>
-              {chat.unread > 999 ? "999+" : chat.unread || ""}
-            </em>
+            <Sign row={here}>
+              {(name) => (
+                <em className={(name ?? "") + (chat.muted ? " quiet" : "")}>
+                  {chat.unread > 999 ? "999+" : chat.unread || ""}
+                </em>
+              )}
+            </Sign>
           ) : chat.pinned ? (
             <Shape name="pin" size={17} />
           ) : null}
@@ -139,7 +191,7 @@ function DialogRow({
       </span>
     </button>
   )
-}
+})
 // The way to the archived chats looks the same as the way back.
 function ArchiveRow({ chats, open }: { chats: Dialog[]; open: () => void }) {
   const unread = chats.reduce((n, d) => n + d.unread, 0)
@@ -228,20 +280,38 @@ export function Sidebar({
   const [archive, setArchive] = useState(false)
   const [came, setCame] = useState("")
   const inside = archive && !text
-  const put = data?.dialogs.filter((d) => d.archived) ?? []
+  const all = data?.dialogs
+  const put = useMemo(() => all?.filter((d) => d.archived) ?? [], [all])
   // A search looks through the archive as well.
-  const list = text
-    ? (data?.dialogs.filter((d) =>
-        d.title.toLowerCase().includes(text.toLowerCase()),
-      ) ?? [])
-    : inside
-      ? put
-      : (data?.dialogs.filter((d) => !d.archived) ?? [])
+  const list = useMemo(
+    () =>
+      text
+        ? (all?.filter((d) =>
+            d.title.toLowerCase().includes(text.toLowerCase()),
+          ) ?? [])
+        : inside
+          ? put
+          : (all?.filter((d) => !d.archived) ?? []),
+    [all, put, text, inside],
+  )
+  // The rows get functions that never change, the newest ones stand behind them.
+  const now = useRef({ open, menu: context, peek })
+  now.current = { open, menu: context, peek }
+  const calls = useMemo<Calls>(
+    () => ({
+      open: (id) => now.current.open(id),
+      menu: (id, at) => now.current.menu(id, at),
+      peek: (id) => now.current.peek(id),
+    }),
+    [],
+  )
   const turn = (to: boolean) => {
     setArchive(to)
     setCame(to ? " page-in" : " page-back")
   }
+  const today = new Date().toDateString()
   const side = useRef<HTMLElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(settings().side)
   useEffect(() => {
     // Scrolling near the end brings the next chats by itself.
@@ -308,7 +378,7 @@ export function Sidebar({
           Искать «{text}» в сообщениях
         </button>
       )}
-      <div className={"dialog-list" + came} key={String(inside)}>
+      <div className={"dialog-list" + came} key={String(inside)} ref={box}>
         <Virtuoso
           data={list}
           context={
@@ -318,6 +388,14 @@ export function Sidebar({
           }
           components={top}
           computeItemKey={(_, d) => d.id}
+          // Every row is equally high, so nothing has to be measured on the way.
+          fixedItemHeight={ROW}
+          // New rows come in groups of ten and before they are seen.
+          increaseViewportBy={ROW * 4}
+          overscan={{ main: ROW * 10, reverse: ROW * 2 }}
+          isScrolling={(moving) =>
+            void box.current?.toggleAttribute("data-moving", moving)
+          }
           endReached={() => {
             if (text || !data) return
             if (inside) data.stowed && stowed()
@@ -327,9 +405,8 @@ export function Sidebar({
             <DialogRow
               chat={d}
               selected={data?.active === d.id}
-              open={() => open(d.id)}
-              menu={(at) => context(d.id, at)}
-              peek={() => peek(d.id)}
+              calls={calls}
+              today={today}
             />
           )}
         />

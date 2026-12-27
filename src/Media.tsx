@@ -2,9 +2,12 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
+  type RefObject,
 } from "react"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core"
 import { Animation } from "./StickerArt"
@@ -82,6 +85,42 @@ export function arrived(messages: Message[], problem: (text: string) => void) {
         ),
       )
   }
+}
+
+// The last photos stay open: a row that comes back while scrolling gets the same
+// picture, and the browser does not unpack another copy of it every time.
+const recent = new Map<string, HTMLImageElement>()
+export function Photo({ src, broken }: { src: string; broken?: () => void }) {
+  useEffect(() => {
+    let image = recent.get(src)
+    recent.delete(src)
+    if (!image) {
+      image = new Image()
+      image.src = src
+    }
+    recent.set(src, image)
+    if (recent.size > 40) recent.delete(recent.keys().next().value!)
+  }, [src])
+  return <img src={src} alt="" onError={broken} />
+}
+// A video that has left the page gives back its decoder and frames at once,
+// not when the browser gets round to it.
+export function Clip({
+  box,
+  ...rest
+}: ComponentProps<"video"> & { box?: RefObject<HTMLVideoElement | null> }) {
+  const own = useRef<HTMLVideoElement>(null)
+  const ref = box ?? own
+  useLayoutEffect(() => {
+    const video = ref.current
+    return () => {
+      if (!video) return
+      video.pause()
+      video.removeAttribute("src")
+      video.load()
+    }
+  }, [])
+  return <video ref={ref} playsInline {...rest} />
 }
 
 // A chat that is only looked at: its files are loaded by key, and nothing about them
@@ -230,14 +269,7 @@ export function Media({
     ) : a.kind === "tgs" ? (
       <Animation file={a.key} fail={() => setBroken(true)} />
     ) : a.kind === "clip" ? (
-      <video
-        className="sticker-art"
-        muted
-        autoPlay
-        loop
-        playsInline
-        src={src}
-      />
+      <Clip className="sticker-art" muted autoPlay loop src={src} />
     ) : (
       <img className="sticker-art" alt="Стикер" src={src} />
     )
@@ -254,14 +286,7 @@ export function Media({
         }}
       >
         {a.ready ? (
-          <video
-            ref={clip}
-            src={src}
-            autoPlay
-            loop
-            playsInline
-            muted={!sound}
-          />
+          <Clip box={clip} src={src} autoPlay loop muted={!sound} />
         ) : (
           <Badge busy={busy} />
         )}
@@ -286,22 +311,14 @@ export function Media({
     >
       {a.ready && !broken ? (
         a.kind === "photo" ? (
-          <img src={src} alt="" onError={() => setBroken(true)} />
+          <Photo src={src} broken={() => setBroken(true)} />
         ) : a.kind === "gif" ? (
-          <video
-            src={src}
-            autoPlay
-            loop
-            muted
-            playsInline
-            onError={() => setBroken(true)}
-          />
+          <Clip src={src} autoPlay loop muted onError={() => setBroken(true)} />
         ) : (
-          <video
+          <Clip
             src={src}
             preload="metadata"
             muted
-            playsInline
             onError={() => setBroken(true)}
           />
         )

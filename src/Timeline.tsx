@@ -1,4 +1,12 @@
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 import {
   command,
@@ -59,6 +67,74 @@ function useArrivals(messages: Message[]) {
   return (id: number) => Date.now() - (fresh.current.get(id) ?? 0) < 300
 }
 
+type Calls = {
+  reply: (id: number) => void
+  menu: (id: number, spot: Spot) => void
+  person: (id: number) => void
+  jump: (id: number) => void
+  call: (video: boolean) => void
+}
+// One line of a chat. It is drawn again only when it or its neighbours change,
+// not with every step of scrolling and not when somebody else goes online.
+const Entry = memo(function Entry({
+  message: m,
+  prev,
+  next,
+  chat,
+  matched,
+  fresh,
+  reactions,
+  quoted,
+  calls,
+}: {
+  message: Message
+  prev?: Message
+  next?: Message
+  chat: Dialog
+  matched: boolean
+  fresh: boolean
+  reactions: boolean
+  quoted?: Message
+  calls: Calls
+  // Changes at midnight, the dates are written anew then.
+  today: string
+}) {
+  const divider = m.date && (!prev || daysAgo(prev.date) !== daysAgo(m.date))
+  const can = answerable(chat, m)
+  return (
+    <div
+      className={
+        "entry" +
+        (matched ? " matched" : "") +
+        (fresh ? " fresh" : "") +
+        (near(prev, m) ? " joined" : "")
+      }
+      onDoubleClick={(e) => {
+        // The whole line answers, beside the bubble as well.
+        if (can && !(e.target as Element).closest("button, a, .rich, .day"))
+          calls.reply(m.id)
+      }}
+    >
+      {divider ? <div className="day">{day(m.date)}</div> : null}
+      <Bubble
+        message={m}
+        chat={chat}
+        first={!near(prev, m)}
+        last={!near(m, next)}
+        menu={(spot) => calls.menu(m.id, spot)}
+        reply={can ? () => calls.reply(m.id) : undefined}
+        person={calls.person}
+        jump={calls.jump}
+        call={calls.call}
+        reactions={reactions}
+        quoted={quoted}
+      />
+    </div>
+  )
+})
+const answerable = (chat: Dialog, m: Message) =>
+  chat.write && m.state === "sent" && !m.deleted && !m.service
+
 export function Timeline({
   data,
   chat,
@@ -89,7 +165,14 @@ export function Timeline({
   const [bottom, setBottom] = useState(true)
   const [action, setAction] = useState<{ id: number; spot: Spot }>()
   const target = data.messages.find((m) => m.id === action?.id)
-  const rows = data.messages.concat(data.ads)
+  const rows = useMemo(
+    () => data.messages.concat(data.ads),
+    [data.messages, data.ads],
+  )
+  const byId = useMemo(
+    () => new Map(data.messages.map((m) => [m.id, m])),
+    [data.messages],
+  )
   const anchor = data.anchor
     ? data.messages.findIndex((m) => m.id === data.anchor)
     : -1
@@ -115,8 +198,27 @@ export function Timeline({
     const timer = setTimeout(() => setLit(0), 1600)
     return () => clearTimeout(timer)
   }, [lit])
-  const can = (m: Message) =>
-    chat.write && m.state === "sent" && !m.deleted && !m.service
+  // The lines get functions that never change, the newest ones stand behind them.
+  const latest = {
+    reply,
+    person,
+    call,
+    jump: show,
+    menu: (id: number, spot: Spot) => setAction({ id, spot }),
+  }
+  const now = useRef(latest)
+  now.current = latest
+  const calls = useMemo<Calls>(
+    () => ({
+      reply: (id) => now.current.reply(id),
+      person: (id) => now.current.person(id),
+      call: (video) => now.current.call(video),
+      jump: (id) => now.current.jump(id),
+      menu: (id, spot) => now.current.menu(id, spot),
+    }),
+    [],
+  )
+  const today = new Date().toDateString()
   return (
     <div className="history" id="timeline">
       {target && action && (
@@ -127,7 +229,7 @@ export function Timeline({
           dialogs={data.dialogs}
           spot={action.spot}
           reactions={reactions}
-          reply={can(target) ? () => reply(target.id) : undefined}
+          reply={answerable(chat, target) ? () => reply(target.id) : undefined}
           edit={() => edit(target)}
           report={report}
           person={person}
@@ -166,47 +268,19 @@ export function Timeline({
             components={ends}
             itemContent={(index, m) => {
               const at = index - data.first
-              const [prev, next] = [rows[at - 1], rows[at + 1]]
-              const divider =
-                m.date && (!prev || daysAgo(prev.date) !== daysAgo(m.date))
               return (
-                <div
-                  className={
-                    "entry" +
-                    ((data.anchor || lit) && m.id === (lit || data.anchor)
-                      ? " matched"
-                      : "") +
-                    (arrived_(m.id) ? " fresh" : "") +
-                    (near(prev, m) ? " joined" : "")
-                  }
-                  onDoubleClick={(e) => {
-                    // The whole line answers, beside the bubble as well.
-                    if (
-                      can(m) &&
-                      !(e.target as Element).closest("button, a, .rich, .day")
-                    )
-                      reply(m.id)
-                  }}
-                >
-                  {divider ? <div className="day">{day(m.date)}</div> : null}
-                  <Bubble
-                    message={m}
-                    chat={chat}
-                    first={!near(prev, m)}
-                    last={!near(m, next)}
-                    menu={(spot) => setAction({ id: m.id, spot })}
-                    reply={can(m) ? () => reply(m.id) : undefined}
-                    person={person}
-                    jump={show}
-                    call={call}
-                    reactions={reactions}
-                    quoted={
-                      m.reply
-                        ? data.messages.find((x) => x.id === m.reply)
-                        : undefined
-                    }
-                  />
-                </div>
+                <Entry
+                  message={m}
+                  prev={rows[at - 1]}
+                  next={rows[at + 1]}
+                  chat={chat}
+                  matched={m.id === (lit || data.anchor)}
+                  fresh={arrived_(m.id)}
+                  reactions={reactions}
+                  quoted={m.reply ? byId.get(m.reply) : undefined}
+                  calls={calls}
+                  today={today}
+                />
               )
             }}
           />

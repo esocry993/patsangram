@@ -126,9 +126,16 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: 1;
   min-height: 0;
 }
+/* Without a background of its own the list is no separate layer for the graphics card,
+   and every step of scrolling would draw the whole window again. */
+.dialog-list > [data-virtuoso-scroller] {
+  background: var(--side);
+}
 .dialog-row {
   display: flex;
   align-items: center;
+  /* The same number stands in Sidebar.tsx. */
+  height: 64px;
   gap: 11px;
   width: calc(100% - 12px);
   margin: 0 6px;
@@ -4247,10 +4254,9 @@ mark {
   }
   .composer .send .icon,
   .composer form > .flat:last-child .icon,
-  .sent .icon,
-  .row-line em,
-  .reaction-row button,
-  .shot {
+  .sent .new,
+  .row-line em.new,
+  .reaction-row button {
     animation: pop 0.18s ease-out;
   }
   .update,
@@ -4286,6 +4292,10 @@ mark {
     transition:
       background-color 0.12s,
       scale 0.3s;
+  }
+  /* The rows run under the pointer: each would fade twice and be drawn again for it. */
+  .dialog-list[data-moving] .dialog-row {
+    transition: none;
   }
   .entry {
     transition: background-color 0.5s;

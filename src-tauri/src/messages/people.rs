@@ -305,10 +305,14 @@ impl Model {
                 ask(json!({"@type":"getStickerSet","set_id":id}), Step::Stickers)
             }
             Inspect::Cover { id } => ask(json!({"@type":"getStickerSet","set_id":id}), Step::Cover),
-            Inspect::Posts { chat, ids } if ids.len() <= 100 && self.dialogs.items.contains_key(&chat) => ask(
-                json!({"@type":"getMessages","chat_id":chat,"message_ids":ids}),
-                Step::Posts,
-            ),
+            Inspect::Posts { chat, ids }
+                if ids.len() <= 100 && self.dialogs.items.contains_key(&chat) =>
+            {
+                ask(
+                    json!({"@type":"getMessages","chat_id":chat,"message_ids":ids}),
+                    Step::Posts,
+                )
+            }
             Inspect::Forwards { chat, id, offset } if offset.len() <= 512 => ask(
                 json!({"@type":"getMessagePublicForwards","chat_id":chat,"message_id":id,"offset":offset,"limit":50}),
                 Step::Forwards,

@@ -82,13 +82,14 @@ function speed() {
   element().playbackRate = rate
   set({ rate })
 }
-export const useTrack = () =>
+// Only the sound that is playing follows the time, the others stay as they are.
+export const useTrack = (id: string) =>
   useSyncExternalStore(
     (f) => {
       listeners.add(f)
       return () => void listeners.delete(f)
     },
-    () => track,
+    () => (track.id === id ? track : idle),
   )
 
 // Moves through the sound that is playing now.
@@ -103,7 +104,7 @@ function Seek({
   className: string
   children: ReactNode
 }) {
-  const now = useTrack()
+  const now = useTrack(id)
   const mine = now.id === id
   const line = useRef<HTMLDivElement>(null)
   const whole = (mine && now.duration) || duration
@@ -158,7 +159,7 @@ export function Voice({
   start,
   played,
 }: Sound & { waveform?: string }) {
-  const now = useTrack()
+  const now = useTrack(id)
   const mine = now.id === id
   const whole = (mine && now.duration) || duration
   const share = mine && whole ? Math.min(1, now.time / whole) : 0
@@ -238,7 +239,7 @@ export function Track({
   mini?: string
   bytes: number
 }) {
-  const now = useTrack()
+  const now = useTrack(id)
   const mine = now.id === id
   const whole = (mine && now.duration) || duration
   const share = mine && whole ? Math.min(1, now.time / whole) : 0

@@ -311,6 +311,30 @@ const reasons: Record<string, string> = {
 export const explain = (e: unknown) =>
   reasons[String(e)] ?? "Telegram не подтвердил действие. Проверьте соединение."
 
+// Every answer brings everything. What has not changed keeps its old object,
+// so that only the changed rows are drawn again.
+export function same(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const [x, y] = [a, b] as Record<string, unknown>[]
+  const keys = Object.keys(y)
+  return (
+    Object.keys(x).length === keys.length &&
+    keys.every((key) => same(x[key], y[key]))
+  )
+}
+export function keep<T extends { id: number }>(old: T[], next: T[]): T[] {
+  const known = new Map(old.map((d) => [d.id, d]))
+  const list = next.map((d) => {
+    const was = known.get(d.id)
+    return was && same(was, d) ? was : d
+  })
+  return list.length === old.length && list.every((d, i) => d === old[i])
+    ? old
+    : list
+}
+
 export type View = Inbox & { first: number }
 // The list grows upwards, so its first index has to move back with every older page.
 export function merge(old: View | null, next: Inbox): View {
@@ -324,7 +348,16 @@ export function merge(old: View | null, next: Inbox): View {
     const added = messages.findIndex((m) => m.id === old.messages[0].id)
     first = old.first - Math.max(0, added)
   }
-  return { ...next, first }
+  if (!old) return { ...next, first }
+  return {
+    ...next,
+    first,
+    dialogs: keep(old.dialogs, next.dialogs),
+    current: same(old.current, next.current) ? old.current : next.current,
+    messages: keep(old.messages, messages),
+    ads: keep(old.ads, next.ads),
+    pins: keep(old.pins, next.pins),
+  }
 }
 export function useInbox() {
   const [data, setData] = useState<View | null>(null)
