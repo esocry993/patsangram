@@ -602,3 +602,28 @@ fn a_sticker_of_a_chat_leads_to_its_set() {
     let (sent, _) = inspect(&mut m, json!({"kind":"set","id":"98"}));
     assert_eq!(sent[0]["set_id"], "98");
 }
+
+#[test]
+fn the_photo_set_by_the_user_comes_first() {
+    let photo = |id: i64| json!({"@type":"chatPhoto","id":id.to_string(),"added_date":id,"sizes":[
+        {"width":160,"height":160,"photo":{"id":id * 10}},{"width":640,"height":640,"photo":{"id":id * 10 + 1}}]});
+    let mut m = model();
+    let (sent, answer) = inspect(&mut m, json!({"kind":"photos","id":5}));
+    assert_eq!(sent[0]["@type"], "getUserFullInfo");
+    let sent = reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"userFullInfo","personal_photo":photo(3)}),
+    );
+    assert_eq!(sent[0]["@type"], "getUserProfilePhotos");
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"chatPhotos","total_count":2,"photos":[photo(1),photo(2)]}),
+    );
+    let list = answer.blocking_recv().unwrap().unwrap();
+    let ids: Vec<_> = list.as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
+    assert_eq!(ids, [json!("3"), json!("1"), json!("2")]);
+    assert_eq!((&list[0]["personal"], &list[1]["personal"]), (&json!(true), &Value::Null));
+    assert!(list[0]["thumb"].is_string() && list[0]["thumb"] != list[0]["key"]);
+}

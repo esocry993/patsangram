@@ -13,6 +13,8 @@ function farewell(node: HTMLElement | null, home: Element | null) {
   const tops = [node, ...node.querySelectorAll(scrollers)]
     .filter((el) => el.scrollTop > 0)
     .map((el) => [el, el.scrollTop] as const)
+  // A window that is not modal any more is laid out by other rules and would jump.
+  const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = node
   return () => {
     // It has already gone its own way, see GiftCard.tsx.
     if (node.hasAttribute("data-gone")) return
@@ -21,6 +23,15 @@ function farewell(node: HTMLElement | null, home: Element | null) {
     node.classList.add("leaving")
     node.inert = true
     node.ariaHidden = "true"
+    if (node.matches("dialog"))
+      Object.assign(node.style, {
+        inset: `${offsetTop}px auto auto ${offsetLeft}px`,
+        width: offsetWidth + "px",
+        height: offsetHeight + "px",
+        maxWidth: "none",
+        maxHeight: "none",
+        margin: "0",
+      })
     home.append(node)
     tops.forEach(([el, top]) => (el.scrollTop = top))
     const end = () => node.remove()

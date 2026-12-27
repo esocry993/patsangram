@@ -9,6 +9,8 @@ export type Shot = {
   // The message, when it is one. Without it these are photos of a profile.
   id?: number
   caption?: string | null
+  // A small picture, for the line of all photos of a person.
+  thumb?: string | null
   // Telegram counts who has seen a story.
   story?: { chat: number; id: number }
 }

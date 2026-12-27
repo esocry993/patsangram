@@ -13,7 +13,7 @@ import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Ring } from "./player"
 import { change, settings } from "./settings"
-import type { Page } from "./Shared"
+import { Thumb, type Page } from "./Shared"
 import { day, time } from "./when"
 
 // One of the photos that are looked through. The number of a message, or the place in a list.
@@ -453,6 +453,9 @@ export function Viewer({ first }: { first: string }) {
             <Icon name="close" />
           </button>
           <footer ref={foot}>
+            {!chat && !shot?.story && items.length > 1 && (
+              <Strip items={items} at={index} show={(i) => step(i - index)} />
+            )}
             <div className="viewer-who">
               {shot && (
                 <>
@@ -650,6 +653,42 @@ function Photo({
           transform: `translate(${x}px, ${y}px) scale(${scale}) rotate(${-90 * quarter}deg)`,
         }}
       />
+    </div>
+  )
+}
+
+// All photos of a person under the open one. The wheel and the arrows move through them.
+function Strip({
+  items,
+  at,
+  show,
+}: {
+  items: Look[]
+  at: number
+  show: (index: number) => void
+}) {
+  const line = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const box = line.current
+    const one = box?.children[at] as HTMLElement | undefined
+    if (!box || !one) return
+    box.scrollTo({
+      left: one.offsetLeft - (box.clientWidth - one.offsetWidth) / 2,
+      behavior: still() ? "instant" : "smooth",
+    })
+  }, [at, items.length])
+  return (
+    <div className="strip" ref={line}>
+      {items.map((s, i) => (
+        <button
+          key={s.id}
+          aria-label={`Фото ${i + 1}`}
+          aria-current={i === at || undefined}
+          onClick={() => show(i)}
+        >
+          <Thumb file={s.thumb ?? s.file.key} mini={s.file.mini} />
+        </button>
+      ))}
     </div>
   )
 }

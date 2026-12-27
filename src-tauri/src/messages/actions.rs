@@ -246,7 +246,9 @@ pub(super) enum Step {
     Posts,
     Stickers,
     Then(Value, Box<Step>),
-    Photos,
+    // What stands before the photos of a person: the one that the user has set for him.
+    Portrait(i64),
+    Photos(Vec<Value>),
     Counts,
     Shared(i64),
     Place,
@@ -357,6 +359,9 @@ pub(super) struct Reaction {
     paid: bool,
     pub(super) count: i64,
     pub(super) chosen: bool,
+    // Who has put it, where Telegram tells that: a few people of a private chat or a group.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    who: Vec<Value>,
 }
 
 fn custom(reaction: &Value) -> Option<String> {
@@ -366,7 +371,7 @@ fn custom(reaction: &Value) -> Option<String> {
         .map_or_else(|| num(id).to_string(), str::to_owned);
     (id != "0").then_some(id)
 }
-pub(super) fn reactions(info: &Value) -> Vec<Reaction> {
+pub(super) fn reactions(info: &Value, dialogs: &crate::dialogs::Dialogs) -> Vec<Reaction> {
     list(&info["reactions"]["reactions"])
         .iter()
         .map(|r| Reaction {
@@ -375,6 +380,10 @@ pub(super) fn reactions(info: &Value) -> Vec<Reaction> {
             paid: kind(&r["type"]) == "reactionTypePaid",
             count: num(&r["total_count"]),
             chosen: r["is_chosen"] == true,
+            who: list(&r["recent_sender_ids"])
+                .iter()
+                .filter_map(|from| dialogs.someone(from))
+                .collect(),
         })
         .collect()
 }

@@ -116,6 +116,7 @@ fn main() {
             alerts::close_popups,
             alerts::sample_popup,
             alerts::chime,
+            alerts::own_chime,
             alerts::rest,
             alerts::front,
             archive::archive,

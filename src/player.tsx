@@ -93,7 +93,7 @@ export const useTrack = (id: string) =>
   )
 
 // Moves through the sound that is playing now.
-function Seek({
+export function Seek({
   id,
   duration,
   className,
@@ -161,7 +161,8 @@ export function Voice({
   start,
   stop,
   played,
-}: Sound & { waveform?: string }) {
+  heard = true,
+}: Sound & { waveform?: string; heard?: boolean }) {
   const now = useTrack(id)
   const mine = now.id === id
   const whole = (mine && now.duration) || duration
@@ -209,6 +210,7 @@ export function Voice({
           {mine && now.failed
             ? "Ошибка файла"
             : length(mine && now.time ? now.time : whole)}
+          {!heard && <i className="unheard" title="Ещё не прослушано" />}
         </small>
       </div>
       {mine && !now.failed && (

@@ -34,6 +34,8 @@ export type Settings = {
   // What the notifications tell, and whether they are heard.
   alertShow: "all" | "name" | "none"
   alertSound: boolean
+  // The name of the own sound. Empty means the usual one.
+  alertTune: string
   // How loud videos are, from 0 to 1.
   volume: number
   recent: string[]
@@ -72,6 +74,7 @@ export const defaults: Settings = {
   viewerFull: false,
   alertShow: "all",
   alertSound: true,
+  alertTune: "",
   volume: 1,
   recent: [],
   recentCustom: [],
@@ -130,8 +133,17 @@ export function apply() {
   root.toggleAttribute("data-still", !s.animations)
   root.style.setProperty("--font", s.font + "px")
   root.style.setProperty("--radius", s.radius + "px")
-  if (s.accent) root.style.setProperty("--accent", s.accent)
-  else root.style.removeProperty("--accent")
+  if (s.accent) {
+    root.style.setProperty("--accent", s.accent)
+    // Buttons with white words on them have the same colour, only deeper.
+    root.style.setProperty(
+      "--button",
+      `color-mix(in srgb, ${s.accent} 80%, #10142a)`,
+    )
+  } else {
+    root.style.removeProperty("--accent")
+    root.style.removeProperty("--button")
+  }
 }
 export function start() {
   apply()

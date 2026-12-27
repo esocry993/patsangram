@@ -185,7 +185,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (cmd === "popups") return (window.news ?? []).splice(0)
           if (cmd === "close_popups") return true
           if (cmd === "rest") return window.away ?? 0
-          if (["place_popups", "chime", "front", "sample_popup"].includes(cmd)) return
+          if (["place_popups", "chime", "own_chime", "front", "sample_popup"].includes(cmd)) return
           if (cmd === "wallpaper") return true
           if (cmd === "save_picture") return true
           if (cmd === "expand_viewer") return (window.wide = !window.wide)

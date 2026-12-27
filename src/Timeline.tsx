@@ -121,19 +121,72 @@ export const near = (a: Message | undefined, b: Message | undefined) =>
   daysAgo(a.date) === daysAgo(b.date)
 
 // Messages that have just come move into their place, the loaded history does not.
-function useArrivals(messages: Message[]) {
-  const known = useRef<Set<number>>(undefined)
+function useArrivals(messages: Message[], down: boolean) {
+  const known = useRef<Message[]>(undefined)
   const fresh = useRef(new Map<number, number>())
+  // A sent message gets another identifier, for the page it stays the same one.
+  const names = useRef(new Map<number, number>())
+  // Where the last message stood before a new one has pushed it up.
+  const before = useRef<{ id: number; top: number }>(undefined)
   const old = known.current
-  const ids = new Set(messages.map((m) => m.id))
-  // A sent message gets a new identifier instead of the temporary one.
-  if (old?.size && ![...old].some((id) => !ids.has(id))) {
-    const top = Math.max(...old)
-    for (const m of messages.slice(-10))
-      if (m.id > top) fresh.current.set(m.id, Date.now())
+  if (old !== messages) {
+    known.current = messages
+    const had = new Set(old?.map((m) => m.id))
+    const has = new Set(messages.map((m) => m.id))
+    const gone = (old ?? []).filter((m) => m.out && !has.has(m.id))
+    const came = messages.slice(-10).filter((m) => !had.has(m.id))
+    const renamed =
+      gone.length === 1 &&
+      came.length === 1 &&
+      came[0].out &&
+      gone[0].state === "pending"
+    if (renamed) {
+      const [from, to] = [gone[0].id, came[0].id]
+      names.current.set(to, names.current.get(from) ?? from)
+      const time = fresh.current.get(from)
+      if (time) fresh.current.set(to, time)
+    } else if (had.size && !gone.length) {
+      const top = Math.max(...had)
+      const last = old!.at(-1)!.id
+      for (const m of came)
+        if (m.id > top) {
+          fresh.current.set(m.id, Date.now())
+          const place = document.querySelector(`#timeline [data-mid="${last}"]`)
+          if (down && !still() && place && !before.current)
+            before.current = {
+              id: last,
+              top: place.getBoundingClientRect().top,
+            }
+        }
+    }
   }
-  known.current = ids
-  return (id: number) => Date.now() - (fresh.current.get(id) ?? 0) < 300
+  return {
+    fresh: (id: number) => Date.now() - (fresh.current.get(id) ?? 0) < 400,
+    key: (id: number) => names.current.get(id) ?? id,
+    // The whole list moves up to its new place instead of jumping there. Several messages
+    // in a row add their ways together.
+    slide() {
+      const from = before.current
+      if (!from) return
+      const place = document.querySelector(`#timeline [data-mid="${from.id}"]`)
+      const list = document.querySelector(
+        '#timeline [data-testid="virtuoso-item-list"]',
+      )
+      if (!place || !list) return void (before.current = undefined)
+      const way = from.top - place.getBoundingClientRect().top
+      if (way < 1) return
+      before.current = undefined
+      if (way < window.innerHeight)
+        list.animate(
+          { transform: [`translateY(${way}px)`, "none"] },
+          {
+            duration: 320,
+            easing: "cubic-bezier(0.22, 0.9, 0.28, 1)",
+            composite: "add",
+          },
+        )
+    },
+  }
 }
 
 type Calls = {
@@ -257,7 +310,7 @@ export function Timeline({
     ? data.messages.findIndex((m) => m.id === data.anchor)
     : -1
   useEffect(() => arrived(chat.id, data.messages, report), [data])
-  const arrived_ = useArrivals(data.messages)
+  const arrivals = useArrivals(data.messages, bottom && !data.newer)
   // What is already loaded is reached by scrolling, the rest is opened anew.
   const [lit, setLit] = useState(0)
   function show(id: number) {
@@ -374,7 +427,9 @@ export function Timeline({
             ref={ref}
             data={rows}
             firstItemIndex={data.first}
-            computeItemKey={(_, m) => (m.sponsor === null ? "m" : "ad") + m.id}
+            computeItemKey={(_, m) =>
+              m.sponsor === null ? "m" + arrivals.key(m.id) : "ad" + m.id
+            }
             initialTopMostItemIndex={
               anchor < 0
                 ? { index: "LAST", align: "end" }
@@ -396,7 +451,10 @@ export function Timeline({
             }}
             atBottomThreshold={40}
             // A picture or an answer that has just come makes the last rows higher.
-            totalListHeightChanged={() => keep.current()}
+            totalListHeightChanged={() => {
+              keep.current()
+              arrivals.slide()
+            }}
             components={ends}
             itemContent={(index, m) => {
               const at = index - data.first
@@ -407,7 +465,7 @@ export function Timeline({
                   next={rows[at + 1]}
                   chat={chat}
                   matched={m.id === (lit || data.anchor)}
-                  fresh={arrived_(m.id)}
+                  fresh={arrivals.fresh(m.id)}
                   reactions={reactions}
                   quoted={m.reply ? byId.get(m.reply) : undefined}
                   calls={calls}
@@ -721,13 +779,25 @@ export function Bubble({
               aria-pressed={r.chosen}
               // A star is paid for, here it is only seen.
               disabled={r.paid}
-              title={r.chosen ? "Убрать реакцию" : "Добавить реакцию"}
+              title={
+                (r.who?.map((p) => clean(p.title)).join(", ") || "") +
+                (r.who?.length ? "\n" : "") +
+                (r.chosen ? "Убрать реакцию" : "Добавить реакцию")
+              }
               onClick={() =>
                 void react(chat.id, m.id, r, r.chosen).catch(() => {})
               }
             >
               {r.paid ? <StarIcon size={16} /> : <Face of={r} />}{" "}
-              <span>{r.count}</span>
+              {!channel && r.who && r.who.length === r.count ? (
+                <span className="reacted">
+                  {r.who.map((p) => (
+                    <Avatar key={p.id} chat={p} />
+                  ))}
+                </span>
+              ) : (
+                <span>{r.count}</span>
+              )}
             </button>
           ))}
           {/* The time shares the line with them, so a message grows by one line at most. */}

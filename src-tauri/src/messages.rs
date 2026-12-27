@@ -921,7 +921,7 @@ impl Model {
         };
         Message {
             entities: format::entities(&m["content"]),
-            reactions: reactions(&m["interaction_info"]),
+            reactions: reactions(&m["interaction_info"], &self.dialogs),
             plain: format::plain(&m["content"]),
             caption: caption(&m["content"]),
             above: m["content"]["show_caption_above_media"] == true,
@@ -1292,6 +1292,13 @@ impl Model {
                 self.dirty = true;
             }
             "updateMessageIsPinned" => send(self.pinned(0)),
+            "updateMessageContentOpened" => {
+                let row = self.thread.rows.get_mut(&num(&v["message_id"]));
+                if let Some(a) = row.and_then(|m| m.attachment.as_mut()) {
+                    a.heard = true;
+                    self.dirty = true
+                }
+            }
             "updateChatReplyMarkup" => self.show_keys(&v["reply_markup_message"]),
             "updateChatAction" => {
                 let from = &v["sender_id"];
@@ -1351,7 +1358,7 @@ impl Model {
             }
             "updateMessageInteractionInfo" => {
                 if let Some(m) = self.thread.rows.get_mut(&num(&v["message_id"])) {
-                    m.reactions = reactions(&v["interaction_info"]);
+                    m.reactions = reactions(&v["interaction_info"], &self.dialogs);
                     m.views = num(&v["interaction_info"]["view_count"]);
                     m.shares = num(&v["interaction_info"]["forward_count"]);
                     self.dirty = true;
@@ -1965,6 +1972,33 @@ mod tests {
         assert_eq!(update(content(true, json!({"@type":"sticker"}))), (true, 0));
         // Without the sticker the ID is unknown, so editing would lose the emoji.
         assert_eq!(update(content(false, Value::Null)), (false, 0));
+    }
+    #[test]
+    fn a_reaction_knows_who_has_put_it() {
+        let mut m = model();
+        m.event(&json!({"@type":"updateUser","user":{"id":7,"first_name":"Аня","last_name":"","type":{"@type":"userTypeRegular"},"status":{"@type":"userStatusEmpty"},"profile_photo":{"small":{"id":70},"big":{"id":71}}}}), |_| {});
+        m.insert(&msg(11), false);
+        m.event(&json!({"@type":"updateMessageInteractionInfo","chat_id":1,"message_id":11,"interaction_info":{"reactions":{"reactions":[
+            {"type":{"@type":"reactionTypeEmoji","emoji":"🔥"},"total_count":1,"is_chosen":false,"recent_sender_ids":[{"@type":"messageSenderUser","user_id":7}]},
+            {"type":{"@type":"reactionTypeEmoji","emoji":"👍"},"total_count":900,"is_chosen":false}]}}}), |_| {});
+        let r = serde_json::to_value(&m.thread.rows[&11].reactions).unwrap();
+        assert_eq!(r[0]["who"][0]["title"], "Аня");
+        assert_eq!(r[0]["who"][0]["avatar"], 70);
+        assert!(r[1].get("who").is_none());
+    }
+    #[test]
+    fn a_voice_has_a_dot_until_it_is_heard() {
+        let mut m = model();
+        let mut v = msg(11);
+        v["content"] = json!({"@type":"messageVoiceNote","is_listened":false,"caption":{"text":""},"voice_note":{"duration":3,"voice":{"id":5}}});
+        v["can_be_saved"] = json!(true);
+        m.insert(&v, false);
+        let heard = |m: &Model| m.thread.rows[&11].attachment.as_ref().unwrap().heard;
+        assert!(!heard(&m));
+        m.event(&json!({"@type":"updateMessageContentOpened","chat_id":2,"message_id":11}), |_| {});
+        assert!(!heard(&m));
+        m.event(&json!({"@type":"updateMessageContentOpened","chat_id":1,"message_id":11}), |_| {});
+        assert!(heard(&m));
     }
     #[test]
     fn reactions_follow_server_and_reject_stale_chat() {

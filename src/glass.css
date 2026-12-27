@@ -63,9 +63,6 @@
 [data-glass][data-theme="light"] .composer textarea::placeholder {
   color: rgb(20 30 40 / 60%);
 }
-[data-glass] .pin-main:hover {
-  background: rgb(255 255 255 / 8%);
-}
 /* Menus are read, so their glass is thicker. */
 [data-glass] :is(.context.sheet, .emoji-panel) {
   background: color-mix(in srgb, var(--menu) 62%, transparent);
