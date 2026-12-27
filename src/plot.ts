@@ -10,7 +10,7 @@ export type Plot = {
   series: Series[]
   stacked: boolean
   percent: boolean
-  // The values are of a different size, so each has a picture of its own.
+  // Lines whose values can be of a very different size, such as views and shares.
   apart: boolean
   // What the horizontal axis means.
   unit: "day" | "time" | "hour"
@@ -67,12 +67,15 @@ export function parse(json: string): Plot | null {
   })
   if (x.length < 2 || !series.length) return null
   const span = x[x.length - 1] - x[0]
+  // Views and shares are compared, not added up: they are always plain lines.
+  const apart = !!d.y_scaled
+  if (apart) for (const s of series) s.kind = "line"
   return {
     x,
     series,
-    stacked: !!d.stacked || !!d.percentage,
-    percent: !!d.percentage,
-    apart: !!d.y_scaled,
+    stacked: !apart && (!!d.stacked || !!d.percentage),
+    percent: !apart && !!d.percentage,
+    apart,
     unit: x[x.length - 1] <= 2 * DAY ? "hour" : span < 3 * DAY ? "time" : "day",
   }
 }
@@ -93,6 +96,22 @@ export function ticks(top: number, low = 0): number[] {
   const list = [Math.floor(start / whole) * whole]
   while (list[list.length - 1] < top) list.push(list[0] + list.length * whole)
   return list
+}
+// The same number of round marks for a line with a scale of its own.
+export function beside(top: number, count: number): number[] {
+  const rough = Math.max(top, 1) / count
+  const power = 10 ** Math.floor(Math.log10(rough))
+  const nice = [1, 2, 2.5, 5, 10].map((k) => k * power)
+  const step = Math.max(1, Math.ceil(nice.find((s) => s >= rough)!))
+  return Array.from({ length: count + 1 }, (_, i) => i * step)
+}
+// Lines that would lie flat beside the first one get their own scale on the right.
+export function sides(plot: Plot, series: Series[], from: number, to: number) {
+  if (!plot.apart || series.length < 2) return [series, []]
+  const high = (s: Series) => Math.max(1, ...s.values.slice(from, to + 1))
+  const first = high(series[0])
+  const far = (s: Series) => high(s) * 6 < first || high(s) > first * 6
+  return [series.filter((s) => !far(s)), series.filter(far)]
 }
 export const total = (series: Series[], i: number) =>
   series.reduce((n, s) => n + s.values[i], 0)

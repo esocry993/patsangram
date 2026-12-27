@@ -211,6 +211,13 @@ export function Actions({
               label: "Изменить",
               run: edit,
             },
+          // Opens the next step in place of the menu, like the rows below.
+          rights?.stats && {
+            icon: "stats",
+            label: "Статистика",
+            stay: true,
+            run: () => setMode("stats"),
+          },
           allowed &&
             !!copied && {
               icon: "copy",
@@ -243,7 +250,6 @@ export function Actions({
           },
         ]}
       />
-      {/* These open the next step in place of the menu. */}
       {rights?.forward && (
         <button className="row" onClick={() => setMode("forward")}>
           <Icon name="forward" size={20} />
@@ -267,12 +273,6 @@ export function Actions({
         <button className="row" onClick={() => setMode("history")}>
           <Icon name="history" size={20} />
           <span>История правок</span>
-        </button>
-      )}
-      {rights?.stats && (
-        <button className="row" onClick={() => setMode("stats")}>
-          <Icon name="stats" size={20} />
-          <span>Статистика</span>
         </button>
       )}
       {(rights?.local || rights?.all) && (

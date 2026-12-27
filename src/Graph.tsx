@@ -7,10 +7,12 @@ import {
   type PointerEvent,
 } from "react"
 import {
+  beside,
   compact,
   moment,
   peak,
   period,
+  sides,
   ticks,
   total,
   type Plot,
@@ -142,13 +144,14 @@ function Panel({
   hover: (i?: number) => void
 }) {
   const clip = useId()
+  const [near, far] = sides(plot, series, from, to)
   const marks = plot.percent
     ? [0, 25, 50, 75, 100]
     : ticks(
-        peak(plot, series, from, to),
-        plot.stacked || series.some((s) => s.kind !== "line")
+        peak(plot, near, from, to),
+        plot.stacked || plot.apart || near.some((s) => s.kind !== "line")
           ? 0
-          : Math.min(...series.flatMap((s) => s.values.slice(from, to + 1))),
+          : Math.min(...near.flatMap((s) => s.values.slice(from, to + 1))),
       )
   const top = marks[marks.length - 1]
   const floor = marks[0]
@@ -157,10 +160,18 @@ function Panel({
   const gap =
     Math.max(...marks.map((v) => number(v).length)) * 6.4 +
     (plot.percent ? 14 : 9)
-  const width = whole - gap
+  const other = far.length
+    ? beside(peak(plot, far, from, to), marks.length - 1)
+    : []
+  const right = other.length
+    ? Math.max(...other.map((v) => compact(v).length)) * 6.4 + 9
+    : 0
+  const width = whole - gap - right
   const height = HIGH - FOOT - HEAD
   const y = (v: number) =>
     HEAD + height - ((v - floor) / (top - floor)) * height
+  const beyond = (v: number) =>
+    HEAD + height - (v / other[other.length - 1]) * height
   const bars = series.some((s) => s.kind === "bar")
   const count = to - from
   const slot = bars ? width / (count + 1) : width / Math.max(1, count)
@@ -197,7 +208,7 @@ function Panel({
           key={v}
           className="graph-grid"
           x1={gap}
-          x2={whole}
+          x2={whole - right}
           y1={y(v)}
           y2={y(v)}
         />
@@ -206,7 +217,7 @@ function Panel({
         <g transform={`translate(${gap} ${HEAD})`}>
           <Marks
             plot={plot}
-            series={series}
+            series={near}
             from={from}
             to={to}
             top={top}
@@ -214,15 +225,44 @@ function Panel({
             width={width}
             height={height}
           />
+          {far.length > 0 && (
+            <Marks
+              plot={plot}
+              series={far}
+              from={from}
+              to={to}
+              top={other[other.length - 1]}
+              width={width}
+              height={height}
+            />
+          )}
         </g>
       </g>
       {marks.map((v) => (
-        <text key={v} className="graph-number" x={gap - 8} y={y(v) + 4}>
+        <text
+          key={v}
+          className="graph-number"
+          x={gap - 8}
+          y={y(v) + 4}
+          // With two scales the colour tells whose numbers these are.
+          style={right ? { fill: near[0].color } : undefined}
+        >
           {number(v)}
         </text>
       ))}
+      {other.map((v) => (
+        <text
+          key={v}
+          className="graph-number beside"
+          x={whole - right + 8}
+          y={beyond(v) + 4}
+          style={{ fill: far[0].color }}
+        >
+          {compact(v)}
+        </text>
+      ))}
       {dates.map((i) => {
-        const middle = limit(gap + x(i), gap + 14, whole - 22)
+        const middle = limit(gap + x(i), gap + 14, whole - Math.max(right, 22))
         return (
           <text key={i} className="graph-date" x={middle} y={HIGH - 6}>
             {moment(plot, i)}
@@ -244,7 +284,7 @@ function Panel({
               <circle
                 key={n}
                 cx={gap + x(point)}
-                cy={y(s.values[point])}
+                cy={(far.includes(s) ? beyond : y)(s.values[point])}
                 r={4}
                 fill={s.color || "var(--accent)"}
                 stroke="var(--card)"
@@ -295,7 +335,7 @@ function Strip({
     }
   }
   const [a, b] = range
-  const parts = plot.apart ? series.map((s) => [s]) : [series]
+  const parts = sides(plot, series, 0, last).filter((p) => p.length > 0)
   return (
     <div className="graph-strip" style={{ width, height: STRIP }}>
       <svg width={width} height={STRIP} aria-hidden>
@@ -370,7 +410,6 @@ export function Graph({ plot }: { plot: Plot }) {
     () => plot.series.filter((_, i) => !off.includes(i)),
     [plot, off],
   )
-  const panels = plot.apart ? series.map((s) => [s]) : [series]
   const several = plot.series.length > 1
   const seen = point !== undefined && point >= range[0] && point <= range[1]
   const all = seen && plot.stacked ? total(series, point) : 0
@@ -382,17 +421,14 @@ export function Graph({ plot }: { plot: Plot }) {
       {width > 0 && (
         <>
           <div className="graph-view">
-            {panels.map((p, i) => (
-              <Panel
-                key={i}
-                plot={plot}
-                series={p}
-                range={range}
-                width={width}
-                point={point}
-                hover={setPoint}
-              />
-            ))}
+            <Panel
+              plot={plot}
+              series={series}
+              range={range}
+              width={width}
+              point={point}
+              hover={setPoint}
+            />
             {seen && (
               <div className="graph-tip" data-side={side || undefined}>
                 <small>{moment(plot, point, true)}</small>

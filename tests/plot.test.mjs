@@ -1,6 +1,15 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { moment, parse, peak, period, ticks, total } from "../src/plot.ts"
+import {
+  beside,
+  moment,
+  parse,
+  peak,
+  period,
+  sides,
+  ticks,
+  total,
+} from "../src/plot.ts"
 
 const DAY = 864e5
 const start = Date.UTC(2026, 10, 24)
@@ -39,8 +48,31 @@ test("a graph of Telegram is read", () => {
   assert.equal(total(parts.series, 0), 3)
   const shares = parse(graph({ percentage: true }))
   assert.ok(shares.stacked && peak(shares, shares.series, 0, 3) === 100)
-  // Numbers of a different size get pictures of their own.
-  assert.equal(parse(graph({ y_scaled: true })).apart, true)
+  // Views and shares are plain lines, whatever Telegram says about them.
+  const two = parse(
+    graph({
+      y_scaled: true,
+      stacked: true,
+      types: { x: "x", y0: "area", y1: "area" },
+    }),
+  )
+  assert.ok(two.apart && !two.stacked)
+  assert.deepEqual(
+    two.series.map((s) => s.kind),
+    ["line", "line"],
+  )
+  // Values of one size share the axis, a line that would lie flat has its own.
+  const names = (list) => list.map((side) => side.map((s) => s.name))
+  assert.deepEqual(names(sides(two, two.series, 0, 3)), [
+    ["Просмотры", "Пересылки"],
+    [],
+  ])
+  two.series[0].values = [400, 10, 20, 30]
+  assert.deepEqual(names(sides(two, two.series, 0, 3)), [
+    ["Просмотры"],
+    ["Пересылки"],
+  ])
+  assert.deepEqual(names(sides(two, two.series, 1, 3))[1], ["Пересылки"])
 })
 
 test("hours and empty graphs", () => {
@@ -68,4 +100,8 @@ test("the axis has round numbers", () => {
   // Followers change little, so their line does not start from zero.
   assert.deepEqual(ticks(1238, 1173), [1150, 1175, 1200, 1225, 1250])
   assert.deepEqual(ticks(5, 5), [5, 6])
+  // The second scale has as many marks as the first one.
+  assert.deepEqual(beside(1, 2), [0, 1, 2])
+  assert.deepEqual(beside(7, 3), [0, 3, 6, 9])
+  assert.deepEqual(beside(0, 4), [0, 1, 2, 3, 4])
 })
