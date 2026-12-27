@@ -2540,7 +2540,27 @@ div.read-line:hover {
 .reactions-grid {
   overflow-y: auto;
   overscroll-behavior: contain;
-  max-height: 252px;
+  max-height: 276px;
+}
+/* The packs need more place than the rows of a menu, and never leave the window. */
+.context.sheet:has(.reactions[data-open]) {
+  width: 322px;
+  margin-left: min(0px, calc(100vw - var(--left, 0px) - 330px));
+}
+:root:not([data-still]) .context.sheet:has(.reactions) {
+  transition:
+    width 0.18s ease-out,
+    margin-left 0.18s ease-out;
+}
+.reactions-rest .ribbon {
+  margin: 6px 0 2px;
+  padding: 4px 2px;
+  border-block: 1px solid var(--line);
+  overscroll-behavior: contain;
+}
+.quick-sheet .ribbon {
+  margin: 0 0 6px;
+  padding: 2px 0;
 }
 .reactions-grid h4 {
   overflow: hidden;
@@ -2551,9 +2571,10 @@ div.read-line:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.reactions-grid .reactions-bar,
 .reactions-grid .stickers {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0;
 }
 .reactions-grid .stickers button {
@@ -3002,12 +3023,14 @@ div.read-line:hover {
 }
 .me.painted,
 .own-photo.painted {
-  margin-bottom: 0;
-  padding: 64px 14px 18px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #fff;
 }
 .own-photo.painted {
-  margin-bottom: -14px;
-  padding: 64px 14px 50px;
+  margin-bottom: 0;
+  padding: 64px 14px 18px;
 }
 .drawer-head.painted {
   position: relative;
@@ -3758,18 +3781,109 @@ mark {
 .side.right {
   right: 0;
 }
+/* The panel of a video: the sound, the pause in the middle, the rest on the right, and
+   the time below. It hides while nobody touches the mouse. */
 .controls {
   position: absolute;
+  z-index: 1;
   inset: auto 0 12px;
+  width: min(480px, 100vw - 32px);
   margin: auto;
-  width: min(760px, 100vw - 140px);
+  padding: 9px 14px 8px;
+  border-radius: 12px;
+  background: rgb(10 11 13 / 90%);
+  color: #dfe3e7;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+.film[data-idle] {
+  cursor: none;
+}
+.film[data-idle] .controls {
+  opacity: 0;
+  pointer-events: none;
+}
+:root:not([data-still]) .controls {
+  transition: opacity 0.2s;
+}
+.controls > div {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+.controls > div > span {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 14px;
-  background: rgb(20 24 28 / 84%);
-  font-variant-numeric: tabular-nums;
+  gap: 4px;
+}
+.controls > div > span:last-child {
+  justify-content: flex-end;
+}
+.controls .flat {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  color: #dfe3e7;
+}
+.controls .flat:hover:enabled {
+  color: #fff;
+}
+.controls .player-play {
+  width: 44px;
+  height: 36px;
+}
+.controls .flat em {
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: #dfe3e7;
+  color: #0b0c0e;
+  font:
+    700 8.5px/11px "Segoe UI",
+    sans-serif;
+}
+.controls label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 1px;
+}
+/* A thin line: what has passed, what has come, and the rest. */
+.controls input[type="range"] {
+  --at: 0%;
+  --come: 0%;
+  flex: 1;
+  width: 0;
+  height: 16px;
+  margin: 0;
+  appearance: none;
+  background: linear-gradient(
+      90deg,
+      #e8ebee var(--at),
+      #7b8086 var(--at) max(var(--at), var(--come)),
+      #3b3f44 0
+    )
+    center / 100% 3px no-repeat;
+  outline: none;
+  cursor: pointer;
+}
+.controls .player-sound input {
+  flex: none;
+  width: 76px;
+}
+.controls input[type="range"]::-webkit-slider-thumb {
+  width: 11px;
+  height: 11px;
+  appearance: none;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0;
+}
+.controls input[type="range"]:is(:hover, :focus-visible)::-webkit-slider-thumb {
+  opacity: 1;
 }
 .back {
   display: none;
@@ -4071,7 +4185,10 @@ mark {
     linear-gradient(var(--hole, #0e1621), var(--hole, #0e1621)) padding-box,
     linear-gradient(#7d8a97, #7d8a97) border-box;
 }
+/* The name of the gift is told for a second, then only over the gift itself. */
 .gift-tag {
+  opacity: 0;
+  pointer-events: none;
   position: absolute;
   bottom: -5px;
   left: 50%;
@@ -4085,6 +4202,14 @@ mark {
   line-height: 17px;
   white-space: nowrap;
   transform: translateX(-50%);
+}
+.gift-tag[data-told],
+.portrait:has(> h2 :is(.own-badge, .name-badge):is(:hover, :focus-visible))
+  .gift-tag {
+  opacity: 1;
+}
+:root:not([data-still]) .gift-tag {
+  transition: opacity 0.3s;
 }
 .level path {
   fill: currentColor;
@@ -4240,9 +4365,45 @@ mark {
   border-radius: 6px;
 }
 .shots .length {
-  right: 5px;
-  bottom: 5px;
-  font-size: 11.5px;
+  inset: auto 4px 4px auto;
+  gap: 3px;
+  padding: 0 5px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 17px;
+}
+.shots .length .icon {
+  margin-left: -2px;
+}
+/* The archive of stories: four in a row, the hidden ones have a sign. */
+.story-wall {
+  margin: 0 -14px -14px;
+}
+.story-wall > .note {
+  padding: 13px 26px;
+  background: color-mix(in srgb, var(--text) 5%, var(--side));
+  text-align: center;
+  line-height: 1.35;
+}
+.story-wall .shots {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.5px;
+}
+.story-wall .shots button {
+  aspect-ratio: 92 / 140;
+  border-radius: 0;
+}
+.unseen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  margin: auto;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(110 132 156 / 82%);
+  color: #fff;
 }
 .thumb {
   display: block;
@@ -5522,7 +5683,7 @@ mark {
 }
 .frame > span {
   position: absolute;
-  left: 12px;
+  right: 12px;
   display: flex;
   gap: 8px;
 }
@@ -5672,4 +5833,16 @@ mark {
 }
 .bot-commands .sheet-body {
   max-height: 50vh;
+}
+/* The start of the program, see Blast.tsx */
+.blast {
+  position: fixed;
+  z-index: 60;
+  inset: var(--bar) 0 0;
+  width: 100%;
+  height: calc(100% - var(--bar));
+  pointer-events: none;
+}
+.blast[hidden] {
+  display: none;
 }

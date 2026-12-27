@@ -31,6 +31,8 @@ export type Settings = {
   animations: boolean
   // Photos open over the whole screen, as the last one was left.
   viewerFull: boolean
+  // How loud videos are, from 0 to 1.
+  volume: number
   recent: string[]
   recentCustom: string[]
   // Backgrounds that were set for one chat in Telegram.
@@ -65,6 +67,7 @@ export const defaults: Settings = {
   confirmVoice: false,
   animations: true,
   viewerFull: false,
+  volume: 1,
   recent: [],
   recentCustom: [],
   chatWalls: true,

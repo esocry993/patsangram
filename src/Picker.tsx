@@ -13,9 +13,23 @@ export type Point = { x: number; y: number }
 // Grow away from the nearest edge, so that late rows do not move the menu.
 function place({ x, y }: Point) {
   const left = Math.max(8, Math.min(x, window.innerWidth - 258))
+  // For what grows wider later, see the reactions.
+  const edge = { "--left": left + "px" }
   return y > window.innerHeight / 2
-    ? { left, top: "auto", bottom: window.innerHeight - y, maxHeight: y - 8 }
-    : { left, top: y, bottom: "auto", maxHeight: window.innerHeight - y - 8 }
+    ? {
+        ...edge,
+        left,
+        top: "auto",
+        bottom: window.innerHeight - y,
+        maxHeight: y - 8,
+      }
+    : {
+        ...edge,
+        left,
+        top: y,
+        bottom: "auto",
+        maxHeight: window.innerHeight - y - 8,
+      }
 }
 // With a point the sheet is a context menu, otherwise a centered dialog.
 // A press on the shade: it belongs to the dialog, but lies outside of its window.

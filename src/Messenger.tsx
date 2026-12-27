@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef } from "react"
 import { command, explain, useInbox, type Message } from "./inbox"
 import { Avatar } from "./Avatar"
+import { Blast } from "./Blast"
 import { Archive } from "./Archive"
 import { Backdrop } from "./Backdrop"
 import { Contacts } from "./Contacts"
@@ -476,6 +477,7 @@ export function Messenger({ network, logout, authError }: Props) {
         <CallView key={data.call.id} call={data.call} report={setNotice} />
       )}
       <TextMenu />
+      <Blast />
       <ZoomLayer />
       {(notice || error || authError) && (
         <div className="notice" role="alert">

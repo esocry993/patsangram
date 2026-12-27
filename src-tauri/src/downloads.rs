@@ -334,6 +334,7 @@ impl Attachment {
                     "video_notes",
                     "wallpapers",
                     "profile_photos",
+                    "stories",
                 ]
                 .iter()
                 .any(|folder| path.starts_with(root.join(base).join(folder)))

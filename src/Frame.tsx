@@ -3,9 +3,9 @@ import { invoke } from "@tauri-apps/api/core"
 import { NAME } from "./brand"
 
 const lights = [
-  ["close", "Закрыть", "m4 4 4 4M8 4 4 8"],
   ["hide", "Свернуть", "M3.200 6h5.600"],
   ["size", "Развернуть", "M6 3.200v5.600M3.200 6h5.600"],
+  ["close", "Закрыть", "m4 4 4 4M8 4 4 8"],
 ]
 const act = (act: string) => void invoke("frame", { act }).catch(() => {})
 

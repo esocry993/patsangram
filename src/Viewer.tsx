@@ -14,7 +14,7 @@ import { Icon } from "./icons"
 import { Ring } from "./player"
 import { change, settings } from "./settings"
 import type { Page } from "./Shared"
-import { day, length, time } from "./when"
+import { day, time } from "./when"
 
 // One of the photos that are looked through. The number of a message, or the place in a list.
 type Look = Shot & { id: number; deleted?: boolean }
@@ -409,6 +409,8 @@ export function Viewer({ first }: { first: string }) {
               came={came}
               quarter={quarter}
               loop={file.kind === "gif"}
+              full={full}
+              expand={expand}
               close={close}
             />
           )}
@@ -639,33 +641,67 @@ function Photo({
   )
 }
 
+// "00:02", as on a player.
+const clock = (t: number) => {
+  const s = Math.max(0, Math.floor(t))
+  const pair = (n: number) => String(n).padStart(2, "0")
+  const hours = Math.floor(s / 3600)
+  return (
+    (hours ? hours + ":" : "") +
+    pair(Math.floor(s / 60) % 60) +
+    ":" +
+    pair(s % 60)
+  )
+}
+const speeds = [0.5, 1, 1.25, 1.5, 2]
 function Film({
   src,
   came,
   quarter,
   loop,
+  full,
+  expand,
   close,
 }: {
   src: string
   came: string
   quarter: number
   loop: boolean
+  full: boolean
+  expand: () => void
   close: () => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const [state, set] = useState({
     time: 0,
     duration: 0,
+    come: 0,
     playing: false,
     muted: loop,
+    volume: settings().volume,
   })
+  const [speed, setSpeed] = useState(1)
+  const [menu, setMenu] = useState<Point>()
   const [failed, setFailed] = useState(false)
+  // The panel goes away while the video plays and the mouse rests.
+  const [idle, setIdle] = useState(false)
+  const rest = useRef(0)
+  const wake = () => {
+    setIdle(false)
+    clearTimeout(rest.current)
+    rest.current = window.setTimeout(() => setIdle(true), 2500)
+  }
+  useEffect(() => {
+    wake()
+    return () => clearTimeout(rest.current)
+  }, [])
   const toggle = () => {
     const v = video.current!
     if (v.paused) v.play().catch(() => {})
     else v.pause()
   }
   useEffect(() => {
+    video.current!.volume = settings().volume
     const keys = (e: KeyboardEvent) => {
       if (e.code !== "Space") return
       e.preventDefault()
@@ -676,13 +712,39 @@ function Film({
   }, [])
   const sync = () => {
     const v = video.current
-    if (v)
-      set({
-        time: v.currentTime,
-        duration: v.duration || 0,
-        playing: !v.paused,
-        muted: v.muted,
-      })
+    if (!v) return
+    const { buffered: b, currentTime: time } = v
+    let come = 0
+    for (let i = 0; i < b.length; i++)
+      if (b.start(i) <= time + 0.5) come = Math.max(come, b.end(i))
+    set({
+      time,
+      duration: v.duration || 0,
+      come,
+      playing: !v.paused,
+      muted: v.muted,
+      volume: v.volume,
+    })
+  }
+  // In a small window over everything. This one hides meanwhile, and comes back when the
+  // small one is asked to return; closed by its cross it takes this one with it.
+  async function apart() {
+    const v = video.current!
+    try {
+      await v.requestPictureInPicture()
+    } catch {
+      return
+    }
+    void invoke("stow_viewer", { on: true }).catch(() => {})
+    v.addEventListener(
+      "leavepictureinpicture",
+      () =>
+        setTimeout(() => {
+          if (v.paused) close()
+          else void invoke("stow_viewer", { on: false }).catch(() => {})
+        }, 120),
+      { once: true },
+    )
   }
   if (failed)
     return (
@@ -691,10 +753,14 @@ function Film({
         плеере.
       </div>
     )
+  const part = (n: number) => (state.duration ? (n / state.duration) * 100 : 0)
+  const loud = state.muted ? 0 : state.volume
   return (
     <div
       className={"stage film" + came}
       data-turned={quarter % 2 ? "" : undefined}
+      data-idle={(idle && state.playing && !menu) || undefined}
+      onPointerMove={wake}
       onClick={(e) => e.target === e.currentTarget && close()}
     >
       <video
@@ -707,42 +773,122 @@ function Film({
         style={{ transform: `rotate(${-90 * quarter}deg)` }}
         onClick={toggle}
         onTimeUpdate={sync}
+        onProgress={sync}
         onDurationChange={sync}
         onPlay={sync}
         onPause={sync}
         onVolumeChange={sync}
         onError={() => setFailed(true)}
       />
-      <div className="controls">
-        <button
-          className="flat"
-          aria-label={state.playing ? "Пауза" : "Смотреть"}
-          onClick={toggle}
-        >
-          <Icon name={state.playing ? "pause" : "play"} />
-        </button>
-        <span>{length(state.time)}</span>
-        <input
-          type="range"
-          aria-label="Перемотка"
-          min={0}
-          max={state.duration || 1}
-          step="any"
-          value={state.time}
-          onChange={(e) => {
-            video.current!.currentTime = Number(e.target.value)
-            sync()
-          }}
-        />
-        <span>{length(state.duration)}</span>
-        <button
-          className="flat"
-          aria-label={state.muted ? "Включить звук" : "Выключить звук"}
-          onClick={() => (video.current!.muted = !state.muted)}
-        >
-          <Icon name={state.muted ? "mute" : "volume"} />
-        </button>
+      <div className="controls" onPointerMove={wake}>
+        <div>
+          <span className="player-sound">
+            <button
+              className="flat"
+              aria-label={loud ? "Выключить звук" : "Включить звук"}
+              onClick={() => {
+                const v = video.current!
+                if (!v.muted && !v.volume) v.volume = 1
+                else v.muted = !v.muted
+              }}
+            >
+              <Icon name={loud ? "volume" : "mute"} size={20} />
+            </button>
+            <input
+              type="range"
+              aria-label="Громкость"
+              min={0}
+              max={1}
+              step={0.02}
+              value={loud}
+              style={{ "--at": loud * 100 + "%" } as React.CSSProperties}
+              onChange={(e) => {
+                const v = video.current!
+                v.volume = Number(e.target.value)
+                v.muted = false
+                change({ volume: v.volume })
+              }}
+            />
+          </span>
+          <button
+            className="flat player-play"
+            aria-label={state.playing ? "Пауза" : "Смотреть"}
+            onClick={toggle}
+          >
+            <Icon name={state.playing ? "pause" : "play"} size={30} />
+          </button>
+          <span>
+            <button
+              className="flat"
+              title={full ? "Обычный размер" : "На весь экран"}
+              aria-label={full ? "Свернуть видео" : "Развернуть видео"}
+              onClick={expand}
+            >
+              <Icon name="widen" size={20} />
+            </button>
+            {document.pictureInPictureEnabled && (
+              <button
+                className="flat"
+                title="В маленьком окне поверх всех"
+                aria-label="В маленьком окне"
+                onClick={() => void apart()}
+              >
+                <Icon name="apart" size={20} />
+              </button>
+            )}
+            <button
+              className="flat"
+              title="Скорость"
+              aria-label="Скорость"
+              aria-haspopup="menu"
+              onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect()
+                setMenu({ x: box.right - 250, y: box.top - 8 })
+              }}
+            >
+              <Icon name="gear" size={20} />
+              {speed !== 1 && <em>{String(speed).replace(".", ",")}×</em>}
+            </button>
+          </span>
+        </div>
+        <label>
+          <span>{clock(state.time)}</span>
+          <input
+            type="range"
+            aria-label="Перемотка"
+            min={0}
+            max={state.duration || 1}
+            step="any"
+            value={state.time}
+            style={
+              {
+                "--at": part(state.time) + "%",
+                "--come": part(state.come) + "%",
+              } as React.CSSProperties
+            }
+            onChange={(e) => {
+              video.current!.currentTime = Number(e.target.value)
+              sync()
+            }}
+          />
+          <span>−{clock(state.duration - state.time)}</span>
+        </label>
       </div>
+      {menu && (
+        <Menu
+          title="Скорость"
+          at={menu}
+          close={() => setMenu(undefined)}
+          items={speeds.map((v) => ({
+            icon: v === speed ? "check" : "",
+            label: v === 1 ? "Обычная" : String(v).replace(".", ",") + "×",
+            run: () => {
+              video.current!.playbackRate = v
+              setSpeed(v)
+            },
+          }))}
+        />
+      )}
     </div>
   )
 }

@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { command, type Emote } from "./inbox"
 import { Icon } from "./icons"
 import { quietly } from "./native"
 import type { Settings } from "./settings"
 import { CustomEmoji } from "./StickerArt"
-import { onlyCustom, Shelf, type Pack, type Sticker } from "./Stickers"
+import {
+  Cover,
+  onlyCustom,
+  reach,
+  Shelf,
+  sideways,
+  type Pack,
+  type Sticker,
+} from "./Stickers"
 
 export type Allowed = { list: Emote[]; any: boolean }
 
@@ -40,8 +48,11 @@ export function Face({ of }: { of: Emote }) {
     <>{of.emoji}</>
   )
 }
+// Five on the line above a menu and the arrow, more in the window under it.
 const ROW = 6
-// Ordinary and premium emoji together, the last used ones stand first.
+const WIDE = 7
+// The reactions of the chat and the own packs of Premium, chosen with a ribbon of covers as
+// in the panel of emoji.
 export function ReactionGrid({
   allowed,
   chosen,
@@ -52,6 +63,9 @@ export function ReactionGrid({
   pick: (e: Emote) => void
 }) {
   const [packs, setPacks] = useState<Pack[]>([])
+  const list = useRef<HTMLDivElement>(null)
+  const frame = useRef(0)
+  const [here, setHere] = useState("")
   useEffect(() => {
     if (!allowed.any) return
     let live = true
@@ -62,27 +76,71 @@ export function ReactionGrid({
       live = false
     }
   }, [allowed.any])
+  // The ribbon shows where the list is.
+  function look() {
+    const top = list.current?.getBoundingClientRect().top ?? 0
+    const now = [
+      ...(list.current?.querySelectorAll<HTMLElement>("[data-pack]") ?? []),
+    ].findLast((s) => s.getBoundingClientRect().top <= top + 12)
+    setHere(now?.dataset.pack ?? "")
+  }
+  const mark = (id: string, title: string, content: ReactNode) => (
+    <button
+      key={id}
+      type="button"
+      title={title}
+      aria-current={here === id || undefined}
+      onClick={() =>
+        id
+          ? reach(
+              list.current,
+              list.current?.querySelector(`[data-pack="${CSS.escape(id)}"]`),
+            )
+          : list.current?.scrollTo({ top: 0 })
+      }
+    >
+      {content}
+    </button>
+  )
   return (
-    <div className="reactions-grid">
-      <div className="reactions-bar">
-        {allowed.list.map((e) => (
-          <One key={e.custom ?? e.emoji} of={e} chosen={chosen} pick={pick} />
+    <>
+      {packs.length > 0 && (
+        <div className="ribbon" onWheel={sideways}>
+          {mark("", "Реакции", <Icon name="smile" size={21} />)}
+          <hr />
+          {packs.map((p) =>
+            mark(p.id, p.title, <Cover file={p.cover} pack={p.id} />),
+          )}
+        </div>
+      )}
+      <div
+        className="reactions-grid"
+        ref={list}
+        onScroll={() => {
+          cancelAnimationFrame(frame.current)
+          frame.current = requestAnimationFrame(look)
+        }}
+      >
+        <div className="reactions-bar">
+          {allowed.list.map((e) => (
+            <One key={e.custom ?? e.emoji} of={e} chosen={chosen} pick={pick} />
+          ))}
+        </div>
+        {packs.map((p) => (
+          <Shelf
+            key={p.id}
+            section={{
+              ...p,
+              get: () =>
+                quietly<Sticker[]>({ kind: "pack", id: p.id }).then(onlyCustom),
+            }}
+            columns={WIDE}
+            label="Поставить"
+            pick={(s) => pick({ emoji: "", custom: s.custom! })}
+          />
         ))}
       </div>
-      {packs.map((p) => (
-        <Shelf
-          key={p.id}
-          section={{
-            ...p,
-            get: () =>
-              quietly<Sticker[]>({ kind: "pack", id: p.id }).then(onlyCustom),
-          }}
-          columns={ROW}
-          label="Поставить"
-          pick={(s) => pick({ emoji: "", custom: s.custom! })}
-        />
-      ))}
-    </div>
+    </>
   )
 }
 function One({

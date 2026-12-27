@@ -240,6 +240,12 @@ export function Portrait({
     />
   )
   const fresh = stories?.items.some((m) => m.id > stories.read)
+  const [told, setTold] = useState(true)
+  useEffect(() => {
+    setTold(true)
+    const timer = setTimeout(() => setTold(false), 1400)
+    return () => clearTimeout(timer)
+  }, [card.tag])
   const missing = () => report?.("Сейчас это не открывается.")
   return (
     <div className="portrait">
@@ -268,7 +274,11 @@ export function Portrait({
         ) : (
           picture
         )}
-        {card.tag && <span className="gift-tag">{card.tag}</span>}
+        {card.tag && (
+          <span className="gift-tag" data-told={told || undefined}>
+            {card.tag}
+          </span>
+        )}
       </div>
       <h2 dir="auto">
         <span>{card.title}</span>
@@ -611,6 +621,7 @@ export function Profile({
             id={card.id}
             kind="stories"
             title="История"
+            note="Архив видите только вы. Правая кнопка мыши на истории показывает её в профиле."
             jump={() => {}}
             report={report}
           />
