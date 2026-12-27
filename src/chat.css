@@ -3269,11 +3269,12 @@ mark {
 .viewer .film ~ footer {
   bottom: 64px;
 }
+/* Only as large as the arrow: a press above or below it closes the window. */
 .side {
   position: absolute;
   z-index: 1;
-  top: 70px;
-  bottom: 80px;
+  top: calc(50% - 48px);
+  height: 96px;
   width: 74px;
   display: grid;
   place-items: center;
