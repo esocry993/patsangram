@@ -15,7 +15,8 @@ import {
   type Message,
   type View,
 } from "./inbox"
-import { Actions, Face, type Spot } from "./Actions"
+import { Actions, type Spot } from "./Actions"
+import { Face, quick, react, same } from "./Reactions"
 import { Aside, arrived, isSticker, Media } from "./Media"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
@@ -25,7 +26,7 @@ import { PollView } from "./Polls"
 import { Icon } from "./icons"
 import { RichText } from "./RichText"
 import { still } from "./motion"
-import { clean, useSettings } from "./settings"
+import { clean, settings, useSettings } from "./settings"
 import { Shape, StarIcon } from "./Shapes"
 import { day, daysAgo, full, spell, time } from "./when"
 
@@ -72,6 +73,8 @@ function useArrivals(messages: Message[]) {
 
 type Calls = {
   reply: (id: number) => void
+  // A double click.
+  twice: (id: number) => void
   menu: (id: number, spot: Spot) => void
   person: (id: number) => void
   jump: (id: number) => void
@@ -114,9 +117,9 @@ const Entry = memo(function Entry({
         (near(prev, m) ? " joined" : "")
       }
       onDoubleClick={(e) => {
-        // The whole line answers, beside the bubble as well.
-        if (can && !(e.target as Element).closest("button, a, .rich, .day"))
-          calls.reply(m.id)
+        // The whole line works, beside the bubble as well.
+        if (!(e.target as Element).closest("button, a, .rich, .day"))
+          calls.twice(m.id)
       }}
     >
       {divider ? <div className="day">{day(m.date)}</div> : null}
@@ -211,6 +214,18 @@ export function Timeline({
   // The lines get functions that never change, the newest ones stand behind them.
   const latest = {
     reply,
+    twice: (id: number) => {
+      const m = byId.get(id)
+      if (!m) return
+      if (settings().double === "reply" || !reactions)
+        return answerable(chat, m) && reply(id)
+      if (m.deleted || m.state !== "sent") return
+      const e = quick(settings())
+      const chosen = m.reactions.some((r) => same(r, e) && r.chosen)
+      react(chat.id, id, e, chosen).catch(() =>
+        report("Telegram не принял эту реакцию."),
+      )
+    },
     person,
     call,
     jump: show,
@@ -222,6 +237,7 @@ export function Timeline({
   const calls = useMemo<Calls>(
     () => ({
       reply: (id) => now.current.reply(id),
+      twice: (id) => now.current.twice(id),
       person: (id) => now.current.person(id),
       call: (video) => now.current.call(video),
       jump: (id) => now.current.jump(id),
@@ -626,17 +642,7 @@ export function Bubble({
               disabled={r.paid}
               title={r.chosen ? "Убрать реакцию" : "Добавить реакцию"}
               onClick={() =>
-                void command({
-                  kind: "act",
-                  chat: chat.id,
-                  id: m.id,
-                  action: {
-                    kind: "react",
-                    emoji: r.emoji,
-                    custom: r.custom,
-                    remove: r.chosen,
-                  },
-                }).catch(() => {})
+                void react(chat.id, m.id, r, r.chosen).catch(() => {})
               }
             >
               {r.paid ? <StarIcon size={17} /> : <Face of={r} />}{" "}

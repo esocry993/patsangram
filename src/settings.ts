@@ -18,6 +18,10 @@ export type Settings = {
   ids: boolean
   ctrlEnter: boolean
   reactions: boolean
+  // What a double click on a message does, and which reaction it puts.
+  double: "reply" | "react"
+  quick: string
+  quickCustom: string
   editedMark: string
   dimDeleted: boolean
   confirmSticker: boolean
@@ -47,6 +51,9 @@ export const defaults: Settings = {
   ids: true,
   ctrlEnter: false,
   reactions: true,
+  double: "reply",
+  quick: "❤️",
+  quickCustom: "",
   editedMark: "изменено",
   dimDeleted: true,
   confirmSticker: false,

@@ -2414,6 +2414,22 @@ div.read-line:hover {
   flex: none;
   gap: 1px 0;
 }
+/* One line that is turned by the wheel, five of them are seen. */
+.reactions-line {
+  display: flex;
+  grid-column: span 5;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.reactions[data-open] .reactions-line {
+  overflow: hidden;
+}
+.reactions-line button {
+  flex: none;
+  margin-inline: calc((20% - 38px) / 2);
+}
 /* The rows grow from nothing to their own height. */
 .reactions-rest {
   display: grid;
@@ -2428,9 +2444,37 @@ div.read-line:hover {
   overflow: hidden;
   min-height: 0;
 }
-.reactions-rest .reactions-bar {
-  max-height: 190px;
+/* Ordinary and premium emoji in one list. */
+.reactions-grid {
   overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: 252px;
+}
+.reactions-grid h4 {
+  overflow: hidden;
+  padding: 9px 8px 3px;
+  color: var(--dim);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reactions-grid .stickers {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0;
+}
+.reactions-grid .stickers button {
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: 38px;
+  height: 38px;
+  padding: 6px;
+  border-radius: 50%;
+}
+.reactions-grid .stickers button:hover {
+  background: rgb(128 140 152 / 24%);
 }
 .reactions-bar button {
   display: grid;
@@ -2463,15 +2507,24 @@ div.read-line:hover {
 .reactions[data-open] .reactions-more .icon {
   rotate: 180deg;
 }
-.reactions-any {
+.quick-choice {
   width: 100%;
-  padding: 7px;
-  border-radius: 9px;
-  color: var(--accent);
-  font-size: 13.5px;
+  text-align: left;
 }
-.reactions-any:hover {
-  background: rgb(128 140 152 / 16%);
+.quick-choice > i {
+  font-size: 23px;
+  font-style: normal;
+  line-height: 1;
+}
+.quick-choice .custom-emoji {
+  width: 26px;
+  height: 26px;
+}
+.sheet.box.quick-sheet {
+  width: min(330px, calc(100vw - 24px));
+}
+.quick-sheet .reactions-grid {
+  max-height: min(420px, 60vh);
 }
 .people {
   display: flex;
@@ -3801,6 +3854,10 @@ mark {
   display: flex;
   height: min(420px, 56vh);
   margin: 0 -10px;
+}
+/* The row of the covers is wider than the window, it must not stretch it. */
+.status-pick > .packs {
+  min-width: 0;
 }
 
 /* Profiles */

@@ -11,8 +11,7 @@ import {
   type Message,
 } from "./inbox"
 import { PostStats } from "./Stats"
-import { CustomEmoji } from "./StickerArt"
-import { Stickers } from "./Stickers"
+import { react, Reactions, same, type Allowed } from "./Reactions"
 import { act, isSticker, source } from "./Media"
 import { copyImage } from "./native"
 import { Avatar } from "./Avatar"
@@ -85,14 +84,7 @@ export function Actions({
   const [ready, setReady] = useState(m.deleted > 0)
   const [seen, setSeen] = useState<Seen>()
   const [mode, setMode] = useState<
-    | "menu"
-    | "forward"
-    | "delete"
-    | "history"
-    | "readers"
-    | "pin"
-    | "emoji"
-    | "stats"
+    "menu" | "forward" | "delete" | "history" | "readers" | "pin" | "stats"
   >("menu")
   const id = m.id
   useEffect(() => {
@@ -133,8 +125,7 @@ export function Actions({
       report("Telegram не подтвердил действие. Проверьте права и соединение.")
     }
   }
-  const react = (e: Emote, remove: boolean) =>
-    void apply({ kind: "react", emoji: e.emoji, custom: e.custom, remove })
+  const chosen = (e: Emote) => m.reactions.some((r) => same(r, e) && r.chosen)
   const copy = (value: string) =>
     navigator.clipboard
       .writeText(value)
@@ -169,22 +160,6 @@ export function Actions({
     )
   if (mode === "stats")
     return <PostStats chat={chat} post={m} report={report} close={close} />
-  if (mode === "emoji")
-    return (
-      <Sheet
-        title="Реакция"
-        busy={false}
-        at={spot}
-        kind="status-sheet"
-        close={close}
-      >
-        <div className="status-pick">
-          <Stickers
-            insert={(_, custom) => react({ emoji: "", custom }, false)}
-          />
-        </div>
-      </Sheet>
-    )
   if (mode === "history")
     return <History chat={chat.id} id={id} close={close} />
   // Other messages have only a generated label such as "Стикер".
@@ -199,9 +174,13 @@ export function Actions({
       {(emoji.list.length > 0 || emoji.any) && (
         <Reactions
           allowed={emoji}
-          chosen={(e) => m.reactions.some((r) => same(r, e) && r.chosen)}
-          pick={react}
-          more={() => setMode("emoji")}
+          chosen={chosen}
+          pick={(e) => {
+            close()
+            react(chat.id, id, e, chosen(e)).catch(() =>
+              report("Telegram не принял эту реакцию."),
+            )
+          }}
         />
       )}
       <Rows
@@ -312,71 +291,6 @@ export function Actions({
   )
 }
 
-// Telegram puts the reactions that the user takes most often first.
-const FEW = 5
-type Allowed = { list: Emote[]; any: boolean }
-const same = (a: Emote, b: Emote) =>
-  b.custom ? a.custom === b.custom : !a.custom && a.emoji === b.emoji
-function Reactions({
-  allowed,
-  chosen,
-  pick,
-  more,
-}: {
-  allowed: Allowed
-  chosen: (e: Emote) => boolean
-  pick: (e: Emote, chosen: boolean) => void
-  // Any custom emoji, where the chat allows it.
-  more: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const one = (e: Emote) => (
-    <button
-      key={e.custom ?? e.emoji}
-      aria-pressed={chosen(e)}
-      onClick={() => pick(e, chosen(e))}
-    >
-      <Face of={e} />
-    </button>
-  )
-  const rest = allowed.list.slice(FEW)
-  return (
-    <div className="reactions" data-open={open || undefined}>
-      <div className="reactions-bar">
-        {allowed.list.slice(0, FEW).map(one)}
-        {(rest.length > 0 || allowed.any) && (
-          <button
-            className="reactions-more"
-            aria-label={open ? "Свернуть реакции" : "Все реакции"}
-            aria-expanded={open}
-            onClick={() => (rest.length ? setOpen(!open) : more())}
-          >
-            <Icon name="chevron" size={17} />
-          </button>
-        )}
-      </div>
-      {/* It is always here, so that its height can change smoothly. */}
-      <div className="reactions-rest" inert={!open}>
-        <div>
-          <div className="reactions-bar">{rest.map(one)}</div>
-          {allowed.any && (
-            <button className="reactions-any" onClick={more}>
-              Премиум-смайлики
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
-// How a reaction looks.
-export function Face({ of }: { of: Emote }) {
-  return of.custom ? (
-    <CustomEmoji id={of.custom} alt="" still />
-  ) : (
-    <>{of.emoji}</>
-  )
-}
 function PinSheet({
   chat,
   pin,

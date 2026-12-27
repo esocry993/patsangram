@@ -234,7 +234,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "reactions") return window.reactions ?? { any: false, list: ["👍", "❤️", "🔥", "😂", "😮", "😢", "👎", "🎉", "🤔", "🤯", "😱", "🤬", "🥰", "👏", "🤩", "🙏", "👌", "🕊", "🤡", "🥱", "🥴", "😍", "🐳", "💯", "🤣", "⚡️", "🍌", "🏆", "💔"].map((emoji) => ({ emoji, custom: null })) }
             const pack = (from, n, custom) => Array.from({ length: n }, (_, i) => ({ file: from + i, emoji: "🙂", custom: custom ? "53683241706712" + (from + i) : null }))
             if (r.kind === "stickers") return pack(100, window.many ?? 5, r.custom)
-            if (r.kind === "packs") return r.custom ? [{ id: "91", title: "Мои эмодзи", size: 12, cover: 910 }, { id: "92", title: "Котики", size: 20, cover: null }] : [{ id: "81", title: "Мои стикеры", size: 8, cover: 810 }, { id: "82", title: "Пёсели", size: 30, cover: 820 }]
+            if (r.kind === "packs") return r.custom ? [{ id: "91", title: "Мои эмодзи", size: 12, cover: 910 }, { id: "92", title: "Котики", size: 20, cover: null }, ...Array.from({ length: window.packs ?? 0 }, (_, i) => ({ id: String(1000 + i), title: "Набор " + i, size: 20, cover: null }))] : [{ id: "81", title: "Мои стикеры", size: 8, cover: 810 }, { id: "82", title: "Пёсели", size: 30, cover: 820 }]
             if (r.kind === "pack") return pack(Number(r.id) * 100, { 81: 8, 82: 30, 91: 12, 92: 20 }[r.id], r.id[0] === "9")
             if (r.kind === "set") return { id: "82", title: "Пёсели", stickers: pack(8200, 30), installed: !!window.installed, custom: false }
             if (r.kind === "cover") return (window.covers = (window.covers ?? []).concat(r.id)), Number(r.id) * 10

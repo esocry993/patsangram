@@ -1025,27 +1025,69 @@ const scenarios = {
     await side(8, -30)
     assert.match(await line.innerText(), /восемь/)
   },
-  async "five reactions, the rest behind the arrow"(p) {
+  async "a double click can put the quick reaction"(p) {
+    const twice = async (n) => {
+      const box = await p.locator(".entry", { has: bubble(p, n) }).boundingBox()
+      await p.mouse.dblclick(box.x + box.width - 30, box.y + box.height - 6)
+    }
+    const calls = () => p.evaluate(() => window.calls.filter((c) => c.kind === "act").map((c) => [c.id, c.action]))
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await click(p, "Настройки чатов")
+    await p.getByLabel("Двойной щелчок").selectOption("react")
+    assert.equal(await p.locator(".quick-choice i").innerText(), "❤️")
+    await p.locator(".quick-choice").click()
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/quick.png" })
+    await p.locator(".quick-sheet").getByRole("button", { name: "🔥", exact: true }).click()
+    await p.waitForFunction(() => document.querySelector(".quick-choice i").innerText === "🔥")
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/quick-settings.png" })
+    await p.getByLabel("Закрыть").last().click()
+    await p.locator("dialog[open]").waitFor({ state: "detached" })
+    await twice(7)
+    assert.deepEqual(await calls(), [[7, { kind: "react", emoji: "🔥", custom: null, remove: false }]])
+    assert.equal(await p.locator(".context-line").count(), 0)
+    // The second time it is taken away again, a deleted message gets nothing.
+    await p.evaluate(() => ((chats[1].find((m) => m.id === 7).reactions = [{ emoji: "🔥", custom: null, paid: false, count: 1, chosen: true }]), bump()))
+    await bubble(p, 7).locator(".reaction-row").waitFor()
+    await twice(7)
+    await twice(8)
+    assert.deepEqual((await calls()).slice(1), [[7, { kind: "react", emoji: "🔥", custom: null, remove: true }]])
+  },
+  async "reactions: a line for the wheel, the rest behind the arrow"(p) {
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     const seen = () => p.evaluate(() => [...document.querySelectorAll(".reactions-bar button:not(.reactions-more)")].filter((b) => {
       const r = b.getBoundingClientRect()
       return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
     }).map((b) => b.textContent))
     assert.deepEqual(await seen(), ["👍", "❤️", "🔥", "😂", "😮"])
+    // The wheel turns the line, the arrow stays at the right.
+    const line = await p.locator(".reactions-line").boundingBox()
+    const arrow = () => p.getByLabel("Все реакции").boundingBox()
+    const place = await arrow()
+    await p.mouse.move(line.x + 40, line.y + 15)
+    await p.mouse.wheel(0, line.width)
+    await p.waitForFunction(() => document.querySelector(".reactions-line").scrollLeft > 100)
+    assert.deepEqual(await seen(), ["😢", "👎", "🎉", "🤔", "🤯"])
+    assert.deepEqual(await arrow(), place)
     await p.getByLabel("Все реакции").click()
+    await p.waitForFunction(() => document.querySelector(".reactions-line").scrollLeft === 0)
     await p.waitForTimeout(80)
     assert.equal((await seen()).length, 29)
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.y >= 0 && box.y + box.height <= 740)
-    await click(p, "🏆")
+    await p.locator(".reactions-grid").getByText("🏆").click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "🏆", custom: null, remove: false })
   },
   async "the own emoji is changed by a press on it"(p) {
+    await p.evaluate(() => (window.packs = 50))
     await p.getByLabel("Меню").click()
     await click(p, "Мой профиль")
     await p.getByLabel("Сменить смайлик").click()
     const box = await p.locator(".status-sheet").boundingBox()
     assert.ok(box.x >= 0 && box.x + box.width <= 1080 && box.y + box.height <= 740)
+    // However many packs there are, the smileys stay small.
+    const small = await p.locator(".status-sheet .stickers button").first().boundingBox()
+    assert.ok(small.width < 60, JSON.stringify(small))
     await p.locator(".status-sheet .stickers button").first().click()
     await p.locator(".status-sheet").waitFor({ state: "detached" })
     const { edit } = await last(p)
@@ -1416,9 +1458,15 @@ const scenarios = {
     // Any other custom emoji, where the channel allows it.
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     await p.getByLabel("Все реакции").click()
-    await click(p, "Премиум-смайлики")
-    await p.locator('.status-pick [data-pack="91"] canvas').first().waitFor()
-    await p.locator('.status-pick [data-pack="91"] .stickers button').first().click()
+    // It stands in the same list, as small as the others.
+    assert.equal(await p.getByText("Премиум-смайлики").count(), 0)
+    const pack = p.locator('.reactions-grid [data-pack="91"]')
+    await pack.scrollIntoViewIfNeeded()
+    await pack.locator("canvas").first().waitFor()
+    const tile = await pack.locator(".stickers button").first().boundingBox()
+    assert.deepEqual([tile.width, tile.height], [38, 38])
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/reactions-all.png" })
+    await pack.locator(".stickers button").first().click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "", custom: "536832417067129100", remove: false })
   },
   async "statistics of a post and of a channel"(p) {
