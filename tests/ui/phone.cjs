@@ -190,6 +190,36 @@ const scenarios = {
     await wait(400)
     await shot(p, "attached")
   },
+  async "voice and a round video by finger, with what Safari has"(p, hand) {
+    // No encoder of sound before iOS 26, and the sound of a track never reaches the page.
+    await p.evaluate(() => (delete window.AudioEncoder, (window.AudioEncoder = undefined)))
+    await hand.down(await middle(p.getByLabel("Записать голосовое")))
+    await p.locator(".recorder").waitFor()
+    await wait(1900)
+    await shot(p, "voice")
+    await hand.up()
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "voice"))
+    const voice = (await calls(p)).find((c) => c.kind === "voice")
+    const bytes = Buffer.from(voice.audio, "base64")
+    assert.equal(bytes.subarray(0, 4).toString(), "OggS")
+    assert.ok(bytes.includes("OpusHead") && voice.duration >= 1)
+    if (process.env.SHOTS) require("node:fs").writeFileSync(process.env.SHOTS + "/voice.ogg", bytes)
+  },
+  async "a round video without the processor of tracks"(p, hand) {
+    await p.evaluate(() => delete window.MediaStreamTrackProcessor)
+    assert.equal(await p.evaluate(() => "MediaStreamTrackProcessor" in window), false)
+    await p.getByLabel("Записать голосовое").tap()
+    await hand.down(await middle(p.getByLabel("Записать кружок")))
+    await p.locator(".recorder canvas").waitFor()
+    await wait(2600)
+    await shot(p, "round")
+    await hand.up()
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "round"))
+    const round = (await calls(p)).find((c) => c.kind === "round")
+    const bytes = Buffer.from(round.video, "base64")
+    assert.ok(bytes.includes("ftyp") && bytes.includes("avc1") && bytes.includes("soun"))
+    if (process.env.SHOTS) require("node:fs").writeFileSync(process.env.SHOTS + "/round.mp4", bytes)
+  },
   async "a new version is handed over to AltStore"(p) {
     await p.evaluate(() => (window.release = { version: "0.7.0", notes: "## Новое\n- Быстрее открываются чаты\n- Исправлены ошибки", size: 60 * 1048576, path: "/someone/patsangram/releases/download/v0.7.0/Patsangram-0.7.0.ipa" }))
     await p.getByLabel("К списку чатов").tap()
