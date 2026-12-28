@@ -16,99 +16,221 @@
   src: url("@emoji");
   font-display: swap;
 }
+/* Dela Gothic One, as thick as the ink of the lad on the icon. Only for the largest words. */
+@font-face {
+  font-family: "Dela";
+  src: url("./assets/dela/cyrillic.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Dela";
+  src: url("./assets/dela/latin.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+/* Inter, the nearest free relative of the font of macOS. A part of it is read from the disk
+   only when its letters are met. */
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/inter/cyrillic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/inter/cyrillic-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range:
+    U+0460-048F, U+0492-04AF, U+04B2-052F, U+20B4, U+2DE0-2DFF, U+A640-A69F;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/inter/latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+2002, U+2009, U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022,
+    U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+FEFF;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("./assets/inter/latin-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range:
+    U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1EFF, U+20A0-20AB,
+    U+20AD-20B3, U+20B5-20BF;
+}
 /* The input draws its italics by slanting this face: a real italic has other widths. */
 @font-face {
   font-family: "Rustgram Input";
-  src: local("Segoe UI"), local("DejaVu Sans");
+  src: url("./assets/inter/cyrillic.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
+@font-face {
+  font-family: "Rustgram Input";
+  src: url("./assets/inter/cyrillic-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range:
+    U+0460-048F, U+0492-04AF, U+04B2-052F, U+20B4, U+2DE0-2DFF, U+A640-A69F;
+}
+@font-face {
+  font-family: "Rustgram Input";
+  src: url("./assets/inter/latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+2002, U+2009, U+200B, U+2013-2014, U+2018-201A, U+201C-201E, U+2022,
+    U+2026, U+2032-2033, U+2039-203A, U+2044, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+FEFF;
+}
+@font-face {
+  font-family: "Rustgram Input";
+  src: url("./assets/inter/latin-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+  unicode-range:
+    U+0100-0130, U+0132-0151, U+0154-02BA, U+1E00-1EFF, U+20A0-20AB,
+    U+20AD-20B3, U+20B5-20BF;
+}
+/* One set of values for the whole program.
+   Text: 11 small signs, 12 times and notes, 13 second lines, 14 everything, 15 names of
+   windows. Corners: 8 what lies inside, 12 plates, 16 windows, round what is pressed. */
 :root {
   color-scheme: dark;
-  --sheet: #0f1821;
-  --card: #1b2733;
-  --line: rgb(150 172 194 / 13%);
-  --chat: #0e1621;
-  --side: #17212b;
-  --edge: #0d151d;
-  --hover: #202b36;
-  --chosen: #2b5278;
-  --in: #182533;
-  --out: #2b5278;
-  --text: #f5f7f9;
-  --dim: #8393a3;
-  --out-dim: #8fb8dc;
-  --accent: #5eb5f7;
-  --button: #2f6ea5;
+  --chat: #0c1117;
+  --side: #18222d;
+  --sheet: #151d26;
+  --card: #1f2a36;
+  --menu: #1e2833;
+  --field: #253140;
+  --line: rgb(160 185 210 / 11%);
+  --edge: #0e151c;
+  --hover: #202c39;
+  --chosen: #3b69a3;
+  --in: #212d3a;
+  --out: #3d69a5;
+  --text: #fff;
+  --dim: #8b9bad;
+  --out-dim: #bdd3ec;
+  --accent: #4badff;
+  --button: #2b7ccb;
+  --count: #3191e6;
   /* The round button of a voice, a track or a file. */
-  --play: color-mix(in srgb, var(--accent) 82%, #06203a);
-  --field: #242f3d;
-  --menu: #1c2733;
-  --danger: #ec6d6d;
-  --quote: rgb(94 181 247 / 10%);
+  --play: #4298e3;
+  --danger: #ff6b66;
+  --good: #4fcf6b;
+  --quote: rgb(75 173 255 / 11%);
+  --press: rgb(140 160 180 / 14%);
   --font: 15px;
   --radius: 16px;
-  font-family: "Rustgram Emoji", "Segoe UI", sans-serif, "Rustgram Keycaps";
+  --small: 8px;
+  --plate: 12px;
+  --window: 16px;
+  /* What floats is lifted by a soft shadow, never by a drawn border. */
+  --lift: 0 0 0 0.5px rgb(255 255 255 / 9%), 0 4px 18px rgb(0 0 0 / 26%);
+  --lift-high:
+    0 0 0 0.5px rgb(255 255 255 / 11%), 0 18px 60px rgb(0 0 0 / 48%),
+    0 2px 10px rgb(0 0 0 / 22%);
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Movement as in macOS: a calm start of a window and a long soft stop. Closing starts
+     gently too and is a little shorter, never a jerk. Only opacity and transform move. */
+  --soft: cubic-bezier(0.32, 0.72, 0, 1);
+  --leave: cubic-bezier(0.32, 0, 0.24, 1);
+  --quick: 0.18s;
+  --fade: 0.22s;
+  --swap: 0.2s;
+  --menu-in: 0.22s;
+  --menu-out: 0.16s;
+  --box: 0.3s;
+  --box-out: 0.2s;
+  --page: 0.32s;
+  --photo: 0.28s;
+  font-family:
+    "Rustgram Emoji", "Inter", "Segoe UI", sans-serif, "Rustgram Keycaps";
+  letter-spacing: -0.006em;
   background: var(--chat);
   color: var(--text);
 }
 :root[data-theme="violet"] {
-  --sheet: #12131b;
-  --card: #1f2030;
-  --chat: #10111a;
-  --side: #171823;
-  --edge: #0f1018;
-  --hover: #232437;
-  --chosen: #463a80;
-  --in: #25273a;
-  --out: #5941ab;
-  --dim: #9395b0;
-  --out-dim: #c5b8f5;
-  --accent: #ab97ff;
-  --button: #7255c9;
-  --field: #232438;
-  --menu: #1f2031;
-  --quote: rgb(171 151 255 / 12%);
+  --chat: #0f0e18;
+  --side: #1b1a29;
+  --sheet: #161522;
+  --card: #242236;
+  --menu: #232134;
+  --field: #2b2940;
+  --edge: #100f19;
+  --hover: #252337;
+  --chosen: #5b48a6;
+  --in: #272539;
+  --out: #604dae;
+  --dim: #9a97b5;
+  --out-dim: #d3caf7;
+  --accent: #ab98ff;
+  --button: #7159cd;
+  --count: #7f66de;
+  --play: #8f78ec;
+  --quote: rgb(171 152 255 / 13%);
 }
 :root[data-theme="black"] {
-  --sheet: #0a0a0c;
-  --card: #1c1c1e;
-  --line: rgb(255 255 255 / 10%);
   --chat: #000;
-  --side: #000;
+  --side: #121214;
+  --sheet: #0c0c0e;
+  --card: #1b1b1e;
+  --menu: #1a1a1d;
+  --field: #232327;
+  --line: rgb(255 255 255 / 9%);
   --edge: #1c1c1f;
-  --hover: #17171a;
-  --chosen: #2a2a2f;
-  --in: #1a1a1d;
-  --out: #2c2c33;
-  --dim: #8b8b93;
-  --out-dim: #a5a5b0;
+  --hover: #1c1c1f;
+  --chosen: #34343a;
+  --in: #1c1c1f;
+  --out: #35353c;
+  --dim: #8e8e96;
+  --out-dim: #b4b4be;
   --accent: #6db7ff;
-  --button: #2b6cb0;
-  --field: #19191c;
-  --menu: #141416;
-  --quote: rgb(255 255 255 / 7%);
+  --button: #2f74bd;
+  --count: #3a86d6;
+  --play: #4a93dc;
+  --quote: rgb(255 255 255 / 8%);
 }
 :root[data-theme="light"] {
-  --sheet: #eff1f4;
-  --card: #fff;
-  --line: rgb(0 0 0 / 9%);
   color-scheme: light;
   --chat: #dfe7ee;
   --side: #fff;
-  --edge: #dfe3e8;
-  --hover: #f1f3f5;
-  --chosen: #cfe4f7;
-  --in: #fff;
-  --out: #e3f3d3;
-  --text: #111;
-  --dim: #75808b;
-  --out-dim: #5fa04b;
-  --accent: #1f86d2;
-  --button: #3390ec;
-  --play: var(--accent);
-  --field: #eff2f5;
+  --sheet: #f1f2f5;
+  --card: #fff;
   --menu: #fff;
-  --danger: #d8453b;
-  --quote: rgb(31 134 210 / 9%);
+  --field: #eff1f4;
+  --line: rgb(20 35 50 / 9%);
+  --edge: #dfe3e8;
+  --hover: #f2f4f6;
+  --chosen: #4892d6;
+  --in: #fff;
+  --out: #e2f8cb;
+  --text: #0d1116;
+  --dim: #7b8691;
+  --out-dim: #55a045;
+  --accent: #1a83d8;
+  --button: #2b88de;
+  --count: #3a95ea;
+  --play: #3a95ea;
+  --danger: #e0453c;
+  --good: #2fa84c;
+  --quote: rgb(26 131 216 / 9%);
+  --press: rgb(60 80 100 / 9%);
+  --lift: 0 0 0 0.5px rgb(20 35 50 / 8%), 0 3px 14px rgb(20 40 60 / 14%);
+  --lift-high:
+    0 0 0 0.5px rgb(20 35 50 / 9%), 0 18px 60px rgb(20 35 50 / 26%),
+    0 2px 10px rgb(20 35 50 / 10%);
 }
 body {
   overflow: hidden;
@@ -163,50 +285,4 @@ button:disabled {
 }
 :root[data-still] .splash img {
   animation: none !important;
-}
-/* Sign-in */
-.login {
-  background: radial-gradient(ellipse at top, #1d3750, transparent 70%);
-  overflow: auto;
-  height: calc(100dvh - var(--bar));
-}
-.login section {
-  background: var(--side);
-  border-radius: 20px;
-  padding: clamp(22px, 5vw, 38px);
-}
-.login p,
-.login footer,
-.login small {
-  color: var(--dim);
-}
-.login [role="alert"] {
-  color: var(--danger);
-}
-.eyebrow {
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-}
-.login label {
-  font-size: 14px;
-  font-weight: 500;
-}
-.login input,
-.login button {
-  width: 100%;
-  padding: 13px 16px;
-  border-radius: 12px;
-  font-size: 16px;
-}
-.login input {
-  display: block;
-  margin-top: 8px;
-  background: var(--field);
-}
-.login button {
-  background: var(--button);
-  color: #fff;
-  font-weight: 600;
 }

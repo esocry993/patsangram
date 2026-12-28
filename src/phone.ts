@@ -1,6 +1,9 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useEffect, useRef, type RefObject } from "react"
+import { watchKeyboard } from "./keys"
 import { still } from "./motion"
+import { apply } from "./settings"
+import { Glide, rubber, springs } from "./spring"
 
 // The iPhone version is the same page. What differs is behind this flag and in phone.css.
 export const phone =
@@ -14,35 +17,29 @@ export const tap = () => {
 export const openLink = (url: string) => invoke("open_link", { url })
 
 // The system itself shows photos, the camera and files.
-export const pick = (accept = "") =>
-  new Promise<File | undefined>((done) => {
+export const pick = (accept = "", many = false) =>
+  new Promise<File[]>((done) => {
     const input = document.createElement("input")
     input.type = "file"
     input.accept = accept
-    input.onchange = () => done(input.files?.[0])
-    input.oncancel = () => done(undefined)
+    input.multiple = many
+    input.onchange = () => done([...(input.files ?? [])])
+    input.oncancel = () => done([])
     input.click()
   })
 
 export const EASE = "cubic-bezier(0.32, 0.72, 0, 1)"
 const HOLD = 400
 
+// Only the account on the screen is seen online, so this is also said after a change of it.
+export const seen = () => {
+  if (phone) void invoke("awake", { on: !document.hidden }).catch(() => {})
+}
 export function setup() {
   if (!phone) return
   root.dataset.phone = ""
-  // The page ends where the keyboard begins.
-  const screen = window.visualViewport
-  const fit = () => {
-    const height = screen?.height ?? window.innerHeight
-    root.style.setProperty("--height", height + "px")
-    root.toggleAttribute("data-keys", window.innerHeight - height > 120)
-    window.scrollTo(0, 0)
-  }
-  fit()
-  screen?.addEventListener("resize", fit)
-  screen?.addEventListener("scroll", fit)
-  const seen = () =>
-    void invoke("awake", { on: !document.hidden }).catch(() => {})
+  apply()
+  watchKeyboard()
   document.addEventListener("visibilitychange", seen)
   // Dark digits of the clock on a light theme.
   const bar = () =>
@@ -76,22 +73,52 @@ export const holding = () => used || Date.now() - left < 300
 // A long press does what the right button of the mouse does.
 function holds() {
   let timer = 0
+  let press = 0
   let from: Touch | undefined
+  let sunk: Animation | undefined
+  // The row of the menu under the finger that has opened it.
+  let over: Element | null | undefined
+  let moved = false
   const stop = () => {
     clearTimeout(timer)
+    clearTimeout(press)
     from = undefined
+    const back = sunk
+    sunk = undefined
+    if (!back) return
+    back.onfinish = () => back.cancel()
+    back.reverse()
   }
   const opened = () => document.querySelectorAll("dialog[open]").length
+  const point = (row?: Element | null) => {
+    if (row === over) return
+    over?.removeAttribute("data-over")
+    over = row
+    row?.setAttribute("data-over", "")
+    if (row) tap()
+  }
   window.addEventListener(
     "touchstart",
     (e) => {
       stop()
       used = false
+      // A new touch is not the one that has opened the menu, however soon it comes.
+      left = 0
       const target = e.target as Element
       if (e.touches.length > 1 || target.closest("input, textarea, [data-own]"))
         return
       from = e.touches[0]
+      moved = false
       const { clientX, clientY } = from
+      // What is held gives way a little before the menu comes.
+      const held = target.closest(".bubble, .dialog-row")
+      press = window.setTimeout(() => {
+        if (held && !still())
+          sunk = held.animate(
+            { scale: [1, 0.97] },
+            { duration: 260, easing: "ease-out", fill: "forwards" },
+          )
+      }, 140)
       timer = window.setTimeout(() => {
         // A sticker that is held grows, see Zoom.tsx.
         if (document.querySelector(".zoom")) return
@@ -108,6 +135,9 @@ function holds() {
         setTimeout(() => {
           used = !!from && opened() > before
           if (used) tap()
+          // It has risen from there and comes back to its full size.
+          sunk?.cancel()
+          sunk = undefined
         }, 60)
       }, HOLD)
     },
@@ -117,18 +147,29 @@ function holds() {
     "touchmove",
     (e) => {
       const now = e.touches[0]
-      if (
+      const far =
         from &&
-        Math.hypot(now.clientX - from.clientX, now.clientY - from.clientY) > 9
-      )
-        stop()
+        Math.hypot(now.clientX - from.clientX, now.clientY - from.clientY)
+      if (used) {
+        // What lies under the menu must not scroll.
+        if (e.cancelable) e.preventDefault()
+        // Without leaving the glass it chooses in the menu.
+        moved ||= !!far && far > 14
+        if (moved)
+          point(
+            document
+              .elementFromPoint(now.clientX, now.clientY)
+              ?.closest(".lift-menu .row"),
+          )
+      } else if (far && far > 9) stop()
     },
-    { passive: true, capture: true },
+    { passive: false, capture: true },
   )
   window.addEventListener(
     "touchcancel",
     () => {
       stop()
+      point()
       used = false
     },
     { capture: true },
@@ -139,8 +180,11 @@ function holds() {
       stop()
       // The finger that has opened a menu does not press anything in it.
       if (used) {
-        e.preventDefault()
+        if (e.cancelable) e.preventDefault()
         left = Date.now()
+        const row = over as HTMLElement | undefined
+        point()
+        row?.click()
       }
       used = false
     },
@@ -149,56 +193,73 @@ function holds() {
 }
 
 type Pull = {
-  // Whether this finger may pull at all.
-  start: (at: Touch, target: Element) => boolean
+  // Whether this finger may pull at all, or only one way.
+  start: (at: Touch, target: Element) => boolean | 1 | -1
+  // It pulls now: what was moving by itself stops under the finger.
+  begin?: () => void
   // How far the finger is, along the axis.
   move: (by: number) => void
+  // The speed is in pixels a millisecond.
   end: (by: number, speed: number) => void
   axis: "x" | "y"
   // -1 for up and left, 1 for down and right.
   way: 1 | -1 | 0
 }
+const SLOP = 8
 // One finger pulls something in one direction. Whatever scrolls the other way is not held.
 export function pull(box: HTMLElement, by: Pull) {
   let from: Touch | undefined
   let on = false
-  let last = { at: 0, time: 0, speed: 0 }
+  let way: number = by.way
+  // The movement begins where the finger was understood, without a jump.
+  let skip = 0
+  let last: { at: number; time: number }[] = []
   const along = (t: Touch) =>
     by.axis === "x" ? t.clientX - from!.clientX : t.clientY - from!.clientY
   const across = (t: Touch) =>
     by.axis === "x" ? t.clientY - from!.clientY : t.clientX - from!.clientX
   const down = (e: TouchEvent) => {
-    on = false
-    from =
+    if (on) return
+    const may =
       e.touches.length === 1 && by.start(e.touches[0], e.target as Element)
-        ? e.touches[0]
-        : undefined
+    way = typeof may === "number" ? may : by.way
+    from = may ? e.touches[0] : undefined
   }
   const move = (e: TouchEvent) => {
     if (!from) return
-    const now = along(e.touches[0])
+    const raw = along(e.touches[0])
     if (!on) {
       const aside = Math.abs(across(e.touches[0]))
-      if (Math.abs(now) < 8 && aside < 8) return
-      if (aside > Math.abs(now) || (by.way && Math.sign(now) !== by.way)) {
+      if (Math.abs(raw) < SLOP && aside < SLOP) return
+      // The system scrolls already, or the finger goes another way.
+      if (
+        !e.cancelable ||
+        aside > Math.abs(raw) ||
+        (way && Math.sign(raw) !== way)
+      ) {
         from = undefined
         return
       }
       on = true
-      last = { at: now, time: e.timeStamp, speed: 0 }
+      skip = Math.sign(raw) * SLOP
+      last = []
+      by.begin?.()
     }
     if (e.cancelable) e.preventDefault()
-    const spent = e.timeStamp - last.time
-    if (spent > 0)
-      last = {
-        at: now,
-        time: e.timeStamp,
-        speed: (now - last.at) / spent,
-      }
+    const now = raw - skip
+    last.push({ at: now, time: e.timeStamp })
+    while (last.length > 2 && e.timeStamp - last[0].time > 90) last.shift()
     by.move(now)
   }
-  const up = () => {
-    if (on && from) by.end(last.at, last.speed)
+  const up = (e: TouchEvent) => {
+    if (on && from) {
+      const first = last[0]
+      const end = last[last.length - 1]
+      const spent = end.time - first.time
+      // A finger that has rested before it left throws nothing.
+      const rested = e.timeStamp - end.time > 80
+      by.end(end.at, spent > 0 && !rested ? (end.at - first.at) / spent : 0)
+    }
     from = undefined
     on = false
   }
@@ -214,62 +275,6 @@ export function pull(box: HTMLElement, by: Pull) {
   }
 }
 
-// The list is back before Telegram has answered that the chat is closed.
-function uncover(list: HTMLElement, from: string, duration: number) {
-  list.style.transition = "none"
-  list.style.transform = "none"
-  list.animate({ transform: [from, "none"] }, { duration, easing: EASE })
-}
-// The open chat lies on the list. A finger from the left edge takes it away.
-export function leave(box: HTMLElement | null, done: () => void) {
-  const list = box?.previousElementSibling as HTMLElement | null
-  if (!box || !phone || still()) return done()
-  const time = { duration: 260, easing: EASE, fill: "forwards" } as const
-  if (list) uncover(list, "translateX(-28%)", 260)
-  void box
-    .animate({ transform: "translateX(100%)" }, time)
-    .finished.then(done, done)
-}
-export function useSwipeBack(
-  ref: RefObject<HTMLElement | null>,
-  chat: number,
-  back: () => void,
-) {
-  useEffect(() => {
-    const box = ref.current
-    if (!box || !phone) return
-    const list = box.previousElementSibling as HTMLElement
-    const place = (x: number) => {
-      box.style.transform = x ? `translateX(${x}px)` : ""
-      list.style.transform = x
-        ? `translateX(${(x / box.offsetWidth - 1) * 28}%)`
-        : ""
-    }
-    list.style.transform = list.style.transition = ""
-    const off = pull(box, {
-      axis: "x",
-      way: 1,
-      start: (at) => at.clientX < 32,
-      move: (x) => place(Math.max(0, x)),
-      end(x, speed) {
-        const go = x > box.offsetWidth * 0.4 || speed > 0.45
-        const time = { duration: go ? 200 : 240, easing: EASE }
-        const from = box.style.transform
-        const under = list.style.transform
-        place(0)
-        if (go) uncover(list, under, time.duration)
-        else list.animate({ transform: [under, "translateX(-28%)"] }, time)
-        const moving = box.animate(
-          { transform: [from, go ? "translateX(100%)" : "none"] },
-          { ...time, fill: go ? "forwards" : "none" },
-        )
-        if (go) void moving.finished.then(back, back)
-      },
-    })
-    return off
-  }, [chat])
-}
-
 // A message pulled to the left is answered.
 export function useAnswerPull(
   ref: RefObject<HTMLElement | null>,
@@ -281,9 +286,16 @@ export function useAnswerPull(
     if (!ref.current || !phone) return
     const FAR = 54
     let row: HTMLElement | null = null
-    let arrow: HTMLElement | undefined
     let run: (() => void) | undefined
     let far = false
+    // The bubble that is on its way back can be caught again.
+    let mine: { row: HTMLElement; arrow: HTMLElement; way: Glide } | undefined
+    let from = 0
+    const drop = () => {
+      mine?.way.put(0)
+      mine?.arrow.remove()
+      mine = undefined
+    }
     return pull(ref.current, {
       axis: "x",
       way: -1,
@@ -292,84 +304,56 @@ export function useAnswerPull(
         row = target.closest<HTMLElement>(".entry")
         const id = row?.querySelector<HTMLElement>("[data-mid]")?.dataset.mid
         run = id ? now.current(Number(id)) : undefined
-        far = false
         return !!run
       },
+      begin() {
+        far = false
+        if (mine?.row !== row) drop()
+        mine?.way.stop()
+        from = mine?.way.state[0] ?? 0
+      },
       move(x) {
-        if (!arrow) {
-          arrow = document.createElement("i")
+        if (!mine) {
+          const arrow = document.createElement("i")
           arrow.className = "answering"
           arrow.innerHTML =
             '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5M4.500 12H14a6 6 0 0 1 6 6"/></svg>'
           row!.style.position = "relative"
           row!.append(arrow)
+          const share = (way: number) => Math.min(1, Math.max(0, way / FAR))
+          const way = new Glide(
+            [
+              {
+                node: row!.querySelector<HTMLElement>("[data-mid]")!,
+                key: "transform",
+                at: (v) => (v ? `translateX(${-v}px)` : "none"),
+              },
+              { node: arrow, key: "opacity", at: (v) => String(share(v)) },
+              {
+                node: arrow,
+                key: "transform",
+                at: (v) => `scale(${0.4 + share(v) * 0.6})`,
+              },
+            ],
+            0,
+            0.3,
+          )
+          mine = { row: row!, arrow, way }
         }
-        // It follows the finger more and more unwillingly.
-        const way = Math.min(84, Math.max(0, -x) * 0.75)
-        const bubble = row!.querySelector<HTMLElement>("[data-mid]")!
-        bubble.style.transform = `translateX(${-way}px)`
-        arrow.style.opacity = String(Math.min(1, way / FAR))
-        arrow.style.scale = String(Math.min(1, 0.5 + way / FAR / 2))
-        if (way >= FAR !== far) {
+        // After the mark it follows the finger more and more unwillingly.
+        const by = Math.max(0, from - x)
+        const at = by > FAR ? FAR + rubber(by - FAR, 46) : by
+        mine.way.put(at)
+        if (at >= FAR !== far) {
           far = !far
+          mine.arrow.toggleAttribute("data-far", far)
           if (far) tap()
         }
       },
-      end() {
-        const bubble = row!.querySelector<HTMLElement>("[data-mid]")!
-        const from = bubble.style.transform
-        bubble.style.transform = ""
-        bubble.animate(
-          { transform: [from, "none"] },
-          { duration: 240, easing: EASE },
-        )
-        const gone = arrow
-        arrow = undefined
-        void gone
-          ?.animate({ opacity: 0 }, { duration: 160 })
-          .finished.finally(() => gone.remove())
+      end(_, speed) {
+        mine?.way.go(0, springs.back, { speed: -speed * 1000, done: drop })
         if (far) run?.()
       },
     })
   }, [])
-}
-
-// A window from below is pulled away by its top, or by its content when that is at its start.
-export function usePullDown(
-  ref: RefObject<HTMLElement | null>,
-  close: () => void,
-  on: boolean,
-) {
-  const now = useRef(close)
-  now.current = close
-  useEffect(() => {
-    const box = ref.current
-    if (!box || !phone || !on) return
-    return pull(box, {
-      axis: "y",
-      way: 1,
-      start(_, target) {
-        if (target.closest("input, textarea, [data-own]")) return false
-        for (
-          let e: Element | null = target;
-          e && e !== box;
-          e = e.parentElement
-        )
-          if (e.scrollTop > 0) return false
-        return box.contains(target)
-      },
-      move: (y) => {
-        box.style.transform = `translateY(${Math.max(0, y)}px)`
-      },
-      end(y, speed) {
-        const from = box.style.transform
-        box.style.transform = ""
-        if (y > 110 || speed > 0.5) return now.current()
-        box.animate(
-          { transform: [from, "none"] },
-          { duration: 240, easing: EASE },
-        )
-      },
-    })
-  }, [on])
 }

@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod accounts;
 mod alerts;
 mod archive;
 mod auth;
@@ -12,6 +13,10 @@ mod dialogs;
 mod dispatcher;
 mod downloads;
 mod export;
+mod film;
+mod guard;
+#[cfg(windows)]
+mod icon;
 mod media;
 mod messages;
 #[cfg(desktop)]
@@ -23,14 +28,11 @@ mod telegram;
 #[cfg(desktop)]
 mod update;
 mod web;
-use dispatcher::Service;
+use accounts::{Hub, Mine};
 use tauri::Manager;
 
 #[tauri::command]
-async fn snapshot(
-    service: tauri::State<'_, Service>,
-    after: Option<u64>,
-) -> Result<auth::View, ()> {
+async fn snapshot(service: Mine, after: Option<u64>) -> Result<auth::View, ()> {
     let mut receiver = service.view.clone();
     let result = receiver
         .wait_for(|v| Some(v.revision) != after)
@@ -42,23 +44,30 @@ async fn snapshot(
 
 #[tauri::command]
 async fn inbox(
-    service: tauri::State<'_, Service>,
+    window: tauri::WebviewWindow,
+    service: Mine,
     after: Option<u64>,
+    ticket: u64,
 ) -> Result<messages::Inbox, ()> {
+    guard::received(&window, ticket, after);
     let mut receiver = service.inbox.clone();
     let result = receiver
         .wait_for(|v| Some(v.revision) != after)
         .await
         .map_err(|_| ())?
         .clone();
+    guard::snapshot(&window, ticket, result.revision, result.secret)?;
     Ok(result)
 }
 
+// NewChat only needs the target for its photo. It is not another inbox reader.
 #[tauri::command]
-async fn messaging(
-    service: tauri::State<'_, Service>,
-    command: messages::Command,
-) -> Result<(), &'static str> {
+fn active_chat(service: Mine) -> i64 {
+    service.inbox.borrow().active
+}
+
+#[tauri::command]
+async fn messaging(service: Mine, command: messages::Command) -> Result<(), &'static str> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     service
         .commands
@@ -69,7 +78,7 @@ async fn messaging(
 
 // Waits for the packets of the other side of a call.
 #[tauri::command]
-async fn signals(service: tauri::State<'_, Service>) -> Result<Vec<(i64, String)>, ()> {
+async fn signals(service: Mine) -> Result<Vec<(i64, String)>, ()> {
     let mut receiver = service.signals.lock().await;
     let mut packets = vec![receiver.recv().await.ok_or(())?];
     while let Ok(next) = receiver.try_recv() {
@@ -79,7 +88,7 @@ async fn signals(service: tauri::State<'_, Service>) -> Result<Vec<(i64, String)
 }
 
 #[tauri::command]
-fn submit(service: tauri::State<'_, Service>, action: auth::Action) -> Result<(), ()> {
+fn submit(service: Mine, action: auth::Action) -> Result<(), ()> {
     service.tx.try_send(action).map_err(|_| ())
 }
 
@@ -87,6 +96,15 @@ fn submit(service: tauri::State<'_, Service>, action: auth::Action) -> Result<()
 macro_rules! commands {
     ($($own:tt)*) => {
         tauri::generate_handler![
+            accounts::roster,
+            accounts::account_switch,
+            accounts::account_add,
+            accounts::account_drop,
+            guard::watch,
+            guard::picture_shown,
+            guard::unveil,
+            active_chat,
+            media::staged_photo,
             snapshot,
             submit,
             inbox,
@@ -99,6 +117,10 @@ macro_rules! commands {
             archive::archive,
             media::avatar,
             media::paste_file,
+            media::file_begin,
+            media::file_part,
+            media::file_end,
+            media::file_drop,
             signals,
             releases::release,
             export::export_start,
@@ -129,9 +151,10 @@ fn main() {
             #[cfg(not(windows))]
             session::vault::home(&dir);
             desktop::listen_for_exit(app.handle().clone());
-            let listener = alerts::setup(app.handle(), dir.clone());
-            app.manage(Service::start(dir, Some(listener)));
+            let listener = alerts::setup(app.handle());
+            app.manage(Hub::start(dir, Some(listener)));
             app.manage(export::Exports::default());
+            app.manage(media::Arrivals::default());
             // Without the icon there is no way back to a hidden window.
             app.manage(Tray(desktop::tray(app.handle()).is_ok()));
             Ok(())
@@ -163,6 +186,8 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             desktop::thrift(window, event);
+            #[cfg(windows)]
+            icon::follow(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && window.state::<Tray>().0 {
                     api.prevent_close();
@@ -171,6 +196,9 @@ fn main() {
                     let _ = window.show();
                     let _ = window.hide();
                 }
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                guard::forget(window.label())
             }
             // The photo window must not keep the application running.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -181,7 +209,7 @@ fn main() {
         .expect("Tauri startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                app.state::<Service>().close()
+                app.state::<Hub>().close()
             }
         });
 }
@@ -196,12 +224,14 @@ fn main() {
             PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
+        .on_web_content_process_terminate(desktop::page_lost)
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;
             desktop::stay_here(&dir);
             session::vault::home(&dir);
-            app.manage(Service::start(dir, None));
+            app.manage(Hub::start(dir, None));
             app.manage(export::Exports::default());
+            app.manage(media::Arrivals::default());
             desktop::main_window(app.handle())?;
             Ok(())
         })
@@ -217,7 +247,7 @@ fn main() {
         .expect("Tauri startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                app.state::<Service>().close()
+                app.state::<Hub>().close()
             }
         });
 }
@@ -225,9 +255,15 @@ fn main() {
 // Telegram is told when it goes and when it is back.
 #[cfg(mobile)]
 #[tauri::command]
-fn awake(service: tauri::State<'_, Service>, on: bool) {
-    let (tx, _) = tokio::sync::oneshot::channel();
-    let _ = service
-        .commands
-        .try_send((messages::Command::Awake { on }, tx));
+fn awake(hub: tauri::State<'_, Hub>, on: bool) {
+    let active = hub.roster.borrow().active;
+    for service in hub.all() {
+        let (tx, _) = tokio::sync::oneshot::channel();
+        // Only the account on the screen is seen online, the connections of all are renewed.
+        let command = messages::Command::Awake {
+            online: on && service.slot == active,
+            back: on,
+        };
+        let _ = service.commands.try_send((command, tx));
+    }
 }

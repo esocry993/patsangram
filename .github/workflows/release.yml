@@ -117,13 +117,15 @@ jobs:
           rm -f built/SHA256SUMS.txt
           node scripts/privacy.mjs --files built
           (cd built && sha256sum *) | tee sums && mv sums built/SHA256SUMS.txt
-      # When only the iPhone had no free Mac, its job is started again later and its files are
-      # added to the release that is there already.
+      # The release may be there already: made by hand together with its tag, or an earlier try
+      # had no free Mac for the iPhone. Then the files are added to it.
       - run: |
+          node scripts/notes.mjs "$GITHUB_REF_NAME" > notes.md
+          title="Поцанграмм ${GITHUB_REF_NAME#v}"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" built/* --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file notes.md
           else
-            node scripts/notes.mjs "$GITHUB_REF_NAME" > notes.md
             gh release create "$GITHUB_REF_NAME" built/* --verify-tag \
-              --title "Поцанграм ${GITHUB_REF_NAME#v}" --notes-file notes.md
+              --title "$title" --notes-file notes.md
           fi

@@ -43,17 +43,41 @@ impl Model {
             .filter(|m| m["scheduling_state"].is_null())
         {
             let mut message = self.build(m, chat, false, eligible(m) && open);
+            message.link = self.shelf.link(&m["content"]);
             // The files belong to no open chat, so they are kept on the shelf.
             message.attachment = message.attachment.map(|a| self.shelf.put(a));
             messages.push(message);
         }
         self.dirty = true;
         Some(Query::Ready(
-            json!({"messages":messages,"next":if more.is_empty() {0} else {last}}),
+            json!({"messages":messages,"next":if more.is_empty() {0} else {last},"secret":self.dialogs.secret(chat)}),
         ))
     }
 }
 
+#[test]
+fn a_protected_chat_hides_the_window() {
+    let mut m = Model::default();
+    for (id, protected) in [(1, false), (2, true)] {
+        m.dialogs
+            .update(&json!({"@type":"updateNewChat","chat":{"id":id,"title":"A","positions":[],"has_protected_content":protected}}));
+        m.thread.chat = id;
+        assert_eq!(m.snapshot(1).secret, protected);
+        let page = json!({"@type":"messages","messages":[]});
+        let Some(Query::Ready(shown)) = m.peeked(id, vec![], &page) else {
+            panic!()
+        };
+        assert_eq!(shown["secret"], protected);
+    }
+    // The author may forbid it while the chat is open.
+    m.thread.chat = 1;
+    m.dialogs.update(
+        &json!({"@type":"updateChatHasProtectedContent","chat_id":1,"has_protected_content":true}),
+    );
+    assert!(m.snapshot(1).secret);
+    m.thread.chat = 0;
+    assert!(!m.snapshot(1).secret);
+}
 #[test]
 fn a_chat_is_looked_at_without_reading_it() {
     let mut m = Model::default();
@@ -67,7 +91,11 @@ fn a_chat_is_looked_at_without_reading_it() {
     );
     let mut sent = vec![];
     let (answer, mut result) = oneshot::channel();
-    let request = Inspect::Peek { chat: 2, from: 0 };
+    let request = Inspect::Peek {
+        chat: 2,
+        from: 0,
+        ticket: 1,
+    };
     m.command(
         (Command::Inspect { request, answer }, oneshot::channel().0),
         |q| sent.push(q),
@@ -150,7 +178,7 @@ fn requests_of_the_interface_are_understood() {
         assert!(serde_json::from_value::<Command>(v).is_ok());
     }
     for v in [
-        json!({"kind":"peek","chat":1,"from":0}),
+        json!({"kind":"peek","chat":1,"from":0,"ticket":1}),
         json!({"kind":"thumb","chat":1}),
     ] {
         assert!(serde_json::from_value::<Inspect>(v).is_ok());
@@ -162,6 +190,9 @@ fn requests_of_the_interface_are_understood() {
     assert_eq!(back["@type"], "addChatToList");
     assert_eq!(back["chat_list"]["@type"], "chatListMain");
     // A chat is pinned in the list where it is.
-    let pin = ask(DialogAction::Pin { on: true });
+    let pin = ask(DialogAction::Pin {
+        on: true,
+        folder: None,
+    });
     assert_eq!(pin["chat_list"]["@type"], "chatListArchive");
 }

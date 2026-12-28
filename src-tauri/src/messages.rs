@@ -3,9 +3,14 @@ pub mod actions;
 mod bots;
 pub mod calls;
 mod format;
+mod gifs;
+mod groups;
+mod links;
 mod manage;
+mod near;
 mod people;
 mod pins;
+mod sending;
 pub mod shelf;
 mod stars;
 use crate::downloads::{eligible, Attachment};
@@ -26,7 +31,8 @@ pub enum Command {
     #[cfg(mobile)]
     #[serde(skip)]
     Awake {
-        on: bool,
+        online: bool,
+        back: bool,
     },
     #[serde(skip)]
     Search {
@@ -47,6 +53,16 @@ pub enum Command {
         chat: i64,
         file: i64,
         answer: Option<i64>,
+    },
+    // One of the GIFs that were shown, by the key of its file.
+    Gif {
+        chat: i64,
+        key: String,
+        answer: Option<i64>,
+    },
+    SaveGif {
+        key: String,
+        on: bool,
     },
     Voice {
         chat: i64,
@@ -72,6 +88,12 @@ pub enum Command {
     // That keyboard is not needed any more.
     Unkey {
         chat: i64,
+    },
+    // Written to the person whose story it is.
+    StoryReply {
+        chat: i64,
+        id: i64,
+        text: String,
     },
     // A track in the own profile, by the key of the file.
     Song {
@@ -116,10 +138,13 @@ pub enum Command {
     Account {
         edit: Account,
     },
-    // The background of a private chat; without a picture it is removed.
+    // The background of a chat: a picture or the one of a theme; without both it is removed.
+    // Themes are only for channels and big groups.
     Wall {
         chat: i64,
         image: Option<String>,
+        #[serde(default)]
+        theme: Option<String>,
         blur: bool,
         dim: u8,
         both: bool,
@@ -139,6 +164,14 @@ pub enum Command {
     More,
     // The next archived chats.
     Stowed,
+    // The chat is likely to be opened next: its end is made ready.
+    Warm {
+        chat: i64,
+    },
+    // The next chats of a folder.
+    Folder {
+        id: i64,
+    },
     // Settings of the account and of own channels, see manage.rs.
     Set {
         name: String,
@@ -163,9 +196,11 @@ pub enum Command {
         chat: i64,
         poll: manage::NewPoll,
     },
-    // A chat that is not in the list, such as the discussion of a channel.
+    // A chat that is not in the list, such as the discussion of a channel, and a message there.
     Visit {
         chat: i64,
+        #[serde(default)]
+        id: i64,
     },
     Fetch {
         chat: i64,
@@ -208,7 +243,50 @@ pub enum Command {
         #[serde(default)]
         entities: Vec<Value>,
         answer: Option<i64>,
-        attachment: Option<String>,
+        #[serde(default)]
+        quote: Option<sending::Quote>,
+        // What was staged before, in this order.
+        #[serde(default)]
+        attachments: Vec<String>,
+        // Photos and videos as files, everything in its own message.
+        #[serde(default)]
+        raw: bool,
+        #[serde(default)]
+        apart: bool,
+        // Without what stands behind a link.
+        #[serde(default)]
+        plain: bool,
+        #[serde(default)]
+        how: sending::How,
+    },
+    Many {
+        chat: i64,
+        ids: Vec<i64>,
+        action: sending::Bulk,
+    },
+    // A message that waits for its time.
+    Planned {
+        chat: i64,
+        id: i64,
+        action: sending::Planned,
+    },
+    // Makes a new group or channel and opens it.
+    Create {
+        title: String,
+        about: String,
+        channel: bool,
+        users: Vec<i64>,
+    },
+    // Enters a chat by an invite link and opens it.
+    Join {
+        link: String,
+    },
+    Draft {
+        chat: i64,
+        text: String,
+        #[serde(default)]
+        entities: Vec<Value>,
+        answer: Option<i64>,
     },
     #[serde(skip)]
     Stage {
@@ -220,8 +298,18 @@ pub enum Command {
         id: i64,
         answer: crate::media::AvatarReply,
     },
+    // A chosen photo that is looked at in full.
+    #[serde(skip)]
+    Staged {
+        chat: i64,
+        token: String,
+        answer: crate::media::PhotoReply,
+    },
+    // One staged file, or all of them.
     Discard {
         chat: i64,
+        #[serde(default)]
+        token: Option<String>,
     },
     Seen {
         chat: i64,
@@ -258,6 +346,11 @@ pub struct Message {
     call: Option<calls::Past>,
     gift: Option<stars::Present>,
     poll: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<links::Link>,
+    // The part of the other message that is answered.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    quote: String,
     // What a bot offers to press under its message.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     buttons: Vec<Vec<Value>>,
@@ -275,6 +368,9 @@ pub struct Message {
     // The sender's user identifier, 0 for channels and anonymous administrators.
     from: i64,
     forward: String,
+    // Where it was written: a post of a channel, a chat or a person.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    origin: Value,
     album: String,
     service: bool,
     // When the deletion was noticed. The message is shown from the local database.
@@ -300,7 +396,7 @@ pub struct Inbox {
     more: bool,
     loading: bool,
     failed: bool,
-    active: i64,
+    pub active: i64,
     messages: Vec<Message>,
     older: bool,
     // The end of the chat is not reached yet, after a jump to an old message.
@@ -313,12 +409,17 @@ pub struct Inbox {
     call: Option<Call>,
     stars: i64,
     giving: Option<Giving>,
+    folders: Vec<Folder>,
+    strips: Vec<Strip>,
     // Whether there may be more archived chats.
     stowed: bool,
     // Pinned messages of the open chat, the newest first.
     pins: Vec<Value>,
     // The keyboard of a bot under the message line.
     keyboard: Option<Value>,
+    // The open chat forbids to copy from it, see guard.rs.
+    #[serde(skip)]
+    pub secret: bool,
     // Files outside the open chat, by key.
     #[serde(skip)]
     shelf: Arc<HashMap<String, Attachment>>,
@@ -351,6 +452,10 @@ struct Thread {
     // Answers in a row that brought nothing new.
     idle: u8,
     problem: bool,
+    // Shown from memory, Telegram has not confirmed it yet.
+    stale: bool,
+    // The messages that Telegram has confirmed since then, without a gap.
+    proof: Vec<i64>,
     // Updates can arrive before the corresponding page or sendMessage response.
     deleted: HashSet<i64>,
     // Deleted from this window: these are really removed, with the request serial.
@@ -366,6 +471,8 @@ pub struct Model {
     alerts_ready: Option<bool>,
     call: Option<Call>,
     stars: i64,
+    // Whether those who have stories have been asked for.
+    striped: bool,
     // Prices of the gifts that were shown to the user.
     gifts: HashMap<String, i64>,
     // Offers of stars that were shown: their number, the currency and the price.
@@ -374,6 +481,8 @@ pub struct Model {
     market: HashMap<String, i64>,
     checkout: Option<stars::Checkout>,
     stickers: HashMap<i64, Value>,
+    // The bot that looks for GIFs, as soon as it is known.
+    hunter: i64,
     shelf: shelf::Shelf,
     // Answers that must not come before the snapshot with their file.
     late: Vec<(Inspection, Value)>,
@@ -387,9 +496,13 @@ pub struct Model {
     media: crate::media::Media,
     pub dialogs: Dialogs,
     thread: Thread,
+    // Chats that are not open but are ready to be shown at once.
+    near: near::Near,
     generation: u64,
     serial: u64,
     pending: HashMap<u64, Reply>,
+    // How many answers a post still waits for.
+    parts: HashMap<u64, usize>,
     pub dirty: bool,
 }
 impl Model {
@@ -400,9 +513,27 @@ impl Model {
             0
         }
     }
+    pub fn calling(&self) -> bool {
+        self.call.as_ref().is_some_and(|c| c.state != "ended")
+    }
+    // Another account is shown now. The open chat stays as it is, but Telegram does not have
+    // to follow it, and nothing in it counts as looked at.
+    pub fn rest(&self, mut send: impl FnMut(Value)) {
+        if self.thread.chat != 0 {
+            send(json!({"@type":"closeChat","chat_id":self.thread.chat}))
+        }
+    }
+    pub fn wake(&self, mut send: impl FnMut(Value)) {
+        if self.thread.chat != 0 {
+            send(json!({"@type":"openChat","chat_id":self.thread.chat}))
+        }
+    }
     pub fn snapshot(&self, revision: u64) -> Inbox {
         let t = &self.thread;
+        let dialogs = self.dialogs.sorted();
         Inbox {
+            folders: self.dialogs.folders(&dialogs),
+            strips: self.dialogs.strips(),
             me: self.dialogs.me(),
             presence: self.dialogs.status(t.chat),
             typing: t.typing.values().next().cloned(),
@@ -410,7 +541,7 @@ impl Model {
             anchor: t.anchor,
             current: self.dialogs.dialog(t.chat),
             revision,
-            dialogs: self.dialogs.sorted(),
+            dialogs,
             loading: self.dialogs.loading,
             more: !self.dialogs.end,
             failed: self.dialogs.failed,
@@ -429,6 +560,7 @@ impl Model {
             stowed: self.dialogs.vault_more(),
             pins: t.pins.clone(),
             keyboard: t.keyboard.clone(),
+            secret: self.dialogs.secret(t.chat),
             shelf: self.shelf.items.clone(),
         }
     }
@@ -467,7 +599,12 @@ impl Model {
             "only_local":false,"@extra":{"next":self.generation,"cursor":cursor}})
     }
     fn page(&mut self) -> Value {
-        let cursor = self.oldest();
+        // What is shown from memory is asked for again from its end.
+        let cursor = if self.thread.stale {
+            self.thread.proof.iter().copied().min().unwrap_or(0)
+        } else {
+            self.oldest()
+        };
         let t = &mut self.thread;
         t.fetching = true;
         t.problem = false;
@@ -522,10 +659,45 @@ impl Model {
                 );
                 return;
             }
-            Command::Visit { chat } if chat != 0 => {
+            Command::Visit { chat, id } if chat != 0 && id >= 0 => {
                 self.serial += 1;
                 self.pending.insert(self.serial, reply);
-                send(json!({"@type":"getChat","chat_id":chat,"@extra":{"open":self.serial}}));
+                send(if id > 0 {
+                    // The answer tells whether the chat can be read at all.
+                    json!({"@type":"getMessage","chat_id":chat,"message_id":id,"@extra":{"open":self.serial,"visit":chat}})
+                } else {
+                    json!({"@type":"getChat","chat_id":chat,"@extra":{"open":self.serial}})
+                });
+                return;
+            }
+            Command::Create {
+                title,
+                about,
+                channel,
+                users,
+            } if !title.trim().is_empty()
+                && title.chars().count() <= 128
+                && about.chars().count() <= 255
+                && users.len() <= 200 =>
+            {
+                self.serial += 1;
+                self.pending.insert(self.serial, reply);
+                // Such a group grows into a big one by itself.
+                let mut q = if channel {
+                    json!({"@type":"createNewSupergroupChat","title":title.trim(),"is_forum":false,"is_channel":true,"description":about.trim()})
+                } else {
+                    json!({"@type":"createNewBasicGroupChat","title":title.trim(),"user_ids":users})
+                };
+                q["@extra"] = json!({"open":self.serial});
+                send(q);
+                return;
+            }
+            Command::Join { link } if !link.is_empty() && link.len() <= 512 => {
+                self.serial += 1;
+                self.pending.insert(self.serial, reply);
+                send(
+                    json!({"@type":"joinChatByInviteLink","invite_link":link,"@extra":{"open":self.serial}}),
+                );
                 return;
             }
             Command::Poll { chat, poll }
@@ -580,6 +752,7 @@ impl Model {
                 }
             }
             Command::Sticker { chat, answer, .. }
+            | Command::Gif { chat, answer, .. }
             | Command::Voice { chat, answer, .. }
             | Command::Round { chat, answer, .. }
                 if chat != 0
@@ -611,20 +784,27 @@ impl Model {
                 self.dialogs.focus = chat;
                 // The line above the chat stays while another part of it is loaded.
                 // So does the keyboard below it.
+                let last = std::mem::take(&mut self.thread);
                 let (pins, keyboard) = if chat == current {
-                    let t = &mut self.thread;
-                    (std::mem::take(&mut t.pins), t.keyboard.take())
+                    (last.pins.clone(), last.keyboard.clone())
                 } else {
                     Default::default()
                 };
-                self.thread = Thread {
-                    chat,
-                    pins,
-                    keyboard,
-                    anchor: id,
-                    newer: id != 0,
-                    external: !self.dialogs.available(chat),
-                    ..Default::default()
+                self.near.keep(last);
+                // A chat that was open lately is shown at once and then compared with Telegram.
+                let ready = if id == 0 { self.near.take(chat) } else { None };
+                let external = !self.dialogs.available(chat);
+                self.thread = match ready {
+                    Some(t) => Thread { external, ..t },
+                    None => Thread {
+                        chat,
+                        pins,
+                        keyboard,
+                        anchor: id,
+                        newer: id != 0,
+                        external,
+                        ..Default::default()
+                    },
                 };
                 send(json!({"@type":"openChat","chat_id":chat}));
                 send(self.page());
@@ -697,6 +877,19 @@ impl Model {
                             self.dirty = true;
                         }
                     }
+                    match request {
+                        crate::archive::Request::Forget { chat, id } => {
+                            self.near.forget(Some(chat), Some(id))
+                        }
+                        crate::archive::Request::Clear { chat } => {
+                            self.near.forget(chat, None);
+                            if chat.is_none_or(|c| c == current) {
+                                self.thread.rows.retain(|_, m| m.deleted == 0);
+                                self.dirty = true;
+                            }
+                        }
+                        _ => {}
+                    }
                     a.query(request, answer)
                 } else {
                     let _ = reply.send(Err("storage"));
@@ -710,17 +903,23 @@ impl Model {
                 }
             }
             #[cfg(mobile)]
-            Command::Awake { on } => {
+            Command::Awake { online, back } => {
                 send(
-                    json!({"@type":"setOption","name":"online","value":{"@type":"optionValueBoolean","value":on}}),
+                    json!({"@type":"setOption","name":"online","value":{"@type":"optionValueBoolean","value":online}}),
                 );
-                if on {
+                if back {
                     // Every connection is opened again: the old ones have not survived.
                     send(json!({"@type":"setNetworkType","type":{"@type":"networkTypeOther"}}));
                 }
             }
             Command::Stowed => {
                 if let Some(q) = self.dialogs.vault() {
+                    send(q)
+                }
+            }
+            Command::Warm { chat } => self.warm(chat, send),
+            Command::Folder { id } => {
+                if let Some(q) = self.dialogs.folder(id) {
                     send(q)
                 }
             }
@@ -731,13 +930,14 @@ impl Model {
                 if current != 0 {
                     send(json!({"@type":"closeChat","chat_id":current}))
                 }
-                self.thread = Thread::default();
+                let last = std::mem::take(&mut self.thread);
+                self.near.keep(last);
                 self.dialogs.focus = 0;
                 self.generation += 1;
                 self.dirty = true
             }
             Command::Older { chat } if chat != 0 && chat == current => {
-                if !self.thread.fetching && !self.thread.end {
+                if !self.thread.fetching && (!self.thread.end || self.thread.stale) {
                     send(self.page())
                 }
             }
@@ -748,10 +948,47 @@ impl Model {
                 }
             }
             Command::Stage { chat, upload } if chat != 0 && chat == current => {
-                self.media.uploads.insert(chat, upload);
+                self.media.uploads.entry(chat).or_default().push(upload);
             }
-            Command::Discard { chat } => {
-                self.media.uploads.remove(&chat);
+            Command::Staged {
+                chat,
+                token,
+                answer,
+            } => {
+                let all = self
+                    .media
+                    .uploads
+                    .get(&chat)
+                    .filter(|_| chat != 0 && chat == current);
+                let one = all.and_then(|l| l.iter().find(|u| u.info.token == token));
+                let _ = answer.send(one.and_then(crate::media::Upload::photo));
+            }
+            Command::Discard { chat, token } => match token {
+                Some(token) => {
+                    if let Some(all) = self.media.uploads.get_mut(&chat) {
+                        all.retain(|u| u.info.token != token)
+                    }
+                }
+                None => {
+                    self.media.uploads.remove(&chat);
+                }
+            },
+            Command::Many { chat, ids, action }
+                if chat != 0 && chat == current && (1..=100).contains(&ids.len()) =>
+            {
+                return self.many(ids, action, reply, send)
+            }
+            Command::Draft {
+                chat,
+                text,
+                entities,
+                answer,
+            } => {
+                let Some(q) = self.draft(chat, &text, entities, answer) else {
+                    let _ = reply.send(Err("invalid"));
+                    return;
+                };
+                send(q)
             }
             Command::Avatar { id, answer }
                 if id > 0
@@ -776,13 +1013,19 @@ impl Model {
                 text,
                 entities,
                 answer,
-                attachment,
+                quote,
+                attachments,
+                raw,
+                apart,
+                plain,
+                how,
             } if chat != 0
                 && chat == current
                 && self.dialogs.writable(chat)
-                && (attachment.is_some() || !text.trim().is_empty())
+                && (!attachments.is_empty() || !text.trim().is_empty())
+                && attachments.len() <= 50
                 && text.encode_utf16().count()
-                    <= if attachment.is_some() { 1024 } else { 4096 }
+                    <= if attachments.is_empty() { 4096 } else { 1024 }
                 && self.answerable(answer)
                 && !text.contains('\0') =>
             {
@@ -790,29 +1033,37 @@ impl Model {
                     let _ = reply.send(Err("invalid"));
                     return;
                 };
-                let content = if let Some(token) = attachment {
-                    let upload = self
-                        .media
-                        .uploads
-                        .get_mut(&chat)
-                        .filter(|u| u.info.token == token);
-                    let Some((media, own)) =
-                        upload.and_then(|u| Some((u.content(formatted)?, u.pasted.take())))
-                    else {
+                let groups = if attachments.is_empty() {
+                    vec![vec![
+                        json!({"@type":"inputMessageText","text":formatted,"clear_draft":how.now(),
+                            "link_preview_options":plain.then(|| json!({"@type":"linkPreviewOptions","is_disabled":true}))}),
+                    ]]
+                } else {
+                    let Some(contents) = self.media.take(chat, &attachments, raw) else {
                         let _ = reply.send(Err("file"));
                         return;
                     };
-                    self.media.remember(chat);
-                    if let Some(f) = own {
-                        // Telegram reads the pasted picture while it is being uploaded.
-                        self.hold(f);
+                    let mut all = vec![];
+                    for (content, own) in contents {
+                        all.push(content);
+                        if let Some(f) = own {
+                            // Telegram reads the pasted picture while it is being uploaded.
+                            self.hold(f);
+                        }
                     }
-                    media
-                } else {
-                    json!({"@type":"inputMessageText","text":formatted,"clear_draft":false})
+                    // Under files the words stand after the last one.
+                    let files = all.iter().all(|c| kind(c) == "inputMessageDocument");
+                    let place = if files { all.len() - 1 } else { 0 };
+                    all[place]["caption"] = formatted;
+                    sending::albums(all, apart)
                 };
-                self.send_content(chat, answer, content, reply, send);
-                return;
+                let post = sending::Post {
+                    chat,
+                    answer,
+                    quote,
+                    how,
+                };
+                return self.post(post, groups, reply, send);
             }
             Command::Sponsor { chat, id }
                 if chat != 0 && chat == current && self.thread.ads.iter().any(|a| a.id == id) =>
@@ -840,6 +1091,7 @@ impl Model {
             Command::Call { action } => return self.call_command(action, reply, send),
             cmd => {
                 let q = match cmd {
+                    Command::Planned { chat, id, action } => self.planned(chat, id, action),
                     cmd @ (Command::Set { .. }
                     | Command::ChatPhoto { .. }
                     | Command::Story { .. }) => self.manage(cmd),
@@ -867,10 +1119,13 @@ impl Model {
     }
     fn answerable(&self, answer: Option<i64>) -> bool {
         answer.is_none_or(|id| {
-            self.thread
-                .rows
-                .get(&id)
-                .is_some_and(|m| m.state == "sent" && m.deleted == 0)
+            // An old message may be not loaded, Telegram knows it better.
+            id > 0
+                && self
+                    .thread
+                    .rows
+                    .get(&id)
+                    .is_none_or(|m| m.state == "sent" && m.deleted == 0)
         })
     }
     fn insert(&mut self, m: &Value, failed: bool) {
@@ -888,6 +1143,7 @@ impl Model {
         let allowed = eligible(m) && d.is_some_and(|d| !d.protected && d.ttl == 0);
         let mut message = self.build(m, t.chat, failed, allowed);
         message.keep = d.is_some_and(|d| crate::archive::keepable(m, d));
+        message.link = self.shelf.link(&m["content"]);
         if failed {
             self.thread.rows.insert(id, message);
         } else {
@@ -900,26 +1156,32 @@ impl Model {
         let Some(a) = &self.archive else { return };
         let batches: Vec<_> = std::iter::from_fn(|| a.next()).collect();
         for batch in batches {
-            if batch.chat != self.thread.chat {
+            if batch.chat == self.thread.chat {
+                self.restored(batch)
+            } else {
+                // A chat that is kept ready gets them too, but nothing is seen.
+                self.beside(batch.chat, |m| m.restored(batch));
+            }
+        }
+    }
+    fn restored(&mut self, batch: crate::archive::Kept) {
+        for row in batch.rows {
+            if self
+                .thread
+                .rows
+                .get(&row.id)
+                .is_some_and(|m| m.deleted == 0)
+                || self.thread.own.contains_key(&row.id)
+            {
                 continue;
             }
-            for row in batch.rows {
-                if self
-                    .thread
-                    .rows
-                    .get(&row.id)
-                    .is_some_and(|m| m.deleted == 0)
-                    || self.thread.own.contains_key(&row.id)
-                {
-                    continue;
-                }
-                let mut message = self.build(&row.raw, batch.chat, false, false);
-                message.id = row.id;
-                message.deleted = row.deleted;
-                message.attachment = Attachment::saved(&row.raw["content"], row.file);
-                self.thread.rows.insert(row.id, message);
-                self.dirty = true;
-            }
+            let mut message = self.build(&row.raw, batch.chat, false, false);
+            message.link = self.shelf.link(&row.raw["content"]);
+            message.id = row.id;
+            message.deleted = row.deleted;
+            message.attachment = Attachment::saved(&row.raw["content"], row.file);
+            self.thread.rows.insert(row.id, message);
+            self.dirty = true;
         }
     }
     fn build(&self, m: &Value, chat: i64, failed: bool, allowed: bool) -> Message {
@@ -960,6 +1222,8 @@ impl Model {
             call: calls::Past::parse(&m["content"]),
             gift,
             poll: manage::poll(&m["content"]),
+            link: None,
+            quote: string(&m["reply_to"]["quote"]["text"]["text"]).into(),
             buttons: bots::buttons(&m["reply_markup"]),
             payloads: bots::payloads(&m["reply_markup"]),
             topic: m["topic_id"].clone(),
@@ -974,6 +1238,14 @@ impl Model {
                     .name(&json!({"chat_id":origin["sender_chat_id"]})),
                 "messageOriginChannel" => self.dialogs.name(&json!({"chat_id":origin["chat_id"]})),
                 _ => String::new(),
+            },
+            origin: match kind(origin) {
+                "messageOriginUser" => json!({"user":origin["sender_user_id"]}),
+                "messageOriginChat" => json!({"chat":origin["sender_chat_id"],"id":0}),
+                "messageOriginChannel" => {
+                    json!({"chat":origin["chat_id"],"id":num(&origin["message_id"])})
+                }
+                _ => Value::Null,
             },
             album: string(&m["media_album_id"]).trim_matches('0').into(),
             service: service(&m["content"]),
@@ -992,6 +1264,35 @@ impl Model {
             sponsor: None,
         }
     }
+    // A file of a message has come, or could not.
+    fn brought(&mut self, key: &str, v: &Value) {
+        let chat = self.thread.chat;
+        let Some(m) = self.thread.rows.get_mut(&num(&v["@extra"]["id"])) else {
+            return;
+        };
+        let Some(f) = m.attachment.as_mut().filter(|f| f.key == key) else {
+            return;
+        };
+        // The user has stopped it, that is no failure.
+        if f.progress.is_none() && kind(v) == "error" {
+            return;
+        }
+        f.update(v, true);
+        if m.out && f.ready {
+            f.selected = self
+                .media
+                .selected(chat, string(&v["local"]["path"]))
+                .or_else(|| {
+                    self.recordings
+                        .get(string(&v["local"]["path"]))
+                        .and_then(crate::media::SelectedFile::recording)
+                });
+        }
+        self.dirty = true;
+        if let Some(a) = self.archive.as_ref().filter(|_| m.keep && m.deleted == 0) {
+            a.keep(chat, m.id, v)
+        }
+    }
     pub fn event(&mut self, v: &Value, mut send: impl FnMut(Value)) {
         if v["@extra"] == "notification-option" {
             self.alerts_ready = Some(kind(v) == "ok");
@@ -999,6 +1300,35 @@ impl Model {
             return;
         }
         self.dirty |= self.dialogs.update(v);
+        // A retained key can outlive the open thread and its pending downloads.
+        if matches!(
+            kind(v),
+            "updateChatHasProtectedContent" | "updateChatMessageAutoDeleteTime"
+        ) {
+            let chat = num(&v["chat_id"]);
+            if self
+                .dialogs
+                .items
+                .get(&chat)
+                .is_none_or(|d| d.protected || d.ttl != 0)
+            {
+                self.shelf.revoke(chat);
+                self.dirty = true;
+            }
+        }
+        // The folders wait until the chats that are seen first have come.
+        if !self.dialogs.loading && (v["@extra"] == "dialogs" || kind(v) == "updateChatFolders") {
+            self.dialogs.unopened().into_iter().for_each(&mut send);
+            if v["@extra"] == "dialogs" {
+                self.warm_first(&mut send);
+                // Only the phone shows them above the chats.
+                if cfg!(mobile) && !std::mem::replace(&mut self.striped, true) {
+                    send(
+                        json!({"@type":"loadActiveStories","story_list":{"@type":"storyListMain"}}),
+                    );
+                }
+            }
+        }
         if let Some(a) = &self.archive {
             a.observe(v, &self.dialogs);
             if matches!(kind(v), "updateNewMessage" | "updateMessageSendSucceeded") {
@@ -1047,6 +1377,7 @@ impl Model {
         }
         if let Some(serial) = extra["done"].as_u64() {
             if let Some(chat) = self.clearing.remove(&serial) {
+                self.near.drop(chat);
                 if let Some(a) = self.archive.as_ref().filter(|_| kind(v) != "error") {
                     a.forget_chat(chat)
                 }
@@ -1076,11 +1407,34 @@ impl Model {
         }
         if let Some(serial) = extra["open"].as_u64() {
             if let Some(reply) = self.pending.remove(&serial) {
-                if kind(v) == "chat" {
-                    let id = num(&v["id"]);
+                if let Some(chat) = extra["visit"].as_i64() {
+                    let found = kind(v) == "message";
+                    // Without the post its channel is opened at the end.
+                    if found || v["code"] == 404 {
+                        let id = if found { num(&v["id"]) } else { 0 };
+                        self.command((Command::Jump { chat, id }, reply), send)
+                    } else {
+                        let _ = reply.send(Err(match people::reason(v) {
+                            "limit" => "limit",
+                            _ => "closed",
+                        }));
+                    }
+                    return;
+                }
+                let id = match kind(v) {
+                    "chat" => num(&v["id"]),
+                    "createdBasicGroupChat" | "chatJoinResultSuccess" => num(&v["chat_id"]),
+                    _ => 0,
+                };
+                if id != 0 {
                     self.command((Command::Jump { chat: id, id: 0 }, reply), send)
                 } else {
-                    let _ = reply.send(Err("rejected"));
+                    let _ = reply.send(Err(match kind(v) {
+                        // The administrators will decide.
+                        "chatJoinResultRequestSent" => "requested",
+                        "error" => people::reason(v),
+                        _ => "rejected",
+                    }));
                 }
             }
             return;
@@ -1091,32 +1445,16 @@ impl Model {
             }
             return;
         }
+        if let Some(chat) = extra["warm"].as_i64() {
+            return self.warmed(chat, v, send);
+        }
         if let Some(key) = extra["download"].as_str() {
-            if num(&extra["chat"]) == self.thread.chat {
-                if let Some(m) = self.thread.rows.get_mut(&num(&extra["id"])) {
-                    let Some(f) = m.attachment.as_mut().filter(|f| f.key == key) else {
-                        return;
-                    };
-                    // The user has stopped it, that is no failure.
-                    if f.progress.is_none() && kind(v) == "error" {
-                        return;
-                    }
-                    f.update(v, true);
-                    if m.out && f.ready {
-                        f.selected = self
-                            .media
-                            .selected(self.thread.chat, string(&v["local"]["path"]))
-                            .or_else(|| {
-                                self.recordings
-                                    .get(string(&v["local"]["path"]))
-                                    .and_then(crate::media::SelectedFile::recording)
-                            });
-                    }
-                    self.dirty = true;
-                    if let Some(a) = self.archive.as_ref().filter(|_| m.keep && m.deleted == 0) {
-                        a.keep(self.thread.chat, m.id, v)
-                    }
-                }
+            let chat = num(&extra["chat"]);
+            if chat == self.thread.chat {
+                self.brought(key, v)
+            } else {
+                // The chat was left before its file came.
+                self.beside(chat, |m| m.brought(key, v));
             }
             return;
         }
@@ -1138,21 +1476,11 @@ impl Model {
                 f.update(file, false);
                 self.dirty |= previous != f.progress;
             }
+            self.near.progress(file);
             return;
         }
         if let Some(serial) = extra["send"].as_u64() {
-            if let Some(reply) = self.pending.remove(&serial) {
-                let result = if kind(v) == "message" {
-                    self.insert(v, false);
-                    Ok(())
-                } else if v["code"] == 429 {
-                    Err("limit")
-                } else {
-                    Err("rejected")
-                };
-                let _ = reply.send(result);
-            }
-            return;
+            return self.posted(serial, v);
         }
         if let Some(generation) = extra["page"].as_u64() {
             if generation != self.generation {
@@ -1166,17 +1494,27 @@ impl Model {
             }
             let cursor = num(&extra["cursor"]);
             let rows = list(&v["messages"]);
-            for m in rows {
-                self.insert(m, false)
+            // What was shown from memory is compared until enough of the end is known.
+            let stale = self.thread.stale;
+            if stale {
+                if !self.proved(rows, cursor) {
+                    send(self.page());
+                    return;
+                }
+            } else {
+                rows.iter().for_each(|m| self.insert(m, false));
             }
             self.approach();
             let first = self.oldest();
-            self.thread.end = rows.is_empty() || first == 0 || (cursor != 0 && first >= cursor);
+            if !stale {
+                self.thread.end = rows.is_empty() || first == 0 || (cursor != 0 && first >= cursor);
+            }
             if let Some(a) = self.archive.as_ref().filter(|a| a.enabled()) {
                 let live = |m: &&Message| m.deleted == 0;
                 let newest = self.newest();
                 let from = if self.thread.end { 1 } else { first };
                 let to = match cursor {
+                    _ if stale => i64::MAX,
                     0 if !self.thread.newer => i64::MAX,
                     0 => newest,
                     c => c - 1,
@@ -1186,7 +1524,7 @@ impl Model {
                 a.load(self.thread.chat, from, to);
             }
             // TDLib may return just the cached last message on the first request.
-            if cursor == 0 && !self.thread.end && rows.len() < 20 {
+            if !stale && cursor == 0 && !self.thread.end && rows.len() < 20 {
                 send(self.page())
             }
             return;
@@ -1259,6 +1597,7 @@ impl Model {
             self.dirty = true;
             return;
         }
+        self.follow(v);
         let chat = self.thread.chat;
         if chat == 0 {
             return;
@@ -1273,6 +1612,11 @@ impl Model {
             send(json!({"@type":"closeChat","chat_id":chat}));
             return;
         }
+        self.happen(v, send)
+    }
+    // What an update changes in the chat of `self.thread`.
+    fn happen(&mut self, v: &Value, mut send: impl FnMut(Value)) {
+        let chat = self.thread.chat;
         match kind(v) {
             "updateNewMessage" if !self.thread.newer => self.insert(&v["message"], false),
             "updateMessageSendSucceeded" | "updateMessageSendFailed"
@@ -1396,6 +1740,7 @@ impl Model {
                         m.text = body(&v["new_content"]);
                         m.gift = stars::Present::parse(&v["new_content"], m.out, &self.dialogs);
                         m.poll = manage::poll(&v["new_content"]);
+                        m.link = self.shelf.link(&v["new_content"]);
                         m.attachment = if m.eligible || m.gift.is_some() {
                             Attachment::parse(&v["new_content"])
                         } else {
@@ -1424,7 +1769,11 @@ mod tests {
         let path = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
             .join("dev.rustgram.desktop");
         assert!(path.join("session.dpapi").exists());
-        let service = crate::dispatcher::Service::start(path.clone(), None);
+        let _turn = crate::telegram::TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let hub = crate::accounts::Hub::start(path.clone(), None);
+        let service = hub.service(hub.roster.borrow().active).unwrap();
         let start = Instant::now();
         let mut opened = false;
         let mut loaded = false;
@@ -1526,7 +1875,7 @@ mod tests {
                 }
             }
         }
-        service.close();
+        hub.close();
         assert!(alerts_ok, "Notification option not accepted");
         assert!(context_ok, "Target message not loaded");
         assert!(searches_ok, "Search not available");
@@ -2011,9 +2360,15 @@ mod tests {
         m.insert(&v, false);
         let heard = |m: &Model| m.thread.rows[&11].attachment.as_ref().unwrap().heard;
         assert!(!heard(&m));
-        m.event(&json!({"@type":"updateMessageContentOpened","chat_id":2,"message_id":11}), |_| {});
+        m.event(
+            &json!({"@type":"updateMessageContentOpened","chat_id":2,"message_id":11}),
+            |_| {},
+        );
         assert!(!heard(&m));
-        m.event(&json!({"@type":"updateMessageContentOpened","chat_id":1,"message_id":11}), |_| {});
+        m.event(
+            &json!({"@type":"updateMessageContentOpened","chat_id":1,"message_id":11}),
+            |_| {},
+        );
         assert!(heard(&m));
     }
     #[test]
@@ -2223,6 +2578,54 @@ mod tests {
         assert!(file(&m, 3).failed);
     }
     #[test]
+    fn a_forwarded_post_leads_to_its_channel() {
+        let mut m = model();
+        let chat = -1_000_000_000_044i64;
+        let mut post = msg(3);
+        post["forward_info"] =
+            json!({"origin":{"@type":"messageOriginChannel","chat_id":chat,"message_id":7}});
+        m.event(&json!({"@type":"updateNewMessage","message":post}), |_| {});
+        assert_eq!(m.thread.rows[&3].origin, json!({"chat":chat,"id":7}));
+        assert!(m.thread.rows[&3].origin.is_object());
+        let run = |m: &mut Model, c| {
+            let (tx, rx) = oneshot::channel();
+            let mut out = vec![];
+            m.command((c, tx), |q| out.push(q));
+            (out, rx)
+        };
+        // The channel is learnt together with the post.
+        let visit = || Command::Visit { chat, id: 7 };
+        let (sent, mut told) = run(&mut m, visit());
+        assert_eq!(
+            (&sent[0]["@type"], &sent[0]["message_id"]),
+            (&json!("getMessage"), &json!(7))
+        );
+        m.event(
+            &json!({"@type":"error","code":400,"message":"Can't access the chat","@extra":sent[0]["@extra"]}),
+            |_| {},
+        );
+        assert_eq!(told.try_recv().unwrap(), Err("closed"));
+        assert_eq!(m.thread.chat, 1);
+        m.event(
+            &json!({"@type":"updateNewChat","chat":{"id":chat,"title":"Канал","positions":[],
+                "type":{"@type":"chatTypeSupergroup","supergroup_id":44,"is_channel":true}}}),
+            |_| {},
+        );
+        // The post is gone, the channel is not.
+        for (answer, at) in [
+            (json!({"@type":"error","code":404,"message":"Not Found"}), 0),
+            (json!({"@type":"message","id":7,"chat_id":chat}), 7),
+        ] {
+            m.command((Command::Open { chat: 1 }, oneshot::channel().0), |_| {});
+            let (sent, mut told) = run(&mut m, visit());
+            let mut answer = answer;
+            answer["@extra"] = sent[0]["@extra"].clone();
+            m.event(&answer, |_| {});
+            assert_eq!(told.try_recv().unwrap(), Ok(()));
+            assert_eq!((m.thread.chat, m.thread.anchor), (chat, at));
+        }
+    }
+    #[test]
     fn a_jump_leads_to_the_end_of_the_chat() {
         let mut m = model();
         let mut sent = vec![];
@@ -2330,6 +2733,142 @@ mod tests {
         assert_eq!(visible["message_ids"], json!([12]));
     }
     #[test]
+    fn several_messages_files_and_a_later_time() {
+        let mut m = model();
+        for id in [11, 12, 13] {
+            m.insert(&msg(id), false)
+        }
+        let run = |m: &mut Model, c: Value| {
+            let (tx, rx) = oneshot::channel();
+            let mut sent = vec![];
+            m.command((from_ui(c), tx), |q| sent.push(q));
+            (sent, rx)
+        };
+        // Forwarded in the order of the chat, the words go first.
+        let (sent, mut rx) = run(
+            &mut m,
+            json!({"kind":"many","chat":1,"ids":[13,11,11],"action":{"kind":"forward","target":2,"text":"смотри","copy":true,"bare":true,"how":{"silent":true}}}),
+        );
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["input_message_content"]["text"]["text"], "смотри");
+        assert_eq!(sent[1]["message_ids"], json!([11, 13]));
+        assert_eq!(sent[1]["options"]["disable_notification"], true);
+        assert_eq!(
+            (&sent[1]["send_copy"], &sent[1]["remove_caption"]),
+            (&json!(true), &json!(true))
+        );
+        assert!(rx.try_recv().is_err());
+        m.event(
+            &json!({"@type":"messages","messages":[{"@type":"message"}],"@extra":sent[1]["@extra"]}),
+            |_| {},
+        );
+        assert_eq!(rx.try_recv().unwrap(), Ok(()));
+        // An own deletion is final, a message kept from before goes away at once.
+        m.thread.rows.get_mut(&12).unwrap().deleted = 5;
+        let (sent, _rx) = run(
+            &mut m,
+            json!({"kind":"many","chat":1,"ids":[12,13],"action":{"kind":"delete","revoke":true}}),
+        );
+        assert_eq!(sent[0]["message_ids"], json!([13]));
+        assert!(!m.thread.rows.contains_key(&12) && m.thread.own.contains_key(&13));
+        assert_eq!(sent[0]["@extra"]["action"], json!(m.thread.own[&13]));
+        // A protected chat gives nothing away.
+        m.dialogs.items.get_mut(&1).unwrap().protected = true;
+        let forward =
+            json!({"kind":"many","chat":1,"ids":[11],"action":{"kind":"forward","target":2}});
+        assert!(run(&mut m, forward).0.is_empty());
+        // Files in one post. The words of files stand under the last one.
+        for name in ["Cargo.toml", "Cargo.lock"] {
+            let upload = crate::media::Upload::of_file(name);
+            run(&mut m, json!({"kind":"back"})).0.clear();
+            m.thread.chat = 1;
+            m.media.uploads.entry(1).or_default().push(upload);
+        }
+        let tokens: Vec<_> = m.media.uploads[&1]
+            .iter()
+            .map(|u| u.info.token.clone())
+            .collect();
+        let send = json!({"kind":"send","chat":1,"text":"вот","attachments":tokens,"how":{"at":1900000000}});
+        let (sent, mut rx) = run(&mut m, send);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["@type"], "sendMessageAlbum");
+        let parts = list(&sent[0]["input_message_contents"]);
+        assert_eq!(
+            (
+                parts[0]["caption"].is_null(),
+                string(&parts[1]["caption"]["text"])
+            ),
+            (true, "вот")
+        );
+        assert_eq!(
+            sent[0]["options"]["scheduling_state"]["send_date"],
+            1900000000
+        );
+        let mut waits = msg(31);
+        waits["scheduling_state"] =
+            json!({"@type":"messageSchedulingStateSendAtDate","send_date":1900000000});
+        m.event(
+            &json!({"@type":"messages","messages":[waits.clone()],"@extra":sent[0]["@extra"]}),
+            |_| {},
+        );
+        // It is not a message of the chat yet.
+        assert_eq!(rx.try_recv().unwrap(), Ok(()));
+        assert!(!m.thread.rows.contains_key(&31));
+        let Some(Query::Ready(list)) =
+            m.waiting(1, &json!({"@type":"messages","messages":[waits]}))
+        else {
+            panic!()
+        };
+        assert_eq!(list[0]["at"], 1900000000);
+        assert_eq!(list[0]["message"]["id"], 31);
+        let (sent, _rx) = run(
+            &mut m,
+            json!({"kind":"planned","chat":1,"id":31,"action":{"kind":"now"}}),
+        );
+        assert_eq!(sent[0]["@type"], "editMessageSchedulingState");
+        assert!(sent[0]["scheduling_state"].is_null());
+        // Each file apart: three requests and one answer after the last.
+        let tokens: Vec<_> = m.media.uploads[&1]
+            .iter()
+            .map(|u| u.info.token.clone())
+            .collect();
+        let (sent, mut rx) = run(
+            &mut m,
+            json!({"kind":"send","chat":1,"text":"","attachments":tokens,"apart":true}),
+        );
+        assert_eq!(sent.len(), 2);
+        let mut done = msg(41);
+        done["@extra"] = sent[0]["@extra"].clone();
+        m.event(&done, |_| {});
+        assert!(rx.try_recv().is_err());
+        m.event(&done, |_| {});
+        assert_eq!(rx.try_recv().unwrap(), Ok(()));
+        // The unfinished words are kept for the other devices, empty ones are removed.
+        let (sent, _rx) = run(
+            &mut m,
+            json!({"kind":"draft","chat":1,"text":"потом","entities":[],"answer":11}),
+        );
+        assert_eq!(sent[0]["draft_message"]["content"]["text"]["text"], "потом");
+        assert_eq!(sent[0]["draft_message"]["reply_to"]["message_id"], 11);
+        m.event(
+            &json!({"@type":"updateChatDraftMessage","chat_id":1,"draft_message":sent[0]["draft_message"],"positions":[]}),
+            |_| {},
+        );
+        let seen = serde_json::to_value(&m.dialogs.items[&1]).unwrap();
+        assert_eq!(
+            (
+                string(&seen["draft"]["text"]),
+                num(&seen["draft"]["answer"])
+            ),
+            ("потом", 11)
+        );
+        let (sent, _rx) = run(
+            &mut m,
+            json!({"kind":"draft","chat":1,"text":" ","entities":[]}),
+        );
+        assert!(sent[0]["draft_message"].is_null());
+    }
+    #[test]
     fn rejected_send() {
         let mut m = model();
         let (tx, mut rx) = oneshot::channel();
@@ -2341,7 +2880,12 @@ mod tests {
                     chat: 1,
                     text: "test".into(),
                     answer: None,
-                    attachment: None,
+                    quote: None,
+                    attachments: vec![],
+                    raw: false,
+                    apart: false,
+                    plain: false,
+                    how: Default::default(),
                 },
                 tx,
             ),
@@ -2358,7 +2902,12 @@ mod tests {
                         chat: 1,
                         text,
                         answer: None,
-                        attachment: None,
+                        quote: None,
+                        attachments: vec![],
+                        raw: false,
+                        apart: false,
+                        plain: false,
+                        how: Default::default(),
                     },
                     oneshot::channel().0,
                 ),
@@ -2379,13 +2928,22 @@ mod tests {
             chat: 1,
             text: "response".into(),
             answer: Some(id),
-            attachment: None,
+            quote: None,
+            attachments: vec![],
+            raw: false,
+            apart: false,
+            plain: false,
+            how: Default::default(),
         };
         m.command((answer(7), oneshot::channel().0), |v| q = v);
         assert_eq!(q["reply_to"]["message_id"], 7);
         assert_eq!(q["reply_to"]["@type"], "inputMessageReplyToMessage");
-        m.command((answer(8), oneshot::channel().0), |_| {
-            panic!("unknown message")
+        // An old message may be not loaded, but one that is gone cannot be answered.
+        m.command((answer(6), oneshot::channel().0), |v| q = v);
+        assert_eq!(q["reply_to"]["message_id"], 6);
+        m.thread.rows.get_mut(&7).unwrap().deleted = 1;
+        m.command((answer(7), oneshot::channel().0), |_| {
+            panic!("deleted message")
         });
     }
     #[test]
@@ -2400,7 +2958,12 @@ mod tests {
                     chat: 1,
                     text: "Привет".into(),
                     answer: None,
-                    attachment: None,
+                    quote: None,
+                    attachments: vec![],
+                    raw: false,
+                    apart: false,
+                    plain: false,
+                    how: Default::default(),
                 },
                 tx,
             ),
@@ -2424,7 +2987,12 @@ mod tests {
                     chat: 2,
                     text: "x".into(),
                     answer: None,
-                    attachment: None,
+                    quote: None,
+                    attachments: vec![],
+                    raw: false,
+                    apart: false,
+                    plain: false,
+                    how: Default::default(),
                 },
                 oneshot::channel().0,
             ),

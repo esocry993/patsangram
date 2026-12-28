@@ -1,7 +1,8 @@
 import type { Paint } from "./Backdrop"
 import type { Entity } from "./format"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useEffect, useState } from "react"
+import { group, type Row } from "./rows"
 import type { Presence } from "./when"
 
 export interface Dialog {
@@ -22,8 +23,13 @@ export interface Dialog {
   avatar: number
   id: number
   title: string
+  // Only of channels: the colour of the name and the symbol on replies and links.
+  tone?: number
+  sign?: string
   date: number
   preview: string
+  // Who has written it, only in groups.
+  by?: string
   unread: number
   pinned: boolean
   channel: boolean
@@ -34,6 +40,40 @@ export interface Dialog {
   // The message with a tiny picture, 0 without it.
   thumb: number
   archived: boolean
+  // Known only from a folder so far.
+  apart?: boolean
+  // Messages wait there for their time.
+  scheduled?: boolean
+  // Unread messages that name the user, and new reactions to own ones.
+  mentions?: number
+  hearts?: number
+  // The unfinished message that all devices share.
+  draft?: { text: string; entities: Entity[]; answer: number; date: number }
+}
+// What stands behind a link of a message. See links.rs.
+export type Link = {
+  url: string
+  site: string
+  title: string
+  text: string
+  large: boolean
+  above: boolean
+  video: boolean
+  duration: number
+  photo: import("./Media").Attachment | null
+}
+// How a message goes out. -1 means when the other side comes online.
+export type How = { silent?: boolean; at?: number }
+export type Quote = { text: string; entities: Entity[]; position: number }
+export type Folder = {
+  id: number
+  name: { text: string; entities: Entity[] }
+  icon: string
+  unread: number
+  loud: boolean
+  more: boolean
+  chats: number[]
+  pinned: number[]
 }
 export type Action =
   | { kind: "edit"; text: string; entities: Entity[] }
@@ -72,6 +112,9 @@ export interface Message {
   call: Past | null
   gift: Present | null
   poll: Poll | null
+  link?: Link
+  // The part of the other message that is answered.
+  quote?: string
   // What a bot offers to press under its message.
   buttons?: Button[][]
   text: string
@@ -81,6 +124,8 @@ export interface Message {
   sponsor: string | null
   from: number
   forward: string
+  // Where it was written. Nothing for a person who hides behind a name.
+  origin?: { chat: number; id: number } | { user: number }
   album: string
   service: boolean
   deleted: number
@@ -131,7 +176,9 @@ export type Wall = {
   inverted: boolean
 }
 export type DialogAction =
-  | { kind: "pin" | "read" | "archive"; on: boolean }
+  | { kind: "read" | "archive"; on: boolean }
+  // In a folder a chat is pinned apart from the main list.
+  | { kind: "pin"; on: boolean; folder?: number }
   | { kind: "mute"; seconds: number }
   | { kind: "clear" | "delete"; revoke: boolean }
   | { kind: "leave" | "join" }
@@ -144,7 +191,16 @@ export type Account =
   | { kind: "status"; emoji: string | null }
   | { kind: "birthday"; day: number; month: number; year: number }
 
+// Who has stories now.
+export type Strip = {
+  id: number
+  title: string
+  avatar: number
+  count: number
+  fresh: number
+}
 export interface Inbox {
+  strips?: Strip[]
   wall: Wall | null
   call: Call | null
   stars: number
@@ -158,6 +214,7 @@ export interface Inbox {
   anchor: number
   revision: number
   dialogs: Dialog[]
+  folders: Folder[]
   active: number
   loading: boolean
   more: boolean
@@ -243,7 +300,9 @@ type Command =
   | { kind: "dialog"; chat: number; action: DialogAction }
   | { kind: "press"; chat: number; row: number; column: number }
   | { kind: "unkey"; chat: number }
+  | { kind: "folder"; id: number }
   | { kind: "song"; key: string; on: boolean }
+  | { kind: "storyReply"; chat: number; id: number; text: string }
   | {
       kind: "contact"
       user: number
@@ -275,6 +334,8 @@ type Command =
       kind: "wall"
       chat: number
       image: string | null
+      // The background of a theme instead of a picture, only in channels and big groups.
+      theme?: string
       blur: boolean
       dim: number
       both: boolean
@@ -299,6 +360,8 @@ type Command =
   | { kind: "cancel"; key: string }
   | { kind: "pack"; id: string; on: boolean }
   | { kind: "favorite"; file: number; on: boolean }
+  | { kind: "gif"; chat: number; key: string; answer?: number }
+  | { kind: "saveGif"; key: string; on: boolean }
   | { kind: "more" | "back" | "stowed" }
   // One of the methods listed in manage.rs.
   | { kind: "set"; name: string; args: object }
@@ -314,19 +377,64 @@ type Command =
       keep: boolean
     }
   | { kind: "poll"; chat: number; poll: NewPoll }
-  | { kind: "visit"; chat: number }
+  // Also a chat that is not in the list, at one of its messages.
+  | { kind: "visit"; chat: number; id?: number }
   | { kind: "chat"; user: number }
   | { kind: "terminate"; session: string }
-  | { kind: "open" | "older" | "newer"; chat: number }
+  | { kind: "open" | "older" | "newer" | "warm"; chat: number }
   | {
       kind: "send"
       entities: Entity[]
       chat: number
       text: string
       answer?: number
-      attachment?: string
+      quote?: Quote
+      // Staged files in their order.
+      attachments?: string[]
+      // Without compression; every file in its own message; without a link preview.
+      raw?: boolean
+      apart?: boolean
+      plain?: boolean
+      how?: How
     }
-  | { kind: "discard"; chat: number }
+  | {
+      kind: "many"
+      chat: number
+      ids: number[]
+      action:
+        | { kind: "delete"; revoke: boolean }
+        | {
+            kind: "forward"
+            target: number
+            text?: string
+            copy?: boolean
+            bare?: boolean
+            how?: How
+          }
+    }
+  // A message that waits for its time.
+  | {
+      kind: "planned"
+      chat: number
+      id: number
+      action: { kind: "now" | "delete" } | { kind: "at"; at: number }
+    }
+  | {
+      kind: "draft"
+      chat: number
+      text: string
+      entities: Entity[]
+      answer?: number
+    }
+  | {
+      kind: "create"
+      title: string
+      about: string
+      channel: boolean
+      users: number[]
+    }
+  | { kind: "join"; link: string }
+  | { kind: "discard"; chat: number; token?: string }
   | { kind: "seen"; chat: number; ids: number[] }
   | { kind: "sponsor"; chat: number; id: number }
 
@@ -340,6 +448,7 @@ export const set = (name: string, args: object) =>
 const reasons: Record<string, string> = {
   limit: "Telegram просит подождать. Попробуйте позже.",
   premium: "Для этого нужен Telegram Premium.",
+  boosts: "Не хватает бустов: нужен уровень выше.",
   privacy: "Не разрешено настройками приватности этого человека.",
   occupied: "Это имя уже занято.",
   name: "Такое имя не подходит.",
@@ -347,6 +456,8 @@ const reasons: Record<string, string> = {
   sold: "Этот подарок уже раскупили.",
   price: "Цена выросла, подарок не куплен. Список обновлён.",
   invalid: "Действие сейчас недоступно.",
+  closed: "Этот канал закрыт, его видят только участники.",
+  requested: "Заявка отправлена. Администраторы её рассмотрят.",
 }
 export const explain = (e: unknown) =>
   reasons[String(e)] ?? "Telegram не подтвердил действие. Проверьте соединение."
@@ -375,56 +486,70 @@ export function keep<T extends { id: number }>(old: T[], next: T[]): T[] {
     : list
 }
 
-export type View = Inbox & { first: number }
+// Photos of one post are one row.
+export type View = Inbox & { first: number; rows: Row[] }
 // The list grows upwards, so its first index has to move back with every older page.
 export function merge(old: View | null, next: Inbox): View {
-  const { messages } = next
+  const here = old?.active === next.active
+  const messages = here ? keep(old!.messages, next.messages) : next.messages
+  const rows =
+    here && messages === old!.messages
+      ? old!.rows
+      : group(messages, here ? old!.rows : [])
   let first = 1_000_000
   if (
     old?.active === next.active &&
     old.anchor === next.anchor &&
     old.messages.length
   ) {
-    const added = messages.findIndex((m) => m.id === old.messages[0].id)
+    const top = old.messages[0].id
+    const added = rows.findIndex((r) => r.some((m) => m.id === top))
     first = old.first - Math.max(0, added)
   }
-  if (!old) return { ...next, first }
+  if (!old) return { ...next, first, rows }
   return {
     ...next,
     first,
     dialogs: keep(old.dialogs, next.dialogs),
     current: same(old.current, next.current) ? old.current : next.current,
-    messages: keep(old.messages, messages),
+    messages,
+    rows,
+    folders: same(old.folders, next.folders) ? old.folders : next.folders,
+    strips: same(old.strips, next.strips) ? old.strips : next.strips,
     ads: keep(old.ads, next.ads),
     pins: keep(old.pins, next.pins),
   }
 }
-export function useInbox() {
+export function useInbox(report = (_failed: string) => {}) {
   const [data, setData] = useState<View | null>(null)
   const [error, setError] = useState("")
+  const [ticket, setTicket] = useState<number>()
+  const disconnected = () =>
+    setError("Связь с приложением прервана. Перезапустите программу.")
   useEffect(() => {
-    let live = true
-    async function observe() {
-      let after: number | null = null
-      while (live) {
-        const next: Inbox = await invoke("inbox", { after })
-        if (!live) return
-        after = next.revision
-        setData((old) => merge(old, next))
-      }
+    const reader = invoke<number>("watch", { peek: false })
+    reader.then(setTicket).catch(disconnected)
+    return () => {
+      void reader.then((ticket) => invoke("unveil", { ticket })).catch(() => {})
     }
-    observe().catch(() => {
-      if (live)
-        setError("Связь с приложением прервана. Перезапустите программу.")
-    })
+  }, [])
+  // Poll after the previous snapshot is on screen. This also acknowledges when
+  // the last protected chat has been replaced.
+  useEffect(() => {
+    if (ticket === undefined) return
+    let live = true
+    invoke<Inbox>("inbox", { after: data?.revision ?? null, ticket })
+      .then((next) => {
+        if (live) setData((old) => merge(old, next))
+      })
+      .catch(() => live && disconnected())
     return () => {
       live = false
     }
-  }, [])
+  }, [ticket, data?.revision])
   function act(action: Command) {
-    setError("")
     command(action).catch(() =>
-      setError("Не удалось выполнить действие. Повторите попытку."),
+      report("Не удалось выполнить действие. Повторите попытку."),
     )
   }
   return { data, error, act }
@@ -469,8 +594,10 @@ export function useReadReceipts(chat: number) {
     )
     const root = document.getElementById("timeline")!
     function visit(node: Node, add: boolean) {
-      if (!(node instanceof HTMLElement)) return
+      // The chat before may lie over this one for a moment: its messages are not seen here.
+      if (!(node instanceof HTMLElement) || node.closest(".cover")) return
       const handle = (el: HTMLElement) => {
+        if (el.closest(".cover")) return
         if (add) observer.observe(el)
         else {
           observer.unobserve(el)

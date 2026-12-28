@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ru</string>
 	<key>CFBundleDisplayName</key>
-	<string>Поцанграм</string>
+	<string>Поцанграмм</string>
 	<key>CFBundleName</key>
 	<string>Patsangram</string>
 	<key>CFBundleExecutable</key>
@@ -49,6 +49,8 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>UIStatusBarStyle</key>
 	<string>UIStatusBarStyleLightContent</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
@@ -65,7 +67,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSCameraUsageDescription</key>
-	<string>Для кружков, видеозвонков и съёмки фото, которые вы отправляете.</string>
+	<string>Для кружков, видеозвонков, съёмки фото и входа на компьютере по QR-коду.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Для голосовых сообщений, кружков и звонков.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

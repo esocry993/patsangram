@@ -3019,9 +3019,10 @@ dependencies = [
 
 [[package]]
 name = "rustgram"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "chacha20poly1305",
  "getrandom 0.3.4",
  "imagesize",

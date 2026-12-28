@@ -1,8 +1,8 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useEffect, useRef, useState } from "react"
 import type { Dialog } from "./inbox"
 import { Icon } from "./icons"
-import { beside } from "./Picker"
+import { beside, CloseButton, useWindow, wayOf } from "./Picker"
 
 interface Entry {
   chat: number
@@ -53,11 +53,8 @@ export function Archive({
   const [more, setMore] = useState(false)
   const [refresh, setRefresh] = useState(0)
   const version = useRef(0)
-  useEffect(() => {
-    const el = modal.current!
-    el.showModal()
-    return () => el.close()
-  }, [])
+  const way = wayOf("records-box")
+  useWindow(modal, way, close)
   async function load(before?: number) {
     const seq = ++version.current
     setBusy(true)
@@ -116,7 +113,7 @@ export function Archive({
   }
   return (
     <dialog
-      className="sheet box records-box"
+      className={"sheet box records-box" + (way ? " from-side" : "")}
       ref={modal}
       onCancel={close}
       aria-label="Удалённые сообщения"
@@ -126,9 +123,7 @@ export function Archive({
         <strong>
           {scope.item ? "Версии сообщения" : "Удалённые сообщения"}
         </strong>
-        <button className="flat" onClick={close} aria-label="Закрыть">
-          <Icon name="close" size={20} />
-        </button>
+        <CloseButton way={way} close={close} />
       </header>
       <div className="archive-top">
         {scope.item ? (

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { onLeave } from "./ipc"
 import { Avatar } from "./Avatar"
 import { Contacts, type Person } from "./Contacts"
 import { Art } from "./Gifts"
@@ -8,6 +9,7 @@ import { Icon } from "./icons"
 import { phone } from "./phone"
 import { Sheet } from "./Picker"
 import { StarIcon } from "./Shapes"
+import { Star3D } from "./Star3D"
 import { TopUp } from "./Stars"
 import { useNear, type Sticker } from "./Stickers"
 import { moment, plural } from "./when"
@@ -86,6 +88,7 @@ const told = (n: number) =>
   Math.abs(n).toLocaleString("ru", { maximumFractionDigits: 2 })
 // Shown at once the next time, until Telegram answers.
 const known = new Map<Way, Page>()
+onLeave(() => known.clear())
 
 // The stars of the account: the balance, where they came from and where they went.
 export function StarsHome({
@@ -157,7 +160,7 @@ export function StarsHome({
     >
       <div className="stars-hero">
         <i aria-hidden>
-          <StarIcon size={104} />
+          <Star3D />
           {sparks.map(([x, y, size], i) => (
             <svg
               key={i}
@@ -278,18 +281,12 @@ export function StarsHome({
 }
 // Where the sparks around the star stop, and how large they are.
 const sparks = [
-  [-104, -26, 13],
-  [-84, 22, 10],
-  [-66, -44, 11],
-  [-58, 46, 14],
-  [-118, 8, 8],
-  [-40, -58, 8],
-  [62, -48, 12],
-  [84, -18, 15],
-  [72, 34, 10],
-  [106, 14, 11],
-  [116, -36, 8],
-  [40, 56, 8],
-  [94, 48, 13],
-  [-92, 52, 8],
+  [-104, -22, 12],
+  [-84, 34, 10],
+  [-74, -46, 9],
+  [-120, 12, 7],
+  [76, -46, 10],
+  [102, -12, 13],
+  [82, 38, 11],
+  [122, 26, 7],
 ]

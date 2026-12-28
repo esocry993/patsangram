@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { command, explain, type Dialog, type Wall } from "./inbox"
 import { source } from "./Media"
 import { Sheet } from "./Picker"
 import { choosePicture, shrink } from "./PicturePick"
-import { unzip } from "./StickerArt"
+import { unzip } from "./tgs"
 
 export function fill({ colors, angle }: Pick<Wall, "colors" | "angle">) {
   if (colors.length < 2) return colors[0] ?? "var(--chat)"

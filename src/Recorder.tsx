@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { encode, repack, waveform } from "./opus"
 import { Icon } from "./icons"
 import { base64 } from "./native"
+import { phone, tap } from "./phone"
 import type { Point } from "./Picker"
 import { LiveWave, Recorded } from "./LiveWave"
 import { stop } from "./player"
@@ -109,6 +110,15 @@ async function round(canvas: HTMLCanvasElement): Promise<Take> {
 }
 
 const AWAY = 90
+// On the phone the button that is held leaves the page at once. Its touches still come to it,
+// and only to it, so they are listened to there and handed on.
+const grip: {
+  move?: (left: number, up: number) => void
+  end?: () => void
+  cancel?: () => void
+  ended?: boolean
+} = {}
+const LOCK = 84
 // Takes the place of the text field while something is being recorded.
 export function Recorder({
   mode,
@@ -223,7 +233,26 @@ export function Recorder({
   )
   // While the button is held: left to cancel, up to go on without hands.
   useEffect(() => {
-    if (!hands || !held) return
+    if (!hands || !held || !phone) return
+    if (grip.ended) return void latest.current(!confirm)
+    grip.move = (left, up) => {
+      const side = left > up
+      box.current?.style.setProperty("--left", String(side ? left : 0))
+      box.current?.style.setProperty("--up", String(side ? 0 : up))
+      if (left > AWAY + 20) {
+        tap()
+        cancel()
+      } else if (!side && up > LOCK) {
+        tap()
+        setHands(false)
+      }
+    }
+    grip.end = () => void latest.current(!confirm)
+    grip.cancel = cancel
+    return () => void (grip.move = grip.end = grip.cancel = undefined)
+  }, [hands])
+  useEffect(() => {
+    if (!hands || !held || phone) return
     const move = (e: PointerEvent) => {
       const left = held.x - e.clientX
       if (left > AWAY) cancel()
@@ -273,10 +302,31 @@ export function Recorder({
       <Icon name="stop" />
     </button>
   )
-  const hint = (
+  const hint = phone ? (
+    <p className="hold-hint">
+      <Icon name="left" size={16} />
+      Влево — отмена
+    </p>
+  ) : (
     <p className="hold-hint" style={{ opacity: 1 - away / AWAY }}>
       ← отмена · ↑ без рук
     </p>
+  )
+  // It grows under the finger, breathes with the voice and goes where the finger goes.
+  const mic = phone && hands && (
+    <span className="mic" aria-hidden>
+      <span className="mic-lock">
+        <Icon name="lock" size={20} />
+        <Icon name="chevron" size={18} />
+      </span>
+      <span className="mic-move">
+        <i />
+        <i />
+        <b>
+          <Icon name={mode === "round" ? "round" : "mic"} size={34} />
+        </b>
+      </span>
+    </span>
   )
   // The same places as in the message line: what drops it on the left, the field, and the
   // button that sends on the right.
@@ -288,7 +338,7 @@ export function Recorder({
         data-live={active || undefined}
         data-hands={hands || undefined}
       >
-        {drop}
+        {!mic && drop}
         <div className="line-pill">
           {context}
           <div className="line-field">
@@ -313,14 +363,14 @@ export function Recorder({
             )}
           </div>
         </div>
-        {go}
+        {mic || go}
       </div>
     )
   const around = 2 * Math.PI * 48.5
   return (
     <div className="line-pill">
       {context}
-      <div className="recorder">
+      <div className="recorder" ref={box} data-hands={hands || undefined}>
         <div className="round-stage">
           <div className="round-frame">
             {preview ? (
@@ -338,7 +388,7 @@ export function Recorder({
             </svg>
           </div>
         </div>
-        {drop}
+        {!mic && drop}
         {error ? (
           <p role="alert">{error}</p>
         ) : preview ? (
@@ -358,7 +408,7 @@ export function Recorder({
         ) : (
           <p>{status}</p>
         )}
-        {go}
+        {mic || go}
       </div>
     </div>
   )
@@ -379,8 +429,61 @@ export function RecordButton({
   const timer = useRef(0)
   const pressed = useRef(false)
   useEffect(() => () => clearTimeout(timer.current), [])
+  const own = useRef<HTMLButtonElement>(null)
+  const now = useRef({ change, start })
+  now.current = { change, start }
+  useEffect(() => {
+    const node = own.current
+    if (!phone || !node) return
+    let from: Point | undefined
+    let held = false
+    node.addEventListener(
+      "touchstart",
+      (e) => {
+        if (node.disabled || e.touches.length > 1) return
+        const at = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+        from = at
+        held = false
+        grip.ended = false
+        timer.current = window.setTimeout(() => {
+          held = true
+          tap()
+          now.current.start(at)
+        }, 220)
+      },
+      { passive: true },
+    )
+    node.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!from) return
+        if (e.cancelable) e.preventDefault()
+        const { clientX, clientY } = e.touches[0]
+        if (held)
+          grip.move?.(
+            Math.max(0, from.x - clientX),
+            Math.max(0, from.y - clientY),
+          )
+      },
+      { passive: false },
+    )
+    const over = (e: TouchEvent) => {
+      if (!from) return
+      clearTimeout(timer.current)
+      from = undefined
+      if (e.cancelable) e.preventDefault()
+      if (!held) return e.type === "touchend" ? now.current.change() : undefined
+      grip.ended = true
+      if (e.type === "touchend") grip.end?.()
+      else grip.cancel?.()
+    }
+    node.addEventListener("touchend", over)
+    node.addEventListener("touchcancel", over)
+  }, [])
   return (
     <button
+      ref={own}
+      data-own={phone || undefined}
       type="button"
       className="flat round"
       disabled={disabled}
@@ -392,7 +495,7 @@ export function RecordButton({
         (round ? "голосовое." : "кружок.")
       }
       onPointerDown={(e) => {
-        if (e.button) return
+        if (e.button || phone) return
         const at = { x: e.clientX, y: e.clientY }
         pressed.current = true
         timer.current = window.setTimeout(() => {

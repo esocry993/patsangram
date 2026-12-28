@@ -1,11 +1,11 @@
 import { whenNear } from "./near"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { command, explain } from "./inbox"
-import { saveAs, source, type Attachment } from "./Media"
+import { Deck } from "./Deck"
+import { saveAs, soundOf, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { quietly } from "./native"
 import type { Point } from "./Picker"
-import { Track } from "./player"
 import { fetchFile } from "./Shared"
 
 type Page = { items: Attachment[]; total: number; next: number }
@@ -34,7 +34,13 @@ export function Songs({
         if (!alive.current) return
         setItems((old) => {
           const have = new Set(old.map((a) => a.key))
-          return old.concat(p.items.filter((a) => !have.has(a.key)))
+          const next = old.slice()
+          for (const a of p.items) {
+            if (have.has(a.key)) continue
+            have.add(a.key)
+            next.push(a)
+          }
+          return next
         })
         setNext(p.next < p.total ? p.next : 0)
         setState("ready")
@@ -53,19 +59,10 @@ export function Songs({
     return whenNear(end.current!, 400, () => more(next))
   }, [state, next])
   return (
-    <div className="shared songs">
-      {items.map((a) => (
-        <div
-          key={a.key}
-          className="line voice-line"
-          onContextMenu={(e) => {
-            e.preventDefault()
-            setMenu({ at: { x: e.clientX, y: e.clientY }, file: a })
-          }}
-        >
-          <Song file={a} />
-        </div>
-      ))}
+    <Deck
+      list={useMemo(() => items.map((a) => soundOf(a)), [items])}
+      context={(i, at) => setMenu({ at, file: items[i] })}
+    >
       <div ref={end} />
       {state === "loading" ? (
         <p>Загрузка…</p>
@@ -107,35 +104,6 @@ export function Songs({
           ]}
         />
       )}
-    </div>
-  )
-}
-
-export function Song({ file: a }: { file: Attachment }) {
-  const [ready, setReady] = useState(a.ready)
-  const [busy, setBusy] = useState(false)
-  return (
-    <Track
-      id={a.key}
-      src={source(a.key)}
-      duration={a.duration}
-      busy={busy ? 30 : undefined}
-      start={
-        ready
-          ? undefined
-          : () => {
-              setBusy(true)
-              fetchFile(a.key)
-                .then(() => setReady(true))
-                .catch(() => {})
-                .finally(() => setBusy(false))
-            }
-      }
-      stop={() => void command({ kind: "cancel", key: a.key }).catch(() => {})}
-      name={a.name}
-      song={a.song}
-      mini={a.mini}
-      bytes={a.size}
-    />
+    </Deck>
   )
 }

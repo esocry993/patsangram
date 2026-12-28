@@ -36,7 +36,7 @@ writeFileSync(
           iconURL: raw + "/icon.png",
           tintColor: "#2F6EA5",
           category: "social",
-          screenshots: ["chat", "list", "photo"].map((name) => `${raw}/iphone-${name}.png`),
+          screenshots: ["chat", "list", "menu", "photo"].map((name) => `${raw}/iphone-${name}.png`),
           versions: [
             {
               version,

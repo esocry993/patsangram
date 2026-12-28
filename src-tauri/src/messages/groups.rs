@@ -1,0 +1,265 @@
+use super::*;
+
+// Who is in a group or a channel, what they may do and what was done lately.
+const LISTS: &[&str] = &["Recent", "Administrators", "Banned", "Restricted", "Bots"];
+
+impl Model {
+    pub(super) fn crowd_query(&self, request: Inspect) -> Option<Query> {
+        match request {
+            Inspect::Members {
+                chat,
+                list,
+                query,
+                offset,
+            } if LISTS.contains(&list.as_str())
+                && query.len() <= 256
+                && (0..=10_000).contains(&offset) =>
+            {
+                let d = self.dialogs.items.get(&chat)?;
+                let small = chat > -1_000_000_000_000;
+                let q = if small {
+                    json!({"@type":"getBasicGroupFullInfo","basic_group_id":d.peer})
+                } else {
+                    let list = if list == "Recent" && !query.is_empty() {
+                        "Search"
+                    } else {
+                        &list
+                    };
+                    json!({"@type":"getSupergroupMembers","supergroup_id":d.peer,"offset":offset,"limit":100,
+                        "filter":{"@type":format!("supergroupMembersFilter{list}"),"query":query}})
+                };
+                Some(Query::Ask(q, Step::Crowd(list, query)))
+            }
+            Inspect::Events { chat, from } if self.dialogs.items.contains_key(&chat) => {
+                Some(Query::Ask(
+                    json!({"@type":"getChatEventLog","chat_id":chat,"query":"","from_event_id":from.parse::<i64>().ok()?.to_string(),"limit":50}),
+                    Step::Events,
+                ))
+            }
+            _ => None,
+        }
+    }
+    fn member(&self, m: &Value) -> Option<Value> {
+        let from = &m["member_id"];
+        let id = num(&from["user_id"]) + num(&from["chat_id"]);
+        let mut p = self.names(&[id])[0].clone();
+        if !p.is_object() {
+            return None;
+        }
+        let s = &m["status"];
+        let by = num(&m["inviter_user_id"]);
+        p["role"] = match kind(s) {
+            "chatMemberStatusCreator" => "owner",
+            "chatMemberStatusAdministrator" => "admin",
+            "chatMemberStatusRestricted" => "restricted",
+            "chatMemberStatusBanned" => "banned",
+            _ => "member",
+        }
+        .into();
+        p["tag"] = m["tag"].clone();
+        p["since"] = m["joined_chat_date"].clone();
+        p["by"] = self.dialogs.name(&json!({ "user_id": by })).into();
+        p["editable"] = s["can_be_edited"].clone();
+        p["rights"] = s["rights"].clone();
+        p["permissions"] = s["permissions"].clone();
+        p["until"] = (num(&s["restricted_until_date"]).max(num(&s["banned_until_date"]))).into();
+        Some(p)
+    }
+    pub(super) fn crowd_result(&self, step: Step, v: &Value) -> Option<Query> {
+        let value = match step {
+            Step::Crowd(list_name, query) => {
+                let word = query.to_lowercase();
+                let small = kind(v) == "basicGroupFullInfo";
+                if !small && kind(v) != "chatMembers" {
+                    return None;
+                }
+                let rows: Vec<Value> = list(&v["members"])
+                    .iter()
+                    .filter_map(|m| self.member(m))
+                    // Telegram gives the whole of a small group at once.
+                    .filter(|p| {
+                        let role = string(&p["role"]);
+                        !small
+                            || string(&p["title"]).to_lowercase().contains(&word)
+                                && match list_name.as_str() {
+                                    "Administrators" => matches!(role, "owner" | "admin"),
+                                    "Recent" => true,
+                                    _ => false,
+                                }
+                    })
+                    .collect();
+                let total = if small {
+                    rows.len() as i64
+                } else {
+                    num(&v["total_count"])
+                };
+                json!({"total":total,"rows":rows})
+            }
+            Step::Events if kind(v) == "chatEvents" => list(&v["events"])
+                .iter()
+                .map(|e| {
+                    let (what, text) = self.happened(&e["action"]);
+                    let from = &e["member_id"];
+                    json!({"id":e["id"],"date":e["date"],"who":self.dialogs.name(from),"from":num(&from["user_id"]) + num(&from["chat_id"]),
+                        "what":what,"text":text})
+                })
+                .collect(),
+            _ => return None,
+        };
+        Some(Query::Ready(value))
+    }
+    // An entry of the log in words, and the message or the name it is about.
+    fn happened(&self, a: &Value) -> (String, String) {
+        let user = || self.dialogs.name(&json!({"user_id":a["user_id"]}));
+        let on = |name: &str, yes: &str, no: &str| {
+            let word = if a[name] == true { yes } else { no };
+            (word.to_owned(), String::new())
+        };
+        let plain = |s: &str| (s.to_owned(), String::new());
+        match kind(a).trim_start_matches("chatEvent") {
+            "MessageDeleted" => ("Убрано сообщение".into(), body(&a["message"]["content"])),
+            "MessageEdited" => (
+                "Изменено сообщение".into(),
+                format!(
+                    "{}\n→ {}",
+                    body(&a["old_message"]["content"]),
+                    body(&a["new_message"]["content"])
+                ),
+            ),
+            "MessagePinned" => (
+                "Закреплено сообщение".into(),
+                body(&a["message"]["content"]),
+            ),
+            "MessageUnpinned" => (
+                "Откреплено сообщение".into(),
+                body(&a["message"]["content"]),
+            ),
+            "PollStopped" => ("Остановлен опрос".into(), body(&a["message"]["content"])),
+            "MemberJoined" => plain("Теперь здесь"),
+            "MemberJoinedByInviteLink" => (
+                "Теперь здесь по ссылке".into(),
+                string(&a["invite_link"]["name"]).into(),
+            ),
+            "MemberJoinedByRequest" => plain("Заявка принята"),
+            "MemberInvited" => ("Добавлен участник".into(), user()),
+            "MemberLeft" => plain("Больше не участник"),
+            "MemberPromoted" => {
+                let up = kind(&a["new_status"]) == "chatMemberStatusAdministrator";
+                let word = if up {
+                    "Права администратора"
+                } else {
+                    "Больше не администратор"
+                };
+                (word.into(), user())
+            }
+            "MemberRestricted" => {
+                let word = match kind(&a["new_status"]) {
+                    "chatMemberStatusBanned" => "Заблокирован",
+                    "chatMemberStatusRestricted" => "Ограничен",
+                    "chatMemberStatusLeft" => "Удалён из участников",
+                    _ => "Ограничения сняты",
+                };
+                (word.into(), self.dialogs.name(&a["member_id"]))
+            }
+            "TitleChanged" => ("Новое название".into(), string(&a["new_title"]).into()),
+            "DescriptionChanged" => (
+                "Новое описание".into(),
+                string(&a["new_description"]).into(),
+            ),
+            "UsernameChanged" => (
+                "Новая публичная ссылка".into(),
+                string(&a["new_username"]).into(),
+            ),
+            "PhotoChanged" => plain("Новое фото"),
+            "PermissionsChanged" => plain("Изменены разрешения участников"),
+            "SlowModeDelayChanged" => plain("Изменён медленный режим"),
+            "LinkedChatChanged" => plain("Изменена связанная группа"),
+            "AvailableReactionsChanged" => plain("Изменены доступные реакции"),
+            "InviteLinkEdited" => plain("Изменена ссылка-приглашение"),
+            "InviteLinkRevoked" => plain("Отозвана ссылка-приглашение"),
+            "InviteLinkDeleted" => plain("Убрана ссылка-приглашение"),
+            "SignMessagesToggled" => on(
+                "sign_messages",
+                "Подписи авторов включены",
+                "Подписи авторов выключены",
+            ),
+            "HasProtectedContentToggled" => on(
+                "has_protected_content",
+                "Копирование запрещено",
+                "Копирование разрешено",
+            ),
+            "IsAllHistoryAvailableToggled" => on(
+                "is_all_history_available",
+                "История видна новым участникам",
+                "История скрыта от новых участников",
+            ),
+            "InvitesToggled" => on(
+                "can_invite_users",
+                "Приглашать могут все",
+                "Приглашают администраторы",
+            ),
+            "VideoChatCreated" => plain("Начат видеочат"),
+            "VideoChatEnded" => plain("Видеочат закончен"),
+            _ => plain("Изменены настройки"),
+        }
+    }
+}
+
+#[test]
+fn members_and_what_they_did() {
+    let mut m = Model::default();
+    for (id, name) in [(5, "Аня"), (6, "Пётр")] {
+        m.dialogs.update(&json!({"@type":"updateUser","user":{"id":id,"first_name":name,"last_name":"","type":{"@type":"userTypeRegular"}}}));
+    }
+    let big = -1_000_000_000_044i64;
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":big,"title":"Клуб","type":{"@type":"chatTypeSupergroup","supergroup_id":44},"positions":[]}}));
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":-9,"title":"Дом","type":{"@type":"chatTypeBasicGroup","basic_group_id":9},"positions":[]}}));
+    let ask = |chat, list: &str, query: &str| Inspect::Members {
+        chat,
+        list: list.into(),
+        query: query.into(),
+        offset: 0,
+    };
+    let Some(Query::Ask(q, step)) = m.crowd_query(ask(big, "Recent", "ан")) else {
+        panic!()
+    };
+    assert_eq!(q["filter"]["@type"], "supergroupMembersFilterSearch");
+    let one = |id: i64, status: &str| json!({"member_id":{"@type":"messageSenderUser","user_id":id},"status":{"@type":status}});
+    let Some(Query::Ready(v)) = m.crowd_result(
+        step,
+        &json!({"@type":"chatMembers","total_count":70,"members":[one(5, "chatMemberStatusCreator")]}),
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        (&v["total"], &v["rows"][0]["role"]),
+        (&json!(70), &json!("owner"))
+    );
+    // A small group is looked through here.
+    let Some(Query::Ask(q, step)) = m.crowd_query(ask(-9, "Administrators", "")) else {
+        panic!()
+    };
+    assert_eq!(q["@type"], "getBasicGroupFullInfo");
+    let full = json!({"@type":"basicGroupFullInfo","members":[one(5, "chatMemberStatusMember"), one(6, "chatMemberStatusAdministrator")]});
+    let Some(Query::Ready(v)) = m.crowd_result(step, &full) else {
+        panic!()
+    };
+    assert_eq!(
+        (num(&v["total"]), string(&v["rows"][0]["title"])),
+        (1, "Пётр")
+    );
+    assert!(m.crowd_query(ask(big, "Everybody", "")).is_none());
+    let log = json!({"@type":"chatEvents","events":[{"id":"7","date":1,"member_id":{"user_id":5},
+        "action":{"@type":"chatEventMemberRestricted","member_id":{"user_id":6},"new_status":{"@type":"chatMemberStatusBanned"}}}]});
+    let Some(Query::Ready(v)) = m.crowd_result(Step::Events, &log) else {
+        panic!()
+    };
+    assert_eq!(
+        (
+            string(&v[0]["who"]),
+            string(&v[0]["what"]),
+            string(&v[0]["text"])
+        ),
+        ("Аня", "Заблокирован", "Пётр")
+    );
+}

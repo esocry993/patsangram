@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { createPortal } from "react-dom"
+import { invoke } from "./ipc"
 import { Forward } from "./Actions"
 import { gallery, type Shot } from "./gallery"
 import type { Upload } from "./Composer"
@@ -8,13 +9,14 @@ import { source, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { still } from "./motion"
 import { base64, copyImage, quietly } from "./native"
-import { EASE, phone, pull } from "./phone"
+import { phone } from "./phone"
 import { PhotoEditor } from "./PhotoEditor"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Ring } from "./player"
 import { change, settings } from "./settings"
 import { Thumb, type Page } from "./Shared"
+import { Slides } from "./Slides"
 import { day, time } from "./when"
 
 // One of the photos that are looked through. The number of a message, or the place in a list.
@@ -208,11 +210,17 @@ export function Viewer({
   // The next photos open the same way.
   const [full, setFull] = useState(() => settings().viewerFull)
   const [leaving, setLeaving] = useState(false)
+  // On the phone the picture goes back to where it has come from, see Slides.tsx.
+  const fresh = useRef(true)
+  const away = useRef<() => void>(undefined)
+  const [bare, setBare] = useState(false)
+  const [panel, setPanel] = useState<HTMLElement | null>(null)
   const close = () => {
     if (leaving) return
-    setLeaving(true)
     // What was not waited for is not loaded any further.
     if (file && !ready) command({ kind: "cancel", key }).catch(() => {})
+    if (away.current) return away.current()
+    setLeaving(true)
     // The window fades away and only then is closed.
     setTimeout(
       () =>
@@ -240,6 +248,8 @@ export function Viewer({
       setError("")
       setMode("look")
       setCame("")
+      last.current = undefined
+      setFound([])
       setAlbum(album)
       setAt(place(album.shots, next))
       setStart(next)
@@ -247,8 +257,12 @@ export function Viewer({
     window.addEventListener("view", show)
     return () => window.removeEventListener("view", show)
   }, [])
+  // A missing or stale handover must never uncover the previous photo.
+  useEffect(() => {
+    if (file?.key === start && !file.locked)
+      void invoke("picture_shown", { key: start }).catch(() => {})
+  }, [album, start, file?.key, file?.locked])
   const frame = useRef<HTMLElement>(null)
-  useFingers(frame, step, close)
   // The picture ends where the caption begins, however long it is.
   const foot = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -266,7 +280,10 @@ export function Viewer({
   live.current = { step, mode, small }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (mode !== "look" || document.querySelector("dialog[open]:not(.photo-layer)"))
+      if (
+        mode !== "look" ||
+        document.querySelector("dialog[open]:not(.photo-layer)")
+      )
         return
       if (e.key === "Escape") close()
       if (small) return
@@ -371,6 +388,7 @@ export function Viewer({
       className={"viewer" + (leaving ? " leaving-view" : "")}
       data-full={(full && !small) || undefined}
       data-small={small || undefined}
+      data-bare={(phone && bare) || undefined}
       data-told={shot?.caption ? "" : undefined}
       onPointerDown={(e) => {
         const on = (e.target as Element).closest(
@@ -397,14 +415,49 @@ export function Viewer({
       {mode === "edit" ? (
         <PhotoEditor
           src={src}
-          target={target?.title}
-          send={hand}
+          ready={
+            target && {
+              label: "Отправить",
+              title: `В чат «${target.title}»`,
+              run: hand,
+            }
+          }
           save={keep}
           close={() => setMode("look")}
         />
       ) : (
         <>
-          {!file || !ready ? (
+          {phone && shot ? (
+            <Slides
+              items={index < 0 ? [{ ...shot, id: at }] : items}
+              index={Math.max(0, index)}
+              quarter={quarter}
+              profile={!chat && !shot.story}
+              loaded={loaded}
+              fresh={fresh}
+              leave={away}
+              step={step}
+              done={() => done?.()}
+              bare={() => setBare((old) => !old)}
+              film={(s) => (
+                <Film
+                  key={s.file.key}
+                  src={source(s.file.key)}
+                  came=""
+                  quarter={0}
+                  loop={s.file.kind === "gif"}
+                  full={full}
+                  expand={expand}
+                  small={false}
+                  dock={dock}
+                  close={close}
+                  panel={panel}
+                  bare={bare}
+                  rest={() => setBare(true)}
+                />
+              )}
+            />
+          ) : !file || !ready ? (
             <div className="viewer-wait" onClick={close}>
               {file ? (
                 <>
@@ -417,8 +470,6 @@ export function Viewer({
                 "Загрузка…"
               )}
             </div>
-          ) : file.kind === "photo" && phone ? (
-            <Pinched key={key} src={src} came={came} quarter={quarter} />
           ) : file.kind === "photo" ? (
             <Photo
               key={key}
@@ -467,6 +518,7 @@ export function Viewer({
           >
             <Icon name="close" />
           </button>
+          {phone && <div className="viewer-panel" ref={setPanel} />}
           <footer ref={foot}>
             {!chat && !shot?.story && items.length > 1 && (
               <Strip items={items} at={index} show={(i) => step(i - index)} />
@@ -498,6 +550,15 @@ export function Viewer({
               </p>
             )}
             <div className="viewer-tools">
+              {phone && mine && !shot?.deleted && (
+                <button
+                  className="flat"
+                  aria-label="Переслать"
+                  onClick={() => setMode("forward")}
+                >
+                  <Icon name="forward" />
+                </button>
+              )}
               <button
                 className="flat"
                 title="Рисовать"
@@ -610,171 +671,6 @@ export function Viewer({
 const place = (shots: Shot[], key: string) => {
   const i = shots.findIndex((s) => s.file.key === key)
   return i < 0 ? 0 : (shots[i].id ?? i)
-}
-
-// To the sides are the other photos, up and down is the way out.
-function useFingers(
-  frame: React.RefObject<HTMLElement | null>,
-  step: (by: number) => void,
-  close: () => void,
-) {
-  const now = useRef({ step, close })
-  now.current = { step, close }
-  useEffect(() => {
-    const box = frame.current
-    if (!box || !phone) return
-    const stage = () => box.querySelector<HTMLElement>(".stage")
-    const free = (_: Touch, target: Element) =>
-      !!stage() &&
-      !box.querySelector("[data-zoomed]") &&
-      !target.closest("input")
-    const back = { duration: 220, easing: EASE }
-    const settle = (from: string) =>
-      stage()?.animate({ transform: [from, "none"] }, back)
-    const put = (value: string) => {
-      const el = stage()
-      if (el) el.style.transform = value
-    }
-    const ends = [
-      pull(box, {
-        axis: "x",
-        way: 0,
-        start: free,
-        move: (x) => put(`translateX(${x}px)`),
-        end(x, speed) {
-          put("")
-          const by = x < 0 ? 1 : -1
-          if (Math.abs(x) > 90 || Math.abs(speed) > 0.45) now.current.step(by)
-          else settle(`translateX(${x}px)`)
-        },
-      }),
-      pull(box, {
-        axis: "y",
-        way: 0,
-        start: free,
-        move(y) {
-          put(`translateY(${y}px)`)
-          box.style.backgroundColor = `rgb(0 0 0 / ${1 - Math.min(0.75, Math.abs(y) / 420)})`
-        },
-        end(y, speed) {
-          if (Math.abs(y) > 110 || Math.abs(speed) > 0.6)
-            return now.current.close()
-          put("")
-          box.style.backgroundColor = ""
-          settle(`translateY(${y}px)`)
-        },
-      }),
-    ]
-    return () => ends.forEach((end) => end())
-  }, [])
-}
-
-// Two fingers enlarge a photo, a double tap too.
-function Pinched({
-  src,
-  came,
-  quarter,
-}: {
-  src: string
-  came: string
-  quarter: number
-}) {
-  const turn = useRef(quarter)
-  turn.current = quarter
-  const stage = useRef<HTMLDivElement>(null)
-  const image = useRef<HTMLImageElement>(null)
-  useEffect(() => {
-    const box = stage.current!
-    const v = { scale: 1, x: 0, y: 0 }
-    let from = { ...v, gap: 0, at: { x: 0, y: 0 } }
-    let before = 0
-    let moved = false
-    const draw = (smooth = false) => {
-      const img = image.current!
-      const wide = Math.max(
-        0,
-        (img.offsetWidth * v.scale - box.offsetWidth) / 2,
-      )
-      const high = Math.max(
-        0,
-        (img.offsetHeight * v.scale - box.offsetHeight) / 2,
-      )
-      v.x = Math.min(wide, Math.max(-wide, v.x))
-      v.y = Math.min(high, Math.max(-high, v.y))
-      img.style.transition = smooth ? `transform 0.24s ${EASE}` : ""
-      img.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.scale}) rotate(${-90 * turn.current}deg)`
-      box.toggleAttribute("data-zoomed", v.scale > 1.01)
-    }
-    const middle = (t: TouchList) => {
-      const r = box.getBoundingClientRect()
-      const b = t[1] ?? t[0]
-      return {
-        x: (t[0].clientX + b.clientX) / 2 - r.left - r.width / 2,
-        y: (t[0].clientY + b.clientY) / 2 - r.top - r.height / 2,
-      }
-    }
-    const gap = (t: TouchList) =>
-      t[1]
-        ? Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
-        : 0
-    const down = (e: TouchEvent) => {
-      from = { ...v, gap: gap(e.touches), at: middle(e.touches) }
-      moved = e.touches.length > 1
-    }
-    const move = (e: TouchEvent) => {
-      const at = middle(e.touches)
-      if (Math.hypot(at.x - from.at.x, at.y - from.at.y) > 6) moved = true
-      if (from.gap && e.touches[1])
-        v.scale = Math.min(
-          6,
-          Math.max(1, (from.scale * gap(e.touches)) / from.gap),
-        )
-      else if (v.scale === 1) return
-      e.preventDefault()
-      const grown = v.scale / from.scale
-      v.x = at.x - (from.at.x - from.x) * grown
-      v.y = at.y - (from.at.y - from.y) * grown
-      draw()
-    }
-    const up = (e: TouchEvent) => {
-      if (e.touches.length) return down(e)
-      if (moved) return
-      const again = e.timeStamp - before < 300
-      before = again ? 0 : e.timeStamp
-      if (!again) return
-      const { x, y } = from.at
-      Object.assign(
-        v,
-        v.scale > 1
-          ? { scale: 1, x: 0, y: 0 }
-          : { scale: 2.5, x: -x * 1.5, y: -y * 1.5 },
-      )
-      draw(true)
-    }
-    box.addEventListener("touchstart", down, { passive: true })
-    box.addEventListener("touchmove", move, { passive: false })
-    box.addEventListener("touchend", up)
-    return () => {
-      box.removeEventListener("touchstart", down)
-      box.removeEventListener("touchmove", move)
-      box.removeEventListener("touchend", up)
-    }
-  }, [])
-  return (
-    <div
-      className={"stage" + came}
-      ref={stage}
-      data-turned={quarter % 2 ? "" : undefined}
-    >
-      <img
-        ref={image}
-        src={src}
-        alt="Фотография"
-        draggable={false}
-        style={{ transform: `rotate(${-90 * quarter}deg)` }}
-      />
-    </div>
-  )
 }
 
 function Photo({
@@ -896,6 +792,9 @@ function Film({
   small,
   dock,
   close,
+  panel,
+  bare,
+  rest: lull,
 }: {
   src: string
   came: string
@@ -906,6 +805,10 @@ function Film({
   small: boolean
   dock: (size?: [number, number]) => void
   close: () => void
+  // On the phone the buttons lie apart from the picture, a tap on it hides them.
+  panel?: HTMLElement | null
+  bare?: boolean
+  rest?: () => void
 }) {
   const video = useRef<HTMLVideoElement>(null)
   const [state, set] = useState({
@@ -970,6 +873,14 @@ function Film({
     const k = Math.min(400 / w, 400 / h, Math.sqrt(90000 / (w * h)))
     dock([Math.max(150, w * k), Math.max(110, h * k)])
   }
+  // While it plays, what lies over it goes away by itself.
+  const quiet = !!lull && state.playing && !bare && !menu && !loop
+  const [touched, touch] = useState(0)
+  useEffect(() => {
+    if (!quiet) return
+    const timer = setTimeout(() => lull?.(), 3200)
+    return () => clearTimeout(timer)
+  }, [quiet, touched])
   if (failed)
     return (
       <div className="viewer-wait">
@@ -979,33 +890,29 @@ function Film({
     )
   const part = (n: number) => (state.duration ? (n / state.duration) * 100 : 0)
   const loud = state.muted ? 0 : state.volume
-  return (
-    <div
-      className={"stage film" + came}
-      data-turned={quarter % 2 ? "" : undefined}
-      data-idle={(idle && state.playing && !menu) || undefined}
-      onPointerMove={wake}
-      onClick={(e) => e.target === e.currentTarget && close()}
-    >
-      <video
-        ref={video}
-        src={src}
-        autoPlay
-        loop={loop}
-        muted={loop}
-        playsInline
-        style={{ transform: `rotate(${-90 * quarter}deg)` }}
-        onClick={toggle}
-        onTimeUpdate={sync}
-        onProgress={sync}
-        onDurationChange={sync}
-        // Sound without a picture: Windows does not know how the picture is packed.
-        onLoadedMetadata={(e) => !e.currentTarget.videoWidth && setFailed(true)}
-        onPlay={sync}
-        onPause={sync}
-        onVolumeChange={sync}
-        onError={() => setFailed(true)}
-      />
+  const picture = (
+    <video
+      ref={video}
+      src={src}
+      autoPlay
+      loop={loop}
+      muted={loop}
+      playsInline
+      style={{ transform: `rotate(${-90 * quarter}deg)` }}
+      onClick={lull ? undefined : toggle}
+      onTimeUpdate={sync}
+      onProgress={sync}
+      onDurationChange={sync}
+      // Sound without a picture: Windows does not know how the picture is packed.
+      onLoadedMetadata={(e) => !e.currentTarget.videoWidth && setFailed(true)}
+      onPlay={sync}
+      onPause={sync}
+      onVolumeChange={sync}
+      onError={() => setFailed(true)}
+    />
+  )
+  const tools = (
+    <>
       {small ? (
         <div className="corner">
           <button
@@ -1142,6 +1049,30 @@ function Film({
           }))}
         />
       )}
+    </>
+  )
+  if (lull)
+    return (
+      <>
+        {picture}
+        {panel &&
+          !loop &&
+          createPortal(
+            <div onPointerDown={() => touch((n) => n + 1)}>{tools}</div>,
+            panel,
+          )}
+      </>
+    )
+  return (
+    <div
+      className={"stage film" + came}
+      data-turned={quarter % 2 ? "" : undefined}
+      data-idle={(idle && state.playing && !menu) || undefined}
+      onPointerMove={wake}
+      onClick={(e) => e.target === e.currentTarget && close()}
+    >
+      {picture}
+      {tools}
     </div>
   )
 }

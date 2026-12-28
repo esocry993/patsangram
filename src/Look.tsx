@@ -1,19 +1,20 @@
 import { base64 } from "./native"
+import { repaint } from "./motion"
 import { phone, pick } from "./phone"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useState } from "react"
 import { Avatar } from "./Avatar"
 import { Icon } from "./icons"
 import { Group, Slider, Switch } from "./Options"
 import { sideways } from "./Stickers"
 import { change, useSettings, type Settings } from "./settings"
-import { doodles, wallpaper, walls } from "./walls"
+import { doodle, wallpaper, walls } from "./walls"
 
 const themes = [
-  ["telegram", "Telegram", "#17212b", "#2b5278"],
-  ["violet", "Сиреневая", "#1a1b27", "#5941ab"],
-  ["black", "Чёрная", "#000000", "#2a2a2e"],
-  ["light", "Светлая", "#ffffff", "#e3f3d3"],
+  ["telegram", "Telegram", "#18222d", "#3d69a5"],
+  ["violet", "Сиреневая", "#1b1a29", "#604dae"],
+  ["black", "Чёрная", "#000000", "#35353c"],
+  ["light", "Светлая", "#ffffff", "#cdeeab"],
 ] as const
 const accents = [
   "",
@@ -40,7 +41,7 @@ function Sample({ s }: { s: Settings }) {
       />
       <i className="shade" style={{ background: `rgb(0 0 0 / ${s.dim}%)` }} />
       {s.pattern && (
-        <i className="doodles" style={{ backgroundImage: doodles }} />
+        <i className="doodles" style={{ backgroundImage: doodle(s) }} />
       )}
       <div className="chat-head">
         <span className="person">
@@ -73,7 +74,7 @@ function Sample({ s }: { s: Settings }) {
 // The computer shows its own window for the file, on the phone the page asks for it.
 async function choose() {
   if (!phone) return invoke<boolean>("wallpaper")
-  const file = await pick("image/jpeg,image/png")
+  const [file] = await pick("image/jpeg,image/png")
   return !!file && invoke<boolean>("wallpaper", { data: await base64(file) })
 }
 // Everything about how the program looks lies in this one folder.
@@ -111,7 +112,7 @@ export function Look() {
                 <button
                   key={id}
                   aria-pressed={s.theme === id}
-                  onClick={() => set("theme")(id)}
+                  onClick={(e) => repaint(e, () => set("theme")(id))}
                 >
                   <i style={{ background: back }}>
                     <b style={{ background: bubble }} />
@@ -130,7 +131,7 @@ export function Look() {
                   title={c || "Как в теме"}
                   aria-pressed={s.accent === c}
                   style={{ background: c || "var(--field)" }}
-                  onClick={() => set("accent")(c)}
+                  onClick={(e) => repaint(e, () => set("accent")(c))}
                 >
                   {!c && "A"}
                 </button>
@@ -163,8 +164,14 @@ export function Look() {
                   aria-pressed={s.wallpaper === id}
                   onClick={() => set("wallpaper")(id)}
                 >
-                  <i style={{ background: w.css }}>
-                    {s.pattern && <u style={{ backgroundImage: doodles }} />}
+                  <i style={{ background: wallpaper({ ...s, wallpaper: id }) }}>
+                    {s.pattern && (
+                      <u
+                        style={{
+                          backgroundImage: doodle({ ...s, wallpaper: id }),
+                        }}
+                      />
+                    )}
                   </i>
                   {w.name}
                 </button>

@@ -9,7 +9,7 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 const local = (name: string) => (existsSync(at("local/" + name)) ? at("local/" + name) : "")
 const name =
   (local("name.txt") && readFileSync(local("name.txt"), "utf8").replace(/^\ufeff/, "").trim()) ||
-  "Поцанграм"
+  "Поцанграмм"
 
 export default defineConfig({
   plugins: [

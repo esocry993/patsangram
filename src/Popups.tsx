@@ -1,20 +1,27 @@
 import { invoke } from "@tauri-apps/api/core"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { Avatar } from "./Avatar"
+import { Face } from "./Avatar"
 import { NAME } from "./brand"
 import { Icon } from "./icons"
-import { command } from "./inbox"
-import { clean, settings } from "./settings"
+import { switchTo } from "./roster"
+import { invokeFor } from "./ipc"
+import { clean, settingsOf } from "./settings"
 
 type Popup = {
-  id: number
+  // Every account counts its messages by itself, so the number of the account is in here.
+  id: string
+  account: number
+  // Whose account it is, when there are several.
+  owner?: string | null
+  // Somebody is calling: it stays while they do.
+  call?: boolean
   chat: number
   title: string
   avatar: number
   sender: string
   text: string
 }
-type News = Popup | { gone: number[] }
+type News = Popup | { gone: string[] }
 // How long one stays, and how many there are at most.
 const STAY = 6000
 const STEP = 250
@@ -25,11 +32,11 @@ const LAST = 12_000
 // The notifications of the program itself, in the corner of the screen. See alerts.rs.
 export function Popups() {
   const [list, setList] = useState<Popup[]>([])
-  const [leaving, setLeaving] = useState<number[]>([])
+  const [leaving, setLeaving] = useState<string[]>([])
   const box = useRef<HTMLElement>(null)
   const over = useRef(false)
-  const age = useRef(new Map<number, number>())
-  function leave(ids: number[]) {
+  const age = useRef(new Map<string, number>())
+  function leave(ids: string[]) {
     if (!ids.length) return
     setLeaving((old) => [...old, ...ids])
     setTimeout(() => {
@@ -43,13 +50,14 @@ export function Popups() {
     const came = news.filter((n) => "id" in n)
     leave(news.flatMap((n) => ("gone" in n ? n.gone : [])))
     if (!came.length) return
-    came.forEach((p) => age.current.set(p.id, 0))
+    came.forEach((p) => p.call || age.current.set(p.id, 0))
     setList((old) =>
       [...old.filter((p) => !came.some((c) => c.id === p.id)), ...came].slice(
         -MOST,
       ),
     )
-    if (settings().alertSound) void invoke("chime").catch(() => {})
+    const loud = came.find((p) => settingsOf(p.account).alertSound)
+    if (loud) void invokeFor(loud.account, "chime").catch(() => {})
   }
   useEffect(() => {
     void take()
@@ -78,7 +86,7 @@ export function Popups() {
     const timer = setInterval(async () => {
       if (over.current || (await invoke<number>("rest").catch(() => 0)) > 5)
         return
-      const old: number[] = []
+      const old: string[] = []
       for (const [id, time] of age.current) {
         age.current.set(id, time + STEP)
         if (time < STAY && time + STEP >= STAY) old.push(id)
@@ -88,11 +96,25 @@ export function Popups() {
     return () => clearInterval(timer)
   }, [list.length > 0])
   function open(p: Popup) {
-    leave(list.filter((x) => x.chat === p.chat).map((x) => x.id))
+    leave(
+      list
+        .filter((x) => x.chat === p.chat && x.account === p.account)
+        .map((x) => x.id),
+    )
     void invoke("front").catch(() => {})
-    if (p.chat) command({ kind: "open", chat: p.chat }).catch(() => {})
+    if (!p.chat) return
+    // The chat is opened first, so that the account comes with it.
+    void (
+      p.call
+        ? Promise.resolve()
+        : invokeFor(p.account, "messaging", {
+            command: { kind: "open", chat: p.chat },
+          })
+    )
+      .catch(() => {})
+      .then(() => switchTo(p.account))
+      .catch(() => {})
   }
-  const show = settings().alertShow
   return (
     <main
       className="popups"
@@ -109,49 +131,56 @@ export function Popups() {
           Скрыть все
         </button>
       )}
-      {list.map((p) => (
-        <article
-          key={p.id}
-          className={"popup" + (leaving.includes(p.id) ? " popup-out" : "")}
-        >
-          <button className="popup-main" onClick={() => open(p)}>
-            <span className="popup-face">
-              {show === "none" || !p.chat ? (
-                <img src="/mark.svg" alt="" />
-              ) : (
-                <>
-                  <Avatar
-                    chat={{ id: p.chat, title: p.title, avatar: p.avatar }}
-                  />
-                  <img src="/mark.svg" alt="" />
-                </>
-              )}
-            </span>
-            <span className="popup-text">
-              <b dir="auto">
-                {show === "none" ? NAME : clean(p.title) || NAME}
-              </b>
-              <span dir="auto">
-                {show === "all" ? (
-                  <>
-                    {p.sender && <i>{clean(p.sender)}: </i>}
-                    {clean(p.text)}
-                  </>
+      {list.map((p) => {
+        const show = settingsOf(p.account).alertShow
+        return (
+          <article
+            key={p.id}
+            className={"popup" + (leaving.includes(p.id) ? " popup-out" : "")}
+          >
+            <button className="popup-main" onClick={() => open(p)}>
+              <span className="popup-face">
+                {show === "none" || !p.chat ? (
+                  <img src="/mini.svg" alt="" />
                 ) : (
-                  "Новое сообщение"
+                  <>
+                    <Face
+                      slot={p.account}
+                      id={p.chat}
+                      title={p.title}
+                      photo={p.avatar}
+                    />
+                    <img src="/mini.svg" alt="" />
+                  </>
                 )}
               </span>
-            </span>
-          </button>
-          <button
-            className="popup-close"
-            aria-label="Скрыть"
-            onClick={() => leave([p.id])}
-          >
-            <Icon name="close" size={16} />
-          </button>
-        </article>
-      ))}
+              <span className="popup-text">
+                <b dir="auto">
+                  {show === "none" ? NAME : clean(p.title) || NAME}
+                  {p.owner && <small> → {clean(p.owner)}</small>}
+                </b>
+                <span dir="auto">
+                  {show === "all" ? (
+                    <>
+                      {p.sender && <i>{clean(p.sender)}: </i>}
+                      {clean(p.text)}
+                    </>
+                  ) : (
+                    "Новое сообщение"
+                  )}
+                </span>
+              </span>
+            </button>
+            <button
+              className="popup-close"
+              aria-label="Скрыть"
+              onClick={() => leave([p.id])}
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </article>
+        )
+      })}
     </main>
   )
 }

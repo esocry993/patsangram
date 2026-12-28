@@ -9,15 +9,18 @@ import {
 } from "./Channel"
 import { Confirm, type Ask } from "./ChatMenu"
 import { Export } from "./Export"
-import { command, explain, type Dialog } from "./inbox"
+import { command, explain, set, type Dialog } from "./inbox"
+import { Members } from "./Members"
 import { Menu, type Item } from "./Menu"
-import type { Point } from "./Picker"
+import { Sheet, type Point } from "./Picker"
 import { PollMaker } from "./Polls"
 import { ChannelStats } from "./Stats"
 
 type Mode =
   | "menu"
   | "manage"
+  | "members"
+  | "timer"
   | "stats"
   | "story"
   | "stories"
@@ -36,6 +39,7 @@ export function HeadMenu({
   gift,
   wall,
   kept,
+  profile,
   report,
   close,
 }: {
@@ -48,6 +52,8 @@ export function HeadMenu({
   wall: () => void
   // Deleted messages of this chat.
   kept: () => void
+  // The profile of a member.
+  profile: (id: number) => void
   report: (text: string) => void
   close: () => void
 }) {
@@ -67,9 +73,26 @@ export function HeadMenu({
   }, [])
   if (!may) return null
   const props = { chat, report, close }
+  const person_ = (id: number) => {
+    close()
+    profile(id)
+  }
   switch (mode) {
     case "manage":
-      return <Manage {...props} />
+      return <Manage {...props} person={person_} />
+    case "members":
+      return (
+        <Sheet title="Участники" busy={false} close={close} kind="light manage">
+          <Members
+            chat={chat}
+            may={may as Tools}
+            report={report}
+            person={person_}
+          />
+        </Sheet>
+      )
+    case "timer":
+      return <Timer now={may.ttl ?? 0} at={at} {...props} />
     case "stats":
       return <ChannelStats {...props} />
     case "story":
@@ -123,11 +146,18 @@ export function HeadMenu({
           action: { kind: "mute", seconds: chat.muted ? 0 : FOREVER },
         }).catch((e) => report(explain(e))),
     },
-    may.info && {
+    (may.info || may.restrict || may.invite) && {
       icon: "gear",
-      label: channel ? "Настройки канала" : "Настройки группы",
+      label: channel ? "Управление каналом" : "Управление группой",
       ...step("manage"),
     },
+    chat.kind !== "user" &&
+      !channel &&
+      !(may.info || may.restrict || may.invite) && {
+        icon: "users",
+        label: "Участники",
+        ...step("members"),
+      },
     may.stats && {
       icon: "stats",
       label: "Статистика",
@@ -163,6 +193,11 @@ export function HeadMenu({
     },
     person && { icon: "gift", label: "Подарить подарок", run: gift },
     user && { icon: "photo", label: "Обои чата", run: wall },
+    (person || (chat.kind !== "user" && may.info)) && {
+      icon: "clock",
+      label: "Автоудаление…",
+      ...step("timer"),
+    },
     { icon: "history", label: "Удалённые сообщения", run: kept },
     may.export && {
       icon: "save",
@@ -196,4 +231,51 @@ export function HeadMenu({
       },
   ]
   return <Menu title="Действия с чатом" at={at} items={items} close={close} />
+}
+
+const spans: [string, number][] = [
+  ["Выключено", 0],
+  ["Через день", 86400],
+  ["Через неделю", 7 * 86400],
+  ["Через месяц", 31 * 86400],
+]
+// New messages of the chat go away by themselves, for both sides.
+function Timer({
+  chat,
+  now,
+  at,
+  report,
+  close,
+}: {
+  chat: Dialog
+  now: number
+  at: Point
+  report: (text: string) => void
+  close: () => void
+}) {
+  return (
+    <Menu
+      title="Автоудаление"
+      at={at}
+      close={close}
+      items={spans.map(([label, time]) => ({
+        icon: time === now ? "check" : "clock",
+        label,
+        on: time === now,
+        run: () =>
+          void set("setChatMessageAutoDeleteTime", {
+            chat_id: chat.id,
+            message_auto_delete_time: time,
+          })
+            .then(() =>
+              report(
+                time
+                  ? "Новые сообщения будут пропадать у всех. Копии таких сообщений программа не хранит."
+                  : "Автоудаление выключено.",
+              ),
+            )
+            .catch((e) => report(explain(e))),
+      }))}
+    />
+  )
 }

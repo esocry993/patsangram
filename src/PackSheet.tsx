@@ -4,7 +4,7 @@ import { Menu } from "./Menu"
 import { quietly } from "./native"
 import { Sheet, type Point } from "./Picker"
 import { useSettings } from "./settings"
-import { Tile, type Sticker } from "./Stickers"
+import { Grid, type Sticker } from "./Stickers"
 import { plural } from "./when"
 
 type StickerSet = {
@@ -111,19 +111,17 @@ export function PackSheet({
       ) : (
         <>
           <div className={set.custom ? "packs-small" : undefined}>
-            <div className="stickers">
-              {set.stickers.map((s) => (
-                <Tile
-                  key={s.file}
-                  sticker={s}
-                  label={send && !set.custom ? "Отправить стикер" : ""}
-                  pick={() => pick(s)}
-                  menu={
-                    set.custom ? undefined : (at) => setMenu({ at, sticker: s })
-                  }
-                />
-              ))}
-            </div>
+            <Grid
+              stickers={set.stickers}
+              columns={set.custom ? 8 : 5}
+              label={send && !set.custom ? "Отправить стикер" : ""}
+              pick={pick}
+              menu={
+                set.custom
+                  ? undefined
+                  : (sticker, at) => setMenu({ at, sticker })
+              }
+            />
           </div>
           {set.id && (
             <div className="buttons">

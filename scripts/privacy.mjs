@@ -38,8 +38,9 @@ const texts = {
   "a phone number": /\+(7|49|41|43|44|380|375|1)[ (-]{0,2}\d{3}[ )-]{0,2}\d{3}[ -]?\d{2}[ -]?\d{2}\b/,
   "a home folder": /([A-Z]:\\+Users\\+|\/Users\/|\/home\/)(?!(runner|runneradmin|user|name|you|\.\.\.|<|%|\$|claude)\b)[A-Za-z0-9_.-]{3,}[\\/]/i,
 }
-// Numbers that belong to nobody: placeholders and test numbers of the payment systems.
-const harmless = /\+7 ?900 ?000 ?00 ?00/g
+// Numbers that belong to nobody: placeholders, those kept for films (555-01) and test
+// numbers of the payment systems.
+const harmless = /\+7[ (]{0,2}(900|701)[ )]{0,2}000[ -]?00[ -]?00|\+49[ (]{0,2}151[ )]{0,2}000[ -]?00[ -]?00|\+1[ (]{0,2}(212|242)[ )]{0,2}555[ -]?01 ?\d\d/g
 
 const own = existsSync(join(root, "local/private-words.txt"))
   ? readFileSync(join(root, "local/private-words.txt"), "utf8").split(/\r?\n/)

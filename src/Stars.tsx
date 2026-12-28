@@ -1,6 +1,6 @@
 import { phone } from "./phone"
 import { useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { Avatar } from "./Avatar"
 import { cardReady, digits, price, type Card } from "./card"
 import { Icon } from "./icons"
@@ -95,7 +95,7 @@ export function TopUp({
           <Stars n={balance} />
         </div>
         <p>
-          Пополнить звёзды можно в «Поцанграме» на компьютере или в официальном
+          Пополнить звёзды можно в «Поцанграмме» на компьютере или в официальном
           приложении. Баланс здесь обновится сам.
         </p>
       </Sheet>

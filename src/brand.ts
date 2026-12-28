@@ -1,4 +1,4 @@
-// "Поцанграм", or the name in local/name.txt, see vite.config.ts.
+// "Поцанграмм", or the name in local/name.txt, see vite.config.ts.
 declare const __APP_NAME__: string
 declare const __OWN_EMOJI__: boolean
 export const NAME = __APP_NAME__

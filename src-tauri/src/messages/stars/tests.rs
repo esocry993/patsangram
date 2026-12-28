@@ -387,6 +387,53 @@ fn a_received_gift_tells_its_story() {
     );
     assert_eq!(answer(rx)["stars"], 500);
 }
+#[test]
+fn hidden_gifts_are_seen_only_by_their_owner() {
+    let mut m = Model::default();
+    m.dialogs.own(9);
+    let channel = |m: &mut Model, id: i64, post: bool| {
+        let chat = -1_000_000_000_000 - id;
+        m.event(
+            &json!({"@type":"updateNewChat","chat":{"id":chat,"title":"Канал","positions":[],
+                "type":{"@type":"chatTypeSupergroup","supergroup_id":id,"is_channel":true}}}),
+            |_| {},
+        );
+        m.event(
+            &json!({"@type":"updateSupergroup","supergroup":{"id":id,"is_channel":true,
+                "status":{"@type":"chatMemberStatusAdministrator","rights":{"can_post_messages":post}}}}),
+            |_| {},
+        );
+        chat
+    };
+    let (own, other) = (channel(&mut m, 44, true), channel(&mut m, 45, false));
+    for (id, mine) in [(9, true), (5, false), (own, true), (other, false)] {
+        let (sent, rx) = inspect(&mut m, json!({"kind":"received","id":id,"offset":""}));
+        let q = &sent[0];
+        let owner = &q["owner_id"];
+        if id > 0 {
+            assert_eq!(*owner, json!({"@type":"messageSenderUser","user_id":id}));
+        } else {
+            assert_eq!(*owner, json!({"@type":"messageSenderChat","chat_id":id}));
+        }
+        assert_eq!(q["exclude_unsaved"], !mine);
+        let gift = json!({"@type":"sentGiftRegular","gift":{"id":"1","star_count":50,"sticker":{"sticker":{"id":3}}}});
+        reply(
+            &mut m,
+            q,
+            json!({"@type":"receivedGifts","total_count":3,"next_offset":"","gifts":[
+                {"received_gift_id":"a","is_saved":false,"date":80,"gift":gift},
+                {"received_gift_id":"b","is_saved":true,"is_pinned":true,"date":70,"gift":gift},
+                {"received_gift_id":"c","is_saved":false,"was_refunded":true,"date":60,"gift":gift}]}),
+        );
+        let list = answer(rx)["items"].clone();
+        let hidden: Vec<_> = (0..3).map(|i| list[i]["hidden"] == true).collect();
+        // What was given back cannot be shown or hidden any more.
+        assert_eq!(hidden, [mine, false, false]);
+        assert_eq!(list[0]["id"], if mine { json!("a") } else { Value::Null });
+        assert_eq!(list[1]["pinned"], true);
+        assert!(list[2]["id"].is_null());
+    }
+}
 fn list_of<'a>(v: &'a Value, key: &str) -> Vec<&'a str> {
     list(v).iter().map(|x| string(&x[key])).collect()
 }

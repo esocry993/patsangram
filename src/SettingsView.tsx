@@ -1,25 +1,31 @@
 import { phone } from "./phone"
 import { version } from "../package.json"
-import { useEffect, useState, type ReactNode } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { Fragment, useEffect, useState, type ReactNode } from "react"
+import { invoke } from "./ipc"
 import { Sheet } from "./Picker"
-import { NAME, OWN_EMOJI } from "./brand"
+import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { change, defaults, useSettings, type Settings } from "./settings"
 import { Account } from "./Account"
+import { AccountList } from "./AccountList"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { quietly } from "./native"
 import { Backdrop } from "./Backdrop"
 import { Business } from "./Business"
+import { Devices } from "./Devices"
+import { Folders } from "./Folders"
+import { Licenses } from "./Licenses"
 import { Look } from "./Look"
 import { Group, Switch, Text } from "./Options"
 import { Premium } from "./Premium"
 import { Privacy } from "./Privacy"
 import { known, profile, type Card } from "./Profile"
 import { Face, quick, ReactionGrid, same, usual } from "./Reactions"
-import { command } from "./inbox"
+import { command, type Dialog, type Folder } from "./inbox"
 import { tune } from "./tune"
+import { Storage } from "./Storage"
+import { Version } from "./Update"
 import { day, plural, size, time } from "./when"
 
 const sections: [Section, string][][] = [
@@ -28,41 +34,55 @@ const sections: [Section, string][][] = [
     ["alerts", "bell"],
     ["privacy", "lock"],
     ["chats", "chats"],
+    ["folders", "folder"],
     ["look", "palette"],
     ["devices", "device"],
     ["kept", "trash"],
   ],
 ]
-// iOS lets a program that is not from the App Store work only while it is open.
-const listed_ = sections.map((g) =>
-  g.filter(([name]) => !phone || name !== "alerts"),
-)
-// The left button twice: an answer or a reaction.
-function DoubleClick({ s, premium }: { s: Settings; premium: boolean }) {
+// iOS lets a program that is not from the App Store work only while it is open. The own
+// account is opened there by the button in the corner.
+const listed_: typeof sections = phone
+  ? sections
+      .slice(1)
+      .map((g) => [
+        ...g.filter(([name]) => name !== "alerts"),
+        ["storage", "disk"],
+      ])
+  : sections
+// The reaction that is always at hand, and the left button pressed twice.
+function QuickReaction({ s, premium }: { s: Settings; premium: boolean }) {
   const [open, setOpen] = useState(false)
   const now = quick(s)
   return (
-    <Group title="Двойной щелчок по сообщению">
-      <label className="option">
-        <span>Что делает</span>
-        <select
-          aria-label="Двойной щелчок"
-          value={s.double}
-          onChange={(e) =>
-            change({ double: e.target.value as Settings["double"] })
-          }
-        >
-          <option value="reply">Отвечает</option>
-          <option value="react">Ставит реакцию</option>
-        </select>
-      </label>
-      {s.double === "react" && (
-        <button className="option quick-choice" onClick={() => setOpen(true)}>
-          <span>Быстрая реакция</span>
-          <i>
-            <Face of={{ ...now, emoji: s.quick }} />
-          </i>
-        </button>
+    <Group title="Быстрая реакция">
+      <Switch
+        label="Первой в меню сообщения"
+        on={s.quickOn}
+        set={(quickOn) => change({ quickOn })}
+      />
+      {s.quickOn && (
+        <>
+          <button className="option quick-choice" onClick={() => setOpen(true)}>
+            <span>Реакция</span>
+            <i>
+              <Face of={{ ...now, emoji: s.quick }} />
+            </i>
+          </button>
+          <label className="option">
+            <span>{phone ? "Двойное касание" : "Двойной щелчок"}</span>
+            <select
+              aria-label="Двойной щелчок"
+              value={s.double}
+              onChange={(e) =>
+                change({ double: e.target.value as Settings["double"] })
+              }
+            >
+              <option value="reply">Отвечает</option>
+              <option value="react">Ставит реакцию</option>
+            </select>
+          </label>
+        </>
       )}
       {open && (
         <Sheet
@@ -89,54 +109,77 @@ const titles: Record<Section, string> = {
   alerts: "Уведомления",
   privacy: "Конфиденциальность",
   chats: "Настройки чатов",
+  folders: "Папки с чатами",
   look: "Кастомизация",
   devices: "Устройства",
   kept: "Удалённые сообщения",
+  storage: "Память телефона",
   premium: "Telegram Premium",
   business: "Telegram Бизнес",
   about: "О программе",
+  licenses: "Лицензии",
 }
 export type Section =
   | "account"
   | "alerts"
   | "privacy"
   | "chats"
+  | "folders"
   | "look"
   | "devices"
   | "kept"
+  | "storage"
   | "premium"
   | "business"
   | "about"
+  | "licenses"
 
 export function SettingsView({
   me,
   section,
   listed,
+  folder,
+  folders,
+  dialogs,
   person,
   balance,
   logout,
   archive,
   stars,
   alerts,
+  profile: own,
+  saved,
+  report,
   close,
 }: {
   me: number
   section?: Section
   // The list of the blocked people is open.
   listed?: boolean
+  // The folder that is edited at once.
+  folder?: number
+  folders: Folder[]
+  dialogs: Dialog[]
   person: (id: number) => void
   balance: number
   logout: () => void
   archive: () => void
   stars: () => void
   alerts: boolean
+  // Rows that the computer has in its menu.
+  profile: () => void
+  saved: () => void
+  report: (text: string) => void
   close: () => void
 }) {
   // Without a section the list of all of them is shown.
   const [at, setAt] = useState(section)
   // Pages move aside, but the first one appears together with the window.
   const [came, setCame] = useState("")
+  // On the phone a page lies on the page before it.
+  const [trail, setTrail] = useState<Section[]>([])
   const go = (to?: Section) => {
+    if (phone) return setTrail((old) => (to ? [...old, to] : old.slice(0, -1)))
     setAt(to)
     setCame(to ? " page-in" : " page-back")
   }
@@ -148,7 +191,7 @@ export function SettingsView({
   useEffect(load, [me])
   const [devices, setDevices] = useState(0)
   useEffect(() => {
-    quietly<Session[]>({ kind: "sessions" })
+    quietly<object[]>({ kind: "sessions" })
       .then((list) => setDevices(list.length))
       .catch(() => {})
   }, [])
@@ -176,16 +219,20 @@ export function SettingsView({
           />
         </Group>
 
-        <DoubleClick s={s} premium={card?.premium === true} />
+        {s.reactions && (
+          <QuickReaction s={s} premium={card?.premium === true} />
+        )}
         <Group title="Отправка">
+          {!phone && (
+            <Switch
+              label="Отправлять по Ctrl+Enter"
+              note="Тогда Enter добавляет новую строку"
+              on={s.ctrlEnter}
+              set={set("ctrlEnter")}
+            />
+          )}
           <Switch
-            label="Отправлять по Ctrl+Enter"
-            note="Тогда Enter добавляет новую строку"
-            on={s.ctrlEnter}
-            set={set("ctrlEnter")}
-          />
-          <Switch
-            label="Спрашивать перед отправкой стикера"
+            label="Спрашивать перед отправкой стикера и GIF"
             on={s.confirmSticker}
             set={set("confirmSticker")}
           />
@@ -201,7 +248,9 @@ export function SettingsView({
         </Group>
       </>
     ),
+    folders: <Folders folders={folders} dialogs={dialogs} first={folder} />,
     kept: <Kept s={s} set={set} archive={archive} />,
+    storage: <Storage report={report} />,
     alerts: <Alerts available={alerts} />,
     privacy: <Privacy person={person} listed={listed} />,
     premium: (
@@ -215,26 +264,132 @@ export function SettingsView({
     devices: <Devices />,
     about: (
       <>
+        <Version />
         <Group>
           <p>
-            {NAME} {version}, неофициальный клиент Telegram. Сессия защищена{" "}
+            {NAME} — неофициальный клиент Telegram. Сессия защищена{" "}
             {phone ? "связкой ключей iPhone" : "Windows DPAPI"}. Все настройки
             вида хранятся только на этом устройстве.
           </p>
           <button
             className="wide"
-            onClick={() => change({ ...defaults, recent: s.recent })}
+            onClick={() =>
+              change({
+                ...defaults,
+                recent: s.recent,
+                recentCustom: s.recentCustom,
+                used: s.used,
+              })
+            }
           >
             Сбросить настройки
           </button>
         </Group>
-        <p className="note">
-          {OWN_EMOJI
-            ? "Рисунки эмодзи принадлежат Apple и взяты из набора emoji-datasource-apple."
-            : "Рисунки эмодзи: Noto Color Emoji, Google, лицензия SIL OFL 1.1."}
-        </p>
+        <div className="part">
+          <button className="row" onClick={() => go("licenses")}>
+            <Icon name="file" size={24} />
+            <span>Лицензии</span>
+            <Icon name="right" size={17} />
+          </button>
+        </div>
       </>
     ),
+    licenses: <Licenses />,
+  }
+  // The background of the gift goes on behind the title.
+  const under = (name?: Section) =>
+    name === "account" && card?.paint
+      ? { edge: card.paint.edge, ink: "#fff" }
+      : undefined
+  if (phone) {
+    const inner = trail.map((name, i) => (
+      <Sheet
+        key={i}
+        title={titles[name]}
+        busy={false}
+        kind="settings inner"
+        cover={under(name)}
+        close={() => setTrail((old) => old.slice(0, i))}
+      >
+        {pages[name]}
+      </Sheet>
+    ))
+    if (section)
+      return (
+        <Sheet
+          title={titles[section]}
+          busy={false}
+          close={close}
+          kind="settings inner"
+          cover={under(section)}
+        >
+          {pages[section]}
+          {inner}
+        </Sheet>
+      )
+    const row = (icon: string, label: string, run: () => void, note = "") => (
+      <button className="row" onClick={run}>
+        <Icon name={icon} size={24} />
+        <span>{label}</span>
+        {note && <em>{note}</em>}
+        <Icon name="right" size={17} />
+      </button>
+    )
+    return (
+      <Sheet
+        title={card?.title ?? "Настройки"}
+        busy={false}
+        close={close}
+        kind="settings"
+        cover={card?.paint ?? {}}
+      >
+        <button
+          className="flat head-action"
+          aria-label="Изменить профиль"
+          onClick={() => go("account")}
+        >
+          Изм.
+        </button>
+        <Own id={me} card={card} open={own} />
+        <div className="part">
+          <AccountList close={() => {}} />
+        </div>
+        <div className="part">
+          {row("me", "Мой профиль", own)}
+          {row("bookmark", "Избранное", saved)}
+          {row(
+            "outline-star",
+            "Звёзды",
+            stars,
+            balance ? balance.toLocaleString("ru") : "",
+          )}
+        </div>
+        {listed_.map((group, i) => (
+          <div className="part" key={i}>
+            {group.map(([name, icon]) => (
+              <Fragment key={name}>
+                {row(
+                  icon,
+                  titles[name],
+                  () => go(name),
+                  name === "devices" && devices
+                    ? String(devices)
+                    : name === "folders" && folders.length
+                      ? String(folders.length)
+                      : "",
+                )}
+              </Fragment>
+            ))}
+          </div>
+        ))}
+        <div className="part">
+          {row("premium", titles.premium, () => go("premium"))}
+          {row("shop", titles.business, () => go("business"))}
+          {row("info", titles.about, () => go("about"), version)}
+        </div>
+        {inner}
+      </Sheet>
+    )
   }
   return (
     <Sheet
@@ -242,18 +397,16 @@ export function SettingsView({
       busy={false}
       close={close}
       kind={"light settings" + (at ? " inner" : "")}
-      // The background of the gift goes on behind the title.
-      cover={
-        at === "account" && card?.paint
-          ? { edge: card.paint.edge, ink: "#fff" }
-          : undefined
-      }
+      cover={under(at)}
     >
       {at && (
         <button
           className="flat step-back"
           aria-label="Назад к настройкам"
-          onClick={() => go()}
+          onClick={() => {
+            go(at === "licenses" ? "about" : undefined)
+            setCame(" page-back")
+          }}
         >
           <Icon name="back" />
         </button>
@@ -271,6 +424,9 @@ export function SettingsView({
                     <Icon name={icon} size={24} />
                     <span>{titles[name]}</span>
                     {name === "devices" && devices > 0 && <em>{devices}</em>}
+                    {name === "folders" && folders.length > 0 && (
+                      <em>{folders.length}</em>
+                    )}
                     <Icon name="right" size={17} />
                   </button>
                 ))}
@@ -303,6 +459,44 @@ export function SettingsView({
         )}
       </div>
     </Sheet>
+  )
+}
+// The head of the settings on the phone: a large photo, the name, the number.
+function Own({
+  id,
+  card,
+  open,
+}: {
+  id: number
+  card?: Card
+  open: () => void
+}) {
+  return (
+    <button
+      className={"own-head" + (card?.paint ? " painted" : "")}
+      aria-label="Мой профиль"
+      onClick={open}
+    >
+      {card?.paint && (
+        <Backdrop paint={card.paint} unit={48} middle={50} left={50} whole />
+      )}
+      <Avatar
+        large
+        chat={{ id, title: card?.title ?? "", avatar: card?.avatar ?? 0 }}
+      />
+      <h2 dir="auto" className="with-badge">
+        <span>{card?.title}</span>
+        {card && <Badge who={card} size={22} />}
+      </h2>
+      <small>
+        {[
+          card?.phone && "+" + card.phone,
+          card?.username && "@" + card.username,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </small>
+    </button>
   )
 }
 // The own card above the list of settings, on the background of the worn gift.
@@ -534,73 +728,6 @@ function Alerts({ available }: { available: boolean }) {
       </Group>
       {(failed || !available) && (
         <p role="alert">Telegram не включил уведомления для этой сессии.</p>
-      )}
-    </>
-  )
-}
-
-type Session = {
-  id: string
-  current: boolean
-  app: string
-  device: string
-  system: string
-  active: number
-  place: string
-}
-function Devices() {
-  const [list, setList] = useState<Session[]>()
-  const [failed, setFailed] = useState("")
-  const [sure, setSure] = useState("")
-  const load = () =>
-    invoke<Session[]>("inspect", { request: { kind: "sessions" } })
-      .then(setList)
-      .catch(() => setFailed("Не удалось получить список устройств."))
-  useEffect(() => void load(), [])
-  return (
-    <>
-      {failed && <p role="alert">{failed}</p>}
-      {!list && !failed && <p>Загрузка…</p>}
-      {list && (
-        <Group>
-          {list.map((d) => (
-            <article className="session" key={d.id}>
-              <Icon name="device" size={34} />
-              <span>
-                <b>
-                  {d.device || d.app}
-                  {d.current ? " · это устройство" : ""}
-                </b>
-                <small>
-                  {d.app} · {d.system}
-                </small>
-                <small>
-                  {d.place}
-                  {d.current ? "" : ` · ${day(d.active)} в ${time(d.active)}`}
-                </small>
-              </span>
-              {!d.current &&
-                (sure === d.id ? (
-                  <button
-                    className="danger"
-                    onClick={() =>
-                      void command({ kind: "terminate", session: d.id })
-                        .then(load)
-                        .catch(() =>
-                          setFailed(
-                            "Telegram не завершил сеанс. Попробуйте позже.",
-                          ),
-                        )
-                    }
-                  >
-                    Точно завершить
-                  </button>
-                ) : (
-                  <button onClick={() => setSure(d.id)}>Завершить</button>
-                ))}
-            </article>
-          ))}
-        </Group>
       )}
     </>
   )

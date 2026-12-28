@@ -5,14 +5,28 @@ use std::io::Write;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum DialogAction {
-    Pin { on: bool },
+    Pin {
+        on: bool,
+        #[serde(default)]
+        folder: Option<i64>,
+    },
     // To the archive or back to the main list.
-    Archive { on: bool },
+    Archive {
+        on: bool,
+    },
     // Seconds, 0 turns the sound on.
-    Mute { seconds: i64 },
-    Read { on: bool },
-    Clear { revoke: bool },
-    Delete { revoke: bool },
+    Mute {
+        seconds: i64,
+    },
+    Read {
+        on: bool,
+    },
+    Clear {
+        revoke: bool,
+    },
+    Delete {
+        revoke: bool,
+    },
     Leave,
     Join,
 }
@@ -36,6 +50,8 @@ pub fn reason(v: &Value) -> &'static str {
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
     if v["code"] == 429 || has(&["FLOOD", "TOO MANY REQUESTS"]) {
         "limit"
+    } else if has(&["BOOSTS_REQUIRED", "BOOST LEVEL"]) {
+        "boosts"
     } else if has(&["PREMIUM"]) {
         "premium"
     } else if has(&["PRIVACY", "NOT_ALLOWED"]) {
@@ -88,6 +104,15 @@ impl Model {
                 };
                 json!({"@type":name,"sticker":{"@type":"inputFileId","id":file}})
             }
+            Command::StoryReply { chat, id, text }
+                if chat > 0 && id > 0 && self.dialogs.items.contains_key(&chat) =>
+            {
+                let text = Some(text.trim()).filter(|t| !t.is_empty() && short(t, 4096))?;
+                json!({"@type":"sendMessage","chat_id":chat,
+                    "reply_to":{"@type":"inputMessageReplyToStory","story_poster_chat_id":chat,"story_id":id},
+                    "input_message_content":{"@type":"inputMessageText","text":{"@type":"formattedText","text":text,"entities":[]}}})
+            }
+            Command::SaveGif { key, on } => self.keep_gif(&key, on)?,
             Command::Song { key, on } => {
                 let mut rows = self.thread.rows.values();
                 let a = rows
@@ -103,13 +128,13 @@ impl Model {
             Command::Dialog { chat, action } => {
                 let d = self.dialogs.dialog(chat)?;
                 match action {
-                    DialogAction::Pin { on } => {
-                        let list = if d.archived {
-                            "chatListArchive"
-                        } else {
-                            "chatListMain"
+                    DialogAction::Pin { on, folder } => {
+                        let list = match folder {
+                            Some(id) => json!({"@type":"chatListFolder","chat_folder_id":id}),
+                            None if d.archived => json!({"@type":"chatListArchive"}),
+                            None => json!({"@type":"chatListMain"}),
                         };
-                        json!({"@type":"toggleChatIsPinned","chat_list":{"@type":list},"chat_id":chat,"is_pinned":on})
+                        json!({"@type":"toggleChatIsPinned","chat_list":list,"chat_id":chat,"is_pinned":on})
                     }
                     DialogAction::Archive { on } if !d.saved => {
                         let list = if on {
@@ -202,21 +227,35 @@ impl Model {
             Command::Wall {
                 chat,
                 image,
+                theme,
                 blur,
                 dim,
                 both,
-            } if self.dialogs.items.get(&chat)?.kind == "user" => match image {
-                Some(data) => {
-                    let path = self.hold(picture(&data)?)?;
-                    json!({"@type":"setChatBackground","chat_id":chat,
-                        "background":{"@type":"inputBackgroundLocal","background":{"@type":"inputFileLocal","path":path}},
-                        "type":{"@type":"backgroundTypeWallpaper","is_blurred":blur,"is_moving":false},
-                        "dark_theme_dimming":dim.min(100),"only_for_self":!both})
+            } => {
+                let person = self.dialogs.items.get(&chat)?.kind == "user";
+                // The one of a channel or of a big group is always for everybody.
+                if !person && !self.dialogs.can_style(chat) {
+                    return None;
                 }
-                None => {
-                    json!({"@type":"deleteChatBackground","chat_id":chat,"restore_previous":false})
+                match (image, theme) {
+                    (Some(data), None) => {
+                        let path = self.hold(picture(&data)?)?;
+                        json!({"@type":"setChatBackground","chat_id":chat,
+                            "background":{"@type":"inputBackgroundLocal","background":{"@type":"inputFileLocal","path":path}},
+                            "type":{"@type":"backgroundTypeWallpaper","is_blurred":blur,"is_moving":false},
+                            "dark_theme_dimming":dim.min(100),"only_for_self":person && !both})
+                    }
+                    (None, Some(name)) if !person && self.dialogs.theme(&name).is_some() => {
+                        json!({"@type":"setChatBackground","chat_id":chat,"background":null,
+                            "type":{"@type":"backgroundTypeChatTheme","theme_name":name},
+                            "dark_theme_dimming":0,"only_for_self":false})
+                    }
+                    (None, None) => {
+                        json!({"@type":"deleteChatBackground","chat_id":chat,"restore_previous":false})
+                    }
+                    _ => return None,
                 }
-            },
+            }
             Command::Account { edit } => match edit {
                 Account::Name { first, last }
                     if !first.trim().is_empty() && short(&first, 64) && short(&last, 64) =>
@@ -334,6 +373,10 @@ impl Model {
                 Step::Chats,
             ),
             Inspect::Contacts => ask(json!({"@type":"getContacts"}), Step::People),
+            Inspect::Calls { offset, missed } if offset.len() <= 512 => ask(
+                json!({"@type":"searchCallMessages","offset":offset,"limit":60,"only_missed":missed}),
+                Step::Called,
+            ),
             Inspect::Packs { custom } => ask(
                 json!({"@type":"getInstalledStickerSets","sticker_type":sticker_type(custom)}),
                 Step::Packs,
@@ -381,11 +424,26 @@ impl Model {
                 Step::Stickers,
             ),
             Inspect::Gifts => ask(json!({"@type":"getAvailableGifts"}), Step::Gifts),
-            Inspect::Received { id, offset } => ask(
-                json!({"@type":"getReceivedGifts","owner_id":{"@type":"messageSenderUser","user_id":id},
-                    "collection_id":0,"exclude_unsaved":true,"offset":offset,"limit":60}),
-                Step::Received,
-            ),
+            Inspect::Received { id, offset } => {
+                let owner = if id > 0 {
+                    json!({"@type":"messageSenderUser","user_id":id})
+                } else {
+                    json!({"@type":"messageSenderChat","chat_id":id})
+                };
+                // Only the owner sees the hidden ones, and may hide and show them.
+                let mine = id == self.dialogs.me()
+                    || self
+                        .dialogs
+                        .items
+                        .get(&id)
+                        .is_some_and(|d| d.kind == "channel")
+                        && self.dialogs.writable(id);
+                ask(
+                    json!({"@type":"getReceivedGifts","owner_id":owner,
+                        "collection_id":0,"exclude_unsaved":!mine,"offset":offset,"limit":60}),
+                    Step::Received(mine),
+                )
+            }
             Inspect::Worth { name } if !name.is_empty() && name.len() <= 128 => ask(
                 json!({"@type":"getUpgradedGiftValueInfo","name":name}),
                 Step::Worth,
@@ -394,6 +452,33 @@ impl Model {
                 json!({"@type":"checkChatUsername","chat_id":self.dialogs.me(),"username":name}),
                 Step::Username,
             ),
+            Inspect::Keep { keys } if keys.len() <= 100 => {
+                let chat = self.thread.chat;
+                if self
+                    .dialogs
+                    .items
+                    .get(&chat)
+                    .is_some_and(|d| !d.protected && d.ttl == 0)
+                {
+                    for key in keys {
+                        let own = self.thread.rows.values().find_map(|m| {
+                            let a = m.attachment.as_ref()?;
+                            // Archived files are local only. Never download by a past session's id.
+                            let valid = if m.deleted != 0 { a.ready } else { m.eligible };
+                            (valid
+                                && !a.locked
+                                && a.key == key
+                                && matches!(a.kind, "voice" | "audio"))
+                            .then_some(a)
+                        });
+                        if let Some(a) = own {
+                            self.shelf.keep(chat, a.clone())
+                        }
+                    }
+                }
+                self.dirty = true;
+                Some(Query::Ready(json!(true)))
+            }
             Inspect::Fetch { key } => {
                 let a = self.shelf.items.get(&key)?;
                 if a.ready {
@@ -406,6 +491,15 @@ impl Model {
             }
             Inspect::Get { name, args } => self.read(&name, args),
             Inspect::Tools { chat } => self.tools(chat),
+            // How a channel or a big group looks, for those who may change it.
+            Inspect::Style { chat } if self.dialogs.can_style(chat) => {
+                ask(self.dialogs.full_info(chat)?, Step::Style(chat))
+            }
+            // The symbols that Telegram offers for replies and profiles.
+            Inspect::Symbols => ask(
+                json!({"@type":"getDefaultBackgroundCustomEmojiStickers"}),
+                Step::Stickers,
+            ),
             Inspect::Names { ids } if ids.len() <= 500 => Some(Query::Ready(self.names(&ids))),
             Inspect::Replies => ask(json!({"@type":"loadQuickReplyShortcuts"}), Step::Replies),
             Inspect::Stories {
@@ -509,9 +603,9 @@ impl Model {
                 let c = &m["content"];
                 let file = Attachment::parse(c)
                     .filter(|_| open && eligible(m))
-                    .map(|a| self.shelf.put(a));
+                    .map(|a| self.shelf.shared(chat, a));
                 // A grid needs only small pictures.
-                let thumb = file.as_ref().and_then(|_| small(c)).map(|a| self.shelf.put(a));
+                let thumb = file.as_ref().and_then(|_| small(c)).map(|a| self.shelf.shared(chat, a));
                 json!({"id":m["id"],"date":m["date"],"out":m["is_outgoing"],"sender":self.dialogs.name(&m["sender_id"]),
                     "file":file,"thumb":thumb.map(|t|t.key),"text":body(c),"caption":caption(c),"links":links(c)})
             })
@@ -541,7 +635,8 @@ impl Model {
             .iter()
             .filter_map(|set| {
                 let cover = self.cover(set);
-                Some(json!({"id":set["id"].as_str()?,"title":set["title"],"size":set["size"],"cover":cover}))
+                Some(json!({"id":set["id"].as_str()?,"title":set["title"],"size":set["size"],"cover":cover,
+                    "status":set["is_allowed_as_chat_emoji_status"] == true,"plain":set["needs_repainting"] == true}))
             })
             .collect()
     }
@@ -588,14 +683,17 @@ impl Model {
             })
             .collect()
     }
-    fn received(&mut self, v: &Value) -> Value {
+    fn received(&mut self, v: &Value, mine: bool) -> Value {
         let gifts: Vec<_> = list(&v["gifts"])
             .iter()
             .filter_map(|r| {
                 let g = &r["gift"]["gift"];
                 let unique = kind(&r["gift"]) == "sentGiftUpgraded";
                 let art = if unique { &g["model"]["sticker"] } else { &g["sticker"] };
-                Some(json!({"sticker":self.sticker(art)?,"date":r["date"],"from":stars::someone(&r["sender_id"],&self.dialogs),"private":r["is_private"],"refunded":r["was_refunded"],
+                let id = &r["received_gift_id"];
+                let mine = mine && !string(id).is_empty() && r["was_refunded"] != true;
+                Some(json!({"id":mine.then_some(id),"hidden":mine && r["is_saved"] != true,"pinned":r["is_pinned"] == true,
+                    "sticker":self.sticker(art)?,"date":r["date"],"from":stars::someone(&r["sender_id"],&self.dialogs),"private":r["is_private"],"refunded":r["was_refunded"],
                     "facts":stars::facts(g,unique,&self.dialogs),
                     "text":r["text"]["text"],"stars":g["star_count"],"title":if unique {json!(format!("{} #{}",string(&g["title"]),num(&g["number"])))}else{Value::Null},
                     "paint":unique.then(||Paint::unique(g))}))
@@ -654,10 +752,13 @@ impl Model {
                 people.sort_by_key(|p| string(&p["title"]).to_lowercase());
                 ready(people.into())
             }
+            Step::Called => ready(self.called(v)),
             Step::Packs => ready(self.packs(v).into()),
+            // Without the full part only the sets of stickers stay unknown.
+            Step::Style(chat) => ready(self.dialogs.style(chat, v)?),
             Step::Cover => ready(self.cover(v)?),
             Step::Gifts => ready(self.gifts(v).into()),
-            Step::Received => ready(self.received(v)),
+            Step::Received(mine) => ready(self.received(v, mine)),
             Step::Worth => ready(json!({"currency":v["currency"],"value":v["value"],"average":v["is_value_average"],
                 "first":v["initial_sale_date"],"stars":v["initial_sale_star_count"],"last":v["last_sale_date"],"price":v["last_sale_price"]})),
             Step::Username => ready(json!(match kind(v) {

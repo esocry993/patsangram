@@ -1,5 +1,6 @@
 import { whenNear } from "./near"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Avatar } from "./Avatar"
 import { Backdrop, type Paint } from "./Backdrop"
 import {
   count,
@@ -9,11 +10,12 @@ import {
   type Pressed,
   type Someone,
 } from "./GiftCard"
-import { command, explain, type Message } from "./inbox"
+import { command, explain, set, type Message } from "./inbox"
 import { Icon } from "./icons"
 import { Media } from "./Media"
+import { Menu } from "./Menu"
 import { quietly } from "./native"
-import { Sheet } from "./Picker"
+import { Sheet, type Point } from "./Picker"
 import { RichText } from "./RichText"
 import { Stars, TopUp } from "./Stars"
 import { load, useNear, type Sticker } from "./Stickers"
@@ -77,6 +79,23 @@ export function Art({
 }
 const stars = (n: number) => <Stars n={n} />
 
+// 40000 is "40K", as Telegram writes it on a gift.
+const rough = (n: number) => {
+  const short = (by: number, mark: string) =>
+    (Math.floor((n / by) * 10) / 10).toLocaleString("ru") + mark
+  return n >= 1e6 ? short(1e6, "M") : n >= 1e3 ? short(1e3, "K") : String(n)
+}
+// The band across the corner of a gift that Telegram made only so many of.
+const Ribbon = ({ text, gone }: { text: string; gone?: boolean }) => (
+  <span className="only-so-many" data-gone={gone || undefined}>
+    <i>{text}</i>
+  </span>
+)
+const limited = (facts: Facts | null) =>
+  facts && !facts.name && facts.total > 0 ? (
+    <Ribbon text={"1 из " + rough(facts.total)} />
+  ) : null
+
 // A gift in the chat.
 export function Present({
   message: m,
@@ -109,6 +128,7 @@ export function Present({
       }}
     >
       {g.paint && <Backdrop paint={g.paint} unit={62} middle={80} />}
+      {limited(g.facts)}
       {m.attachment && !m.attachment.lost ? (
         <Media
           key={m.attachment.key}
@@ -313,6 +333,12 @@ export function SendGift({
             )}
             <Art file={item.sticker.file} />
           </div>
+          {"gift" in chosen && chosen.gift.total > 0 && (
+            <small className="gift-left">
+              Осталось {chosen.gift.left.toLocaleString("ru")} из{" "}
+              {chosen.gift.total.toLocaleString("ru")}
+            </small>
+          )}
           {unique && (
             <dl className="traits">
               {[
@@ -401,20 +427,28 @@ export function SendGift({
                   <button
                     key={g.id}
                     disabled={!g.direct && !resale}
+                    title={
+                      g.direct && g.total > 0
+                        ? `Осталось ${g.left.toLocaleString("ru")} из ${g.total.toLocaleString("ru")}`
+                        : undefined
+                    }
                     onClick={() =>
                       enter(() => (resale ? setMarket(g) : choose({ gift: g })))
                     }
                   >
-                    {(resale || g.total > 0) && (
+                    {resale ? (
                       <em>
-                        {resale
-                          ? tab === "market"
-                            ? g.resale.toLocaleString("ru") + " шт."
-                            : "на маркете"
-                          : g.direct
-                            ? `осталось ${g.left.toLocaleString("ru")}`
-                            : "раскуплен"}
+                        {tab === "market"
+                          ? g.resale.toLocaleString("ru") + " шт."
+                          : "на маркете"}
                       </em>
+                    ) : (
+                      g.total > 0 && (
+                        <Ribbon
+                          text={g.direct ? "Limited" : "раскуплен"}
+                          gone={!g.direct}
+                        />
+                      )
                     )}
                     <Art file={g.sticker.file} still />
                     {resale ? (
@@ -562,6 +596,9 @@ function Market({
 }
 
 type Received = {
+  // Only of an own gift: its number, and whether the others do not see it.
+  id: string | null
+  hidden: boolean
   sticker: Sticker
   date: number
   from: Someone
@@ -578,13 +615,16 @@ export function ReceivedGifts({
   name,
   avatar,
   person,
+  report,
 }: {
   id: number
   name: string
   avatar: number
   person: (id: number) => void
+  report: (text: string) => void
 }) {
-  const [open, setOpen] = useState<Received & { at: Pressed }>()
+  const [opened, setOpened] = useState<{ index: number; at: Pressed }>()
+  const [menu, setMenu] = useState<{ index: number; at: Point }>()
   const [list, setList] = useState<Received[]>([])
   const [next, setNext] = useState("")
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
@@ -606,6 +646,19 @@ export function ReceivedGifts({
       .catch(() => setState("failed"))
   }
   useEffect(() => more(""), [id])
+  function toggle(index: number) {
+    const { id, hidden } = list[index]
+    const put = (hidden: boolean) =>
+      setList((old) => old.map((g) => (g.id === id ? { ...g, hidden } : g)))
+    put(!hidden)
+    set("toggleGiftIsSaved", { received_gift_id: id, is_saved: hidden }).catch(
+      (e) => {
+        put(hidden)
+        report(explain(e))
+      },
+    )
+  }
+  const open = opened && list[opened.index]
   return (
     <>
       <div className="gifts">
@@ -616,11 +669,34 @@ export function ReceivedGifts({
               .filter(Boolean)
               .join("\n")}
             className={g.paint ? "unique" : undefined}
+            data-hidden={g.hidden || undefined}
             onPointerEnter={() => void count(g.facts.name).catch(() => {})}
-            onClick={(e) => setOpen({ ...g, at: pressed(e.currentTarget) })}
+            onClick={(e) =>
+              setOpened({ index: i, at: pressed(e.currentTarget) })
+            }
+            onContextMenu={(e) => {
+              e.preventDefault()
+              if (g.id)
+                setMenu({ index: i, at: { x: e.clientX, y: e.clientY } })
+            }}
           >
             {g.paint && <Backdrop paint={g.paint} unit={36} middle={56} />}
+            {!g.paint && g.from && (
+              <Avatar
+                chat={{
+                  id: g.from.id,
+                  title: g.from.name,
+                  avatar: g.from.avatar ?? 0,
+                }}
+              />
+            )}
+            {limited(g.facts)}
             <Art file={g.sticker.file} mark={`${id}/${i}/${g.sticker.file}`} />
+            {g.hidden && (
+              <span className="gift-veil" title="Видите только вы">
+                <Icon name="hidden" size={20} />
+              </span>
+            )}
             {g.title ? <small>{g.title}</small> : stars(g.stars)}
           </button>
         ))}
@@ -633,6 +709,26 @@ export function ReceivedGifts({
         </button>
       )}
       {state === "ready" && !list.length && <p>Подарков нет</p>}
+      {menu && (
+        <Menu
+          title="Подарок"
+          at={menu.at}
+          close={() => setMenu(undefined)}
+          items={[
+            {
+              icon: list[menu.index].hidden ? "eye" : "hidden",
+              label: list[menu.index].hidden
+                ? id > 0
+                  ? "Показать в профиле"
+                  : "Показать на странице"
+                : id > 0
+                  ? "Скрыть из профиля"
+                  : "Скрыть со страницы",
+              run: () => toggle(menu.index),
+            },
+          ]}
+        />
+      )}
       {open && (
         <GiftCard
           title={open.title}
@@ -646,13 +742,22 @@ export function ReceivedGifts({
           text={open.text}
           refunded={open.refunded}
           facts={open.facts}
-          pressed={open.at}
+          place={
+            open.id
+              ? {
+                  hidden: open.hidden,
+                  channel: id < 0,
+                  toggle: () => toggle(opened.index),
+                }
+              : undefined
+          }
+          pressed={opened.at}
           person={(who) => {
-            setOpen(undefined)
+            setOpened(undefined)
             // The profile of the owner is under this window.
             if (who !== id) person(who)
           }}
-          close={() => setOpen(undefined)}
+          close={() => setOpened(undefined)}
         />
       )}
     </>

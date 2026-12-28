@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { command, type Emote } from "./inbox"
 import { Icon } from "./icons"
 import { quietly } from "./native"
-import type { Settings } from "./settings"
+import { useSettings, type Settings } from "./settings"
 import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
@@ -29,7 +29,8 @@ export const react = (chat: number, id: number, e: Emote, remove: boolean) =>
     id,
     action: { kind: "react", emoji: e.emoji, custom: e.custom, remove },
   })
-// What a double click puts, see the settings.
+// The one reaction that is always at hand: the first above a menu, and what a double click
+// puts. See the settings.
 export const quick = (s: Settings): Emote =>
   s.quickCustom
     ? { emoji: "", custom: s.quickCustom }
@@ -174,7 +175,17 @@ export function Reactions({
   chosen: (e: Emote) => boolean
   pick: (e: Emote) => void
 }) {
-  const { list, any } = allowed
+  const { any } = allowed
+  const s = useSettings()
+  const list = useMemo(() => {
+    const own = quick(s)
+    const first =
+      allowed.list.find((e) => same(e, own)) ??
+      // A reaction of Premium is not named by the chat, it is enough that it takes any.
+      (own.custom && any ? own : null)
+    if (!s.quickOn || !first) return allowed.list
+    return [first, ...allowed.list.filter((e) => e !== first)]
+  }, [allowed, s.quickOn, s.quick, s.quickCustom])
   const [open, setOpen] = useState(!list.length)
   // The rest is made when it is needed for the first time.
   const [made, setMade] = useState(open)

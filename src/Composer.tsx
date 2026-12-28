@@ -1,39 +1,53 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { invoke } from "./ipc"
+import {
+  Attached,
+  lighten,
+  type Format,
+  type Manner,
+  type Upload,
+} from "./Attach"
 import {
   command,
   explain,
+  same,
   type Dialog,
+  type How,
   type Keyboard,
+  type Link,
   type Message,
+  type Quote,
 } from "./inbox"
+import { HowMenu, Waiting } from "./Later"
 import { BotMenu, Keys } from "./BotKeys"
 import { sameStyles, type Draft } from "./format"
 import { Editor, type EditorHandle } from "./RichText"
 import { EmojiPanel } from "./EmojiPanel"
+import { setPanel as holdRoom } from "./keys"
 import { Icon } from "./icons"
 import { phone, pick } from "./phone"
+import type { Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { Sheet, type Point } from "./Picker"
-import { base64 } from "./native"
+import { forgetChosen, handOver, LARGEST, untouched } from "./give"
+import { base64, quietly } from "./native"
+import { useQuoted } from "./quoted"
 import { RecordButton, Recorder, type Recording } from "./Recorder"
 import { change as setSettings, useSettings } from "./settings"
-import { size } from "./when"
+import { Suggest } from "./Suggest"
+export type { Upload } from "./Attach"
 
-type Format = "photo" | "video" | "file"
-export type Upload = {
-  name: string
-  size: number
-  token: string
-  format: Format
-  // A photo as a data address, to look at it before sending.
-  preview?: string | null
-}
+type Special = { kind: "sticker"; file: number } | { kind: "gif"; key: string }
 // Everything unfinished in one chat. It survives switching to another chat.
 export type Work = {
   draft: Draft
-  file?: Upload
+  files?: Upload[]
+  manner?: Manner
   answer?: number
+  // The part of the answered message, when only that is meant.
+  quote?: Quote
+  // The link that goes without a preview.
+  plain?: string
   editing?: { id: number; draft: Draft }
 }
 export const blank: Work = { draft: { text: "", entities: [] } }
@@ -84,65 +98,6 @@ export function Silent({
   )
 }
 
-// What is about to be sent, with a caption, as in Telegram.
-const sending: Record<Format, string> = {
-  photo: "Отправить фото",
-  video: "Отправить видео",
-  file: "Отправить файл",
-}
-function Attached({
-  file,
-  issue,
-  busy,
-  blocked,
-  send,
-  close,
-  children,
-}: {
-  file: Upload
-  issue: string
-  busy: boolean
-  blocked: boolean
-  send: () => void
-  close: () => void
-  children: ReactNode
-}) {
-  const [broken, setBroken] = useState(false)
-  return (
-    <Sheet
-      title={sending[file.format]}
-      busy={busy}
-      close={close}
-      kind="attached"
-    >
-      {file.preview && !broken ? (
-        <img
-          className="attached-photo"
-          src={file.preview}
-          alt={file.name}
-          onError={() => setBroken(true)}
-        />
-      ) : (
-        <div className="attached-file">
-          <Icon name={file.format} size={34} />
-          <span>
-            <b dir="auto">{file.name}</b>
-            <small>{size(file.size)}</small>
-          </span>
-        </div>
-      )}
-      <div className="caption">{children}</div>
-      {issue && <p role="alert">{issue}</p>}
-      <div className="buttons">
-        <button onClick={close}>Отмена</button>
-        <button className="primary" disabled={blocked} onClick={send}>
-          Отправить
-        </button>
-      </div>
-    </Sheet>
-  )
-}
-
 export function Composer({
   chat,
   work,
@@ -174,22 +129,38 @@ export function Composer({
   const [issue, setIssue] = useState("")
   const [attach, setAttach] = useState<Point>()
   const [panel, setPanel] = useState(false)
+  useLayoutEffect(() => holdRoom(panel), [panel])
+  useLayoutEffect(() => () => holdRoom(false), [])
+  // The panel goes when the keyboard has covered it.
+  const covered = useRef(0)
+  const uncover = () => {
+    clearTimeout(covered.current)
+    covered.current = window.setTimeout(() => setPanel(false), 380)
+  }
+  useEffect(() => () => clearTimeout(covered.current), [])
   const [recording, setRecording] = useState<{ held?: Point }>()
   const [over, setOver] = useState(false)
-  const [sticker, setSticker] = useState<number>()
+  // A sticker or a GIF that waits for a word of the user.
+  const [asked, setAsked] = useState<Special>()
   // The keyboard that was folded by hand.
   const [folded, setFolded] = useState(0)
-  const { file, editing } = work
-  const answer = messages.find((m) => m.id === work.answer)
+  const { files = [], editing, manner = {} } = work
+  const answer = useQuoted(chat.id, work.answer ?? 0, messages)
+  const [menu, setMenu] = useState<Point>()
+  const [waiting, setWaiting] = useState(false)
+  const [caret, setCaret] = useState(0)
+  const keysOf = useRef<((e: React.KeyboardEvent) => boolean) | undefined>(
+    undefined,
+  )
   const edited = messages.find((m) => m.id === editing?.id)
   const draft = editing?.draft ?? work.draft
   const text = draft.text
-  const limit = file || (edited && !edited.plain) ? 1024 : 4096
+  const limit = files.length || (edited && !edited.plain) ? 1024 : 4096
   const original: Draft | undefined = edited && {
     text: edited.caption ?? edited.text,
     entities: edited.entities ?? [],
   }
-  const lost = !!work.answer && !answer
+  const lost = answer === null
   const blocked =
     busy ||
     picking ||
@@ -199,7 +170,7 @@ export function Composer({
         (edited!.plain && !text.trim()) ||
         (original.text === text &&
           sameStyles(original.entities, draft.entities))
-      : (!file && !text.trim()) || lost)
+      : (!files.length && !text.trim()) || lost)
   const patch = (next: Partial<Work>) => change((old) => ({ ...old, ...next }))
   const write = (next: Draft) =>
     change((old) =>
@@ -224,12 +195,12 @@ export function Composer({
   // Then it goes back to the message line, so that the next words can be written at once.
   const had = useRef(false)
   useEffect(() => {
-    if (!file && !had.current) return
-    had.current = !!file
-    const next = file ? caption : editor
+    if (!files.length && !had.current) return
+    had.current = files.length > 0
+    const next = files.length ? caption : editor
     const timer = setTimeout(() => next.current?.focus())
     return () => clearTimeout(timer)
-  }, [file?.token])
+  }, [files.length > 0])
   // Letters that are typed past every field go into the message, as in Telegram.
   useEffect(() => {
     const typed = (e: KeyboardEvent) => {
@@ -242,17 +213,21 @@ export function Composer({
     window.addEventListener("keydown", typed)
     return () => window.removeEventListener("keydown", typed)
   }, [])
-  function discard() {
-    patch({ file: undefined })
-    if (file) command({ kind: "discard", chat: chat.id }).catch(() => {})
+  function discard(one?: Upload) {
+    const left = one ? files.filter((f) => f !== one) : []
+    forgetChosen(one ? [one] : files)
+    patch({ files: left, ...(left.length ? {} : { manner: undefined }) })
+    command({ kind: "discard", chat: chat.id, token: one?.token }).catch(
+      () => {},
+    )
   }
   function leave() {
     if (editing) patch({ editing: undefined })
-    else if (work.answer) patch({ answer: undefined })
+    else if (work.answer) patch({ answer: undefined, quote: undefined })
     else return false
     return true
   }
-  async function send() {
+  async function send(how?: How) {
     if (blocked) return
     setBusy(true)
     setIssue("")
@@ -270,14 +245,24 @@ export function Composer({
           kind: "send",
           chat: chat.id,
           ...draft,
-          answer: answer?.id,
-          attachment: file?.token,
+          answer: work.answer,
+          quote: work.quote,
+          attachments: manner?.raw
+            ? await untouched(files, chat.id)
+            : files.map((f) => f.token),
+          ...manner,
+          plain: !!work.plain,
+          how,
         })
-        if (keyboard?.force && answer?.id === keyboard.id)
+        if (keyboard?.force && work.answer === keyboard.id)
           command({ kind: "unkey", chat: chat.id }).catch(() => {})
         change(() => blank)
-        if (file) command({ kind: "discard", chat: chat.id }).catch(() => {})
-        sent()
+        forgetChosen(files)
+        if (files.length)
+          command({ kind: "discard", chat: chat.id }).catch(() => {})
+        // What waits for its time does not appear in the chat.
+        if (how?.at) report("Сообщение ждёт своего времени.")
+        else sent()
       }
     } catch (e) {
       setIssue(
@@ -296,37 +281,43 @@ export function Composer({
       focus()
     }
   }
-  async function extra(data: Recording | { kind: "sticker"; file: number }) {
+  async function extra(data: Recording | Special) {
     setIssue("")
-    await command({ ...data, chat: chat.id, answer: answer?.id })
-    patch({ answer: undefined })
+    await command({ ...data, chat: chat.id, answer: work.answer })
+    patch({ answer: undefined, quote: undefined })
     sent()
   }
-  const sendSticker = (id: number) =>
-    void extra({ kind: "sticker", file: id }).catch(() =>
-      setIssue("Не удалось отправить стикер. Проверьте права в чате."),
+  const sendSpecial = (what: Special) => {
+    setAsked(undefined)
+    setPanel(false)
+    void extra(what).catch(() =>
+      setIssue(
+        `Не удалось отправить ${what.kind === "gif" ? "GIF" : "стикер"}. Проверьте права в чате.`,
+      ),
     )
+  }
+  const offer = s.confirmSticker ? setAsked : sendSpecial
   async function choose(format: Format) {
     if (phone) {
       const kinds = {
-        photo: "image/jpeg,image/png",
+        photo: "image/jpeg,image/png,video/mp4,video/quicktime",
         video: "video/*",
         file: "",
       }
-      return take(await pick(kinds[format]), format)
+      return take(await pick(kinds[format], true), format)
     }
     setPicking(true)
     setIssue("")
     try {
-      const picked = await invoke<Upload | null>("choose_file", {
+      const picked = await invoke<Upload[]>("choose_file", {
         format,
         chat: chat.id,
       })
-      if (picked) patch({ file: picked })
+      await put(picked)
     } catch (e) {
       setIssue(
         e === "photo"
-          ? "Выберите JPG или PNG до 10 МБ или отправьте как файл."
+          ? "Фото бывают JPG или PNG до 10 МБ. Другое отправьте как файл."
           : e === "video"
             ? "Нужен MP4 с H.264. Другие форматы можно отправить как файл."
             : "Не удалось открыть файл.",
@@ -336,45 +327,83 @@ export function Composer({
       focus()
     }
   }
-  // A picture from the clipboard or a file dropped on the chat.
-  async function take(given: File | undefined, format?: Format) {
-    if (!given || picking || editing) return
+  // New files stand after those that are here already.
+  async function put(picked: Upload[]) {
+    if (!picked.length) return
+    const many = picked.length + files.length > 1
+    const light = await Promise.all(picked.map((f) => lighten(f, many)))
+    change((old) => ({
+      ...old,
+      editing: undefined,
+      files: [...(old.files ?? []), ...light],
+    }))
+  }
+  // A photo that was drawn on is a new file of the program, the chosen one is not touched.
+  async function edit(file: Upload, picture: Blob) {
+    const data = await base64(picture)
+    const made = await invoke<Upload>("paste_file", {
+      chat: chat.id,
+      name: file.name.replace(/\.\w+$/, "") + ".jpg",
+      data,
+    })
+    const drop = (token: string) =>
+      command({ kind: "discard", chat: chat.id, token }).catch(() => {})
+    // Telegram takes no photo that is a thin strip.
+    if (made.format !== "photo") {
+      void drop(made.token)
+      throw Error("photo")
+    }
+    made.preview = "data:image/jpeg;base64," + data
+    const light = await lighten(made, files.length > 1)
+    change((old) => ({
+      ...old,
+      files: old.files?.map((f) => (f.token === file.token ? light : f)),
+    }))
+    void drop(file.token)
+  }
+  // Pictures from the clipboard or files dropped on the chat.
+  async function take(all: File[], format?: Format) {
+    if (!all.length || picking || editing) return
     setPicking(true)
     setIssue("")
+    for (const given of all.slice(0, 50))
+      if (!(await bring(given, format === "file"))) break
+    setPicking(false)
+    focus()
+  }
+  async function bring(given: File, plain: boolean) {
     try {
-      if (given.size > 50 * 1024 * 1024) throw Error("size")
-      const data = await base64(given)
-      const picked = await invoke<Upload>("paste_file", {
-        chat: chat.id,
-        name: given.name || "image.png",
-        data,
-        plain: format === "file",
+      if (given.size > LARGEST) throw Error("size")
+      const slow = given.size > 24 * 1024 * 1024
+      // The phone makes a smaller one of it, see film.rs.
+      const film = phone && !plain && given.type.startsWith("video/")
+      const picked = await handOver(given, chat.id, plain, (part) => {
+        if (film && part === 1) setIssue("Готовим видео…")
+        else if (slow) setIssue(`Готовим файл… ${Math.round(part * 100)} %`)
       })
-      if (picked.format === "photo")
-        picked.preview = `data:${given.type || "image/png"};base64,${data}`
-      patch({ file: picked })
-    } catch {
+      if (slow || film) setIssue("")
+      await put([picked])
+      return true
+    } catch (e) {
       setIssue(
-        given.size > 50 * 1024 * 1024
-          ? phone
-            ? "Файл должен быть не больше 50 МБ."
-            : "Файлы больше 50 МБ прикрепляйте скрепкой."
-          : "Не удалось прикрепить файл.",
+        given.size > LARGEST
+          ? "Telegram не примет файл больше 2 ГБ."
+          : e === "video"
+            ? "Не удалось подготовить видео. Не сворачивайте программу и попробуйте ещё раз или отправьте его как файл."
+            : "Не удалось прикрепить файл.",
       )
-    } finally {
-      setPicking(false)
-      focus()
     }
   }
   const latest = useRef(take)
   latest.current = take
   useEffect(() => {
     const chosen = (e: ClipboardEvent) => {
-      if (document.querySelector("dialog[open]")) return
-      const image = [...(e.clipboardData?.files ?? [])][0]
-      if (!image) return
+      // More pictures may be added while the window with the first ones is open.
+      if (document.querySelector("dialog[open]:not(.attached)")) return
+      const files = [...(e.clipboardData?.files ?? [])]
+      if (!files.length) return
       e.preventDefault()
-      void latest.current(image)
+      void latest.current(files)
     }
     // Files are accepted over the whole conversation.
     const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files")
@@ -382,7 +411,7 @@ export function Composer({
     const leave = (e: DragEvent) => !e.relatedTarget && setOver(false)
     const drop = (e: DragEvent) => {
       setOver(false)
-      if (files(e)) void latest.current(e.dataTransfer!.files[0])
+      if (files(e)) void latest.current([...e.dataTransfer!.files])
     }
     window.addEventListener("paste", chosen)
     window.addEventListener("dragenter", enter)
@@ -395,7 +424,10 @@ export function Composer({
       window.removeEventListener("drop", drop)
     }
   }, [])
-  const empty = !editing && !file && !text.trim()
+  const empty = !editing && !files.length && !text.trim()
+  useDraft(chat, work, change)
+  const link = useLink(editing || files.length ? "" : text)
+  const shown = link && work.plain !== link.url ? link : undefined
   // What is answered or edited lies inside the same rounded field.
   const context = (editing || work.answer) && (
     <div className="context-line">
@@ -404,10 +436,18 @@ export function Composer({
         <b>
           {editing
             ? "Редактирование"
-            : "Ответ" + (answer && !answer.out ? " · " + answer.sender : "")}
+            : (work.quote ? "Ответ на цитату" : "Ответ") +
+              (answer && !answer.out ? " · " + answer.sender : "")}
         </b>
         <small dir="auto">
-          {(editing ? edited : answer)?.text ?? "Сообщение больше недоступно"}
+          {editing
+            ? (edited?.text ?? "Сообщение больше недоступно")
+            : (work.quote?.text ??
+              (answer
+                ? answer.text
+                : lost
+                  ? "Сообщение больше недоступно"
+                  : "…"))}
         </small>
       </span>
       <button
@@ -420,13 +460,45 @@ export function Composer({
       </button>
     </div>
   )
+  const behind = shown && !editing && (
+    <div className="context-line">
+      <Icon name="link" />
+      <span>
+        <b dir="auto">{shown.site || shown.title || "Ссылка"}</b>
+        <small dir="auto">
+          {shown.site ? shown.title || shown.text : shown.text}
+        </small>
+      </span>
+      <button
+        type="button"
+        className="flat"
+        aria-label="Без предпросмотра ссылки"
+        title="Без предпросмотра ссылки"
+        onClick={() => patch({ plain: shown.url })}
+      >
+        <Icon name="close" size={20} />
+      </button>
+    </div>
+  )
   const keys = keyboard && keyboard.rows.length > 0 ? keyboard : undefined
   return (
     <div className="composer">
+      {!editing && !recording && !files.length && (
+        <Suggest
+          chat={chat}
+          bot={bot}
+          text={text}
+          caret={caret}
+          keys={keysOf}
+          choose={(row) =>
+            editor.current?.complete(row.from, row.text, row.entity)
+          }
+        />
+      )}
       {over && (
         <div className="drop-hint">Отпустите, чтобы прикрепить файл</div>
       )}
-      {issue && !file && (
+      {issue && !files.length && (
         <p role="alert">
           {issue}
           <button
@@ -438,14 +510,24 @@ export function Composer({
           </button>
         </p>
       )}
-      {file && !editing && (
+      {files.length > 0 && !editing && (
         <Attached
-          file={file}
+          files={files}
+          chat={chat}
+          manner={manner}
+          change={(manner) => patch({ manner })}
           issue={issue}
           busy={busy}
-          close={discard}
+          close={() => discard()}
+          remove={discard}
+          edit={edit}
+          add={() =>
+            void choose(
+              files.every((f) => f.format === "file") ? "file" : "photo",
+            )
+          }
           blocked={blocked}
-          send={() => void send()}
+          send={(how) => void send(how)}
         >
           <Editor
             handle={caption}
@@ -497,10 +579,13 @@ export function Composer({
           </button>
           <div className="line-pill">
             {context}
+            {behind}
             <div className="line-field">
               <Editor
                 handle={editor}
-                touched={() => phone && setPanel(false)}
+                touched={() => phone && panel && uncover()}
+                keys={keysOf}
+                moved={setCaret}
                 hint={keys && folded !== keys.id ? keys.hint : undefined}
                 value={draft}
                 change={write}
@@ -521,7 +606,7 @@ export function Composer({
                       m.state === "sent" &&
                       (m.plain || m.caption),
                   )
-                  if (mine && !file)
+                  if (mine && !files.length)
                     patch({
                       editing: {
                         id: mine.id,
@@ -533,6 +618,17 @@ export function Composer({
                     })
                 }}
               />
+              {chat.scheduled && !text && (
+                <button
+                  type="button"
+                  className="flat"
+                  aria-label="Отложенные сообщения"
+                  title="Отложенные сообщения"
+                  onClick={() => setWaiting(true)}
+                >
+                  <Icon name="later" size={24} />
+                </button>
+              )}
               {gift && empty && (
                 <button
                   type="button"
@@ -591,6 +687,11 @@ export function Composer({
               disabled={blocked}
               aria-label={editing ? "Сохранить" : "Отправить"}
               title={editing ? "Сохранить" : "Отправить"}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                if (!blocked && !editing)
+                  setMenu({ x: e.clientX, y: e.clientY })
+              }}
             >
               <Icon
                 key={String(!!editing)}
@@ -613,30 +714,32 @@ export function Composer({
         <EmojiPanel
           close={() => setPanel(false)}
           insert={(emoji, id) => editor.current?.insert(emoji, id)}
-          sticker={(id) => {
-            if (s.confirmSticker) return setSticker(id)
-            setPanel(false)
-            sendSticker(id)
-          }}
+          chat={chat.id}
+          sticker={(file) => offer({ kind: "sticker", file })}
+          gif={(file: Attachment) => offer({ kind: "gif", key: file.key })}
         />
       )}
-      {sticker !== undefined && (
+      {menu && (
+        <HowMenu
+          at={menu}
+          chat={chat}
+          send={(how) => void send(how)}
+          close={() => setMenu(undefined)}
+        />
+      )}
+      {waiting && (
+        <Waiting chat={chat} report={report} close={() => setWaiting(false)} />
+      )}
+      {asked && (
         <Sheet
-          title="Отправить стикер?"
+          title={asked.kind === "gif" ? "Отправить GIF?" : "Отправить стикер?"}
           busy={false}
           kind="light"
-          close={() => setSticker(undefined)}
+          close={() => setAsked(undefined)}
         >
           <div className="buttons">
-            <button onClick={() => setSticker(undefined)}>Отмена</button>
-            <button
-              className="primary"
-              onClick={() => {
-                setSticker(undefined)
-                setPanel(false)
-                sendSticker(sticker)
-              }}
-            >
+            <button onClick={() => setAsked(undefined)}>Отмена</button>
+            <button className="primary" onClick={() => sendSpecial(asked)}>
               Отправить
             </button>
           </div>
@@ -648,12 +751,88 @@ export function Composer({
           at={attach}
           close={() => setAttach(undefined)}
           items={[
-            { icon: "photo", label: "Фото", run: () => void choose("photo") },
-            { icon: "video", label: "Видео", run: () => void choose("video") },
-            { icon: "file", label: "Файл", run: () => void choose("file") },
+            {
+              icon: "photo",
+              label: "Фото и видео",
+              run: () => void choose("photo"),
+            },
+            { icon: "file", label: "Файлы", run: () => void choose("file") },
           ]}
         />
       )}
     </div>
   )
+}
+
+// The unfinished message goes to the other devices of the user, and comes from them.
+function useDraft(
+  chat: Dialog,
+  work: Work,
+  change: (patch: (old: Work) => Work) => void,
+) {
+  const mine = { ...work.draft, answer: work.answer ?? 0 }
+  const theirs = {
+    text: chat.draft?.text ?? "",
+    entities: chat.draft?.entities ?? [],
+    answer: chat.draft?.answer ?? 0,
+  }
+  // What Telegram knows about it for sure.
+  const known = useRef(theirs)
+  useEffect(() => {
+    const untouched = same(mine, known.current) || (!mine.text && !mine.answer)
+    known.current = theirs
+    if (untouched && !same(mine, theirs))
+      change((old) => ({
+        ...old,
+        draft: { text: theirs.text, entities: theirs.entities },
+        answer: theirs.answer || undefined,
+      }))
+  }, [chat.draft])
+  const save = useRef(() => {})
+  save.current = () => {
+    if (same(mine, known.current)) return
+    known.current = mine
+    command({
+      kind: "draft",
+      chat: chat.id,
+      text: mine.text,
+      entities: mine.entities,
+      answer: mine.answer || undefined,
+    }).catch(() => {})
+  }
+  useEffect(() => {
+    const timer = setTimeout(() => save.current(), 1500)
+    return () => clearTimeout(timer)
+  }, [work.draft, work.answer])
+  // A phone stops the program soon after it is left, the text must not wait for the timer.
+  useEffect(() => {
+    const left = () => document.hidden && save.current()
+    document.addEventListener("visibilitychange", left)
+    return () => document.removeEventListener("visibilitychange", left)
+  }, [])
+  useEffect(() => () => save.current(), [])
+}
+
+const address =
+  /(https?:\/\/|www\.)[^\s]+|(^|\s)[\p{L}\d-]+(\.[\p{L}\d-]+)*\.(com|ru|org|net|me|io|dev|app|рф|tv|gg|ai|co)(\/\S*)?(?=\s|$)/iu
+// What the first link of the text will show under the message.
+function useLink(text: string) {
+  const first = address.exec(text)?.[0].trim()
+  const [link, setLink] = useState<Link>()
+  useEffect(() => {
+    if (!first) return setLink(undefined)
+    let live = true
+    const timer = setTimeout(
+      () =>
+        quietly<Link | null>({ kind: "preload", text: first })
+          .then((l) => live && setLink(l ?? undefined))
+          .catch(() => live && setLink(undefined)),
+      500,
+    )
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [first])
+  return first ? link : undefined
 }

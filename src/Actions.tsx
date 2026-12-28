@@ -1,6 +1,7 @@
 import { phone } from "./phone"
 import { useEffect, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
+import { Lift } from "./Lift"
 import { Sheet, type Point } from "./Picker"
 import { Rows } from "./Menu"
 import { Icon } from "./icons"
@@ -16,6 +17,7 @@ import { PostStats } from "./Stats"
 import { react, Reactions, same, type Allowed } from "./Reactions"
 import { act, isSticker, source } from "./Media"
 import { copyImage } from "./native"
+import { Share } from "./Select"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { Shape } from "./Shapes"
@@ -51,7 +53,13 @@ const reasons: Record<string, string> = {
   unread: "Ещё не прочитано",
 }
 // What was under the pointer when the menu was opened.
-export type Spot = Point & { picked: string; link?: string; image?: boolean }
+export type Spot = Point & {
+  picked: string
+  link?: string
+  image?: boolean
+  // The part of a post that was pressed.
+  id?: number
+}
 
 export function Actions({
   message: m,
@@ -59,6 +67,8 @@ export function Actions({
   dialogs,
   spot,
   reply,
+  quote,
+  select,
   edit,
   report,
   reactions,
@@ -72,6 +82,10 @@ export function Actions({
   dialogs: Dialog[]
   spot: Spot
   reply?: () => void
+  // An answer to the marked words only.
+  quote?: (part: string) => void
+  // Begins to choose several messages.
+  select: () => void
   edit: () => void
   report: (text: string) => void
   reactions: boolean
@@ -135,10 +149,13 @@ export function Actions({
   if (!ready) return null
   if (mode === "forward")
     return (
-      <Forward
+      <Share
+        chat={chat}
         dialogs={dialogs}
+        messages={[m]}
+        report={report}
+        done={() => {}}
         close={close}
-        pick={(target) => void apply({ kind: "forward", target })}
       />
     )
   if (mode === "delete")
@@ -171,24 +188,31 @@ export function Actions({
   const file = m.attachment
   const saved = file && !file.lost && !isSticker(file) && allowed
   const stay = () => {}
-  return (
-    <Sheet title="Сообщение" at={spot} close={close} busy={false}>
-      {(emoji.list.length > 0 || emoji.any) && (
-        <Reactions
-          allowed={emoji}
-          chosen={chosen}
-          pick={(e) => {
-            close()
-            react(chat.id, id, e, chosen(e)).catch(() =>
-              report("Telegram не принял эту реакцию."),
-            )
-          }}
-        />
-      )}
+  const line = (emoji.list.length > 0 || emoji.any) && (
+    <Reactions
+      allowed={emoji}
+      chosen={chosen}
+      pick={(e) => {
+        close()
+        react(chat.id, id, e, chosen(e)).catch(() =>
+          report("Telegram не принял эту реакцию."),
+        )
+      }}
+    />
+  )
+  const rows = (
+    <>
       <Rows
         close={close}
         items={[
           reply && { icon: "reply", label: "Ответить", run: reply },
+          !!quote &&
+            !!spot.picked &&
+            own?.includes(spot.picked) && {
+              icon: "quote",
+              label: "Ответить на цитату",
+              run: () => quote(spot.picked),
+            },
           rights?.edit &&
             (m.plain || m.caption !== null) && {
               icon: "edit",
@@ -234,6 +258,15 @@ export function Actions({
                   .then(() => report("Трек теперь в вашем профиле."))
                   .catch((e) => report(explain(e))),
             },
+          !!saved &&
+            file.kind === "gif" && {
+              icon: "gif",
+              label: "Сохранить GIF",
+              run: () =>
+                void command({ kind: "saveGif", key: file.key, on: true })
+                  .then(() => report("GIF теперь среди ваших."))
+                  .catch((e) => report(explain(e))),
+            },
           !!saved && {
             icon: "save",
             label: phone ? "Поделиться или сохранить" : "Сохранить как…",
@@ -261,6 +294,18 @@ export function Actions({
         >
           <Shape name="pin" size={20} />
           <span>{pinned ? "Открепить" : "Закрепить"}</span>
+        </button>
+      )}
+      {m.state !== "pending" && (
+        <button
+          className="row"
+          onClick={() => {
+            close()
+            select()
+          }}
+        >
+          <Icon name="checkbox" size={20} />
+          <span>Выбрать</span>
         </button>
       )}
       {m.edited && (
@@ -298,6 +343,27 @@ export function Actions({
       {!m.deleted && !rights && !reply && (
         <small className="note">Нет доступных действий</small>
       )}
+    </>
+  )
+  if (phone)
+    return (
+      <Lift
+        title="Сообщение"
+        of={() =>
+          document
+            .querySelector(`.conversation:not(.ghost) [data-mid="${id}"]`)
+            ?.closest<HTMLElement>(".bubble")
+        }
+        top={line || undefined}
+        close={close}
+      >
+        {rows}
+      </Lift>
+    )
+  return (
+    <Sheet title="Сообщение" at={spot} close={close} busy={false}>
+      {line}
+      {rows}
     </Sheet>
   )
 }

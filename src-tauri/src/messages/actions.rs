@@ -1,7 +1,6 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::io::Write;
-use tauri::Manager;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -65,8 +64,49 @@ pub enum Inspect {
     },
     // A part of the history that is only looked at: nothing is marked as read.
     Peek {
+        ticket: u64,
         chat: i64,
         from: i64,
+    },
+    // Who is in a chat. See groups.rs.
+    Members {
+        chat: i64,
+        list: String,
+        #[serde(default)]
+        query: String,
+        #[serde(default)]
+        offset: i64,
+    },
+    // What was done in a chat lately, for its administrators.
+    Events {
+        chat: i64,
+        from: String,
+    },
+    // Where a link leads. See links.rs.
+    Follow {
+        url: String,
+    },
+    // What a link in an unfinished message will show.
+    Preload {
+        text: String,
+    },
+    // Chats and people anywhere in Telegram.
+    Find {
+        query: String,
+    },
+    // Members of a chat who can be named in it.
+    Mention {
+        chat: i64,
+        query: String,
+    },
+    // The oldest message where the user is named, or with a new reaction.
+    Unseen {
+        chat: i64,
+        hearts: bool,
+    },
+    // The messages of a chat that wait for their time.
+    Waiting {
+        chat: i64,
     },
     // One of the listed methods with its own fields, see manage.rs.
     Get {
@@ -77,6 +117,11 @@ pub enum Inspect {
     Tools {
         chat: i64,
     },
+    // The colours, the symbols and the background of a channel or a group.
+    Style {
+        chat: i64,
+    },
+    Symbols,
     Names {
         ids: Vec<i64>,
     },
@@ -145,6 +190,11 @@ pub enum Inspect {
         id: i64,
     },
     Contacts,
+    // The calls that have been made, the newest first.
+    Calls {
+        offset: String,
+        missed: bool,
+    },
     Packs {
         custom: bool,
     },
@@ -153,6 +203,13 @@ pub enum Inspect {
     },
     Recent,
     Favorites,
+    // The saved GIFs, and those that are looked for. See gifs.rs.
+    Gifs,
+    Hunt {
+        chat: i64,
+        query: String,
+        offset: String,
+    },
     Known {
         ids: Vec<String>,
     },
@@ -167,6 +224,10 @@ pub enum Inspect {
     },
     Username {
         name: String,
+    },
+    // The files of a voice or of a list of tracks stay at hand when another chat is opened.
+    Keep {
+        keys: Vec<String>,
     },
     // Load a file of the shelf.
     Fetch {
@@ -216,8 +277,21 @@ pub(super) enum Step {
     Read,
     // The chat and the messages that have already come.
     Peek(i64, Vec<Value>),
+    Waiting(i64),
+    // The list of members and the search in it.
+    Crowd(String, String),
+    Events,
+    Follow,
+    // What is written beforehand for the chat behind a link.
+    Behind(Value),
+    Invite(String),
+    Preload,
+    Find(String, Vec<Value>),
+    Mention,
+    Unseen,
     Plain,
     Tools(i64),
+    Style(i64),
     Replies,
     // Where the page of an album has begun, for the others nothing.
     Stories(Option<i64>),
@@ -245,6 +319,10 @@ pub(super) enum Step {
     Forwards,
     Posts,
     Stickers,
+    Gifs,
+    // First comes the name of the bot, then the bot.
+    Hunter(gifs::Hunt),
+    Found,
     Then(Value, Box<Step>),
     // What stands before the photos of a person: the one that the user has set for him.
     Portrait(i64),
@@ -255,9 +333,11 @@ pub(super) enum Step {
     Ledger,
     Chats,
     People,
+    Called,
     Packs,
     Gifts,
-    Received,
+    // Whether the gifts belong to the user or to a channel where the user posts.
+    Received(bool),
     Worth,
     Username,
     Shelf(String),
@@ -270,16 +350,24 @@ pub(super) enum Step {
 impl Step {
     // The answer makes sense only while the same chat is open.
     pub(super) fn bound(&self) -> bool {
-        matches!(self, Step::Message | Step::Read)
+        matches!(
+            self,
+            Step::Message | Step::Read | Step::Hunter(_) | Step::Found
+        )
     }
 }
 
 #[tauri::command]
 pub async fn inspect(
     app: tauri::AppHandle,
-    service: tauri::State<'_, crate::dispatcher::Service>,
+    window: tauri::WebviewWindow,
+    service: crate::accounts::Mine,
     request: Inspect,
 ) -> Result<Value, ()> {
+    let peek = match &request {
+        Inspect::Peek { ticket, .. } => Some(*ticket),
+        _ => None,
+    };
     let preview = matches!(
         request,
         Inspect::Preview { .. } | Inspect::Custom { .. } | Inspect::Art { .. }
@@ -296,10 +384,14 @@ pub async fn inspect(
         .map_err(|_| ())?;
     rx.await.map_err(|_| ())?.map_err(|_| ())?;
     let value = result.await.map_err(|_| ())?.ok_or(())?;
+    if value["secret"] == true && peek.is_some_and(|ticket| !crate::guard::preview(&window, ticket))
+    {
+        return Err(());
+    }
     if !preview {
         return Ok(value);
     }
-    let root = app.path().app_local_data_dir().map_err(|_| ())?;
+    let (root, base) = (service.dir.clone(), service.root.clone());
     tauri::async_runtime::spawn_blocking(move || {
         if !value["tags"].is_null() {
             // A complete file is found by its key, a beginning lies among the files of TDLib.
@@ -315,7 +407,7 @@ pub async fn inspect(
         let p = std::path::Path::new(string(&value["path"]));
         // Some emoji are only a shape and take the colour of the text.
         let mark = if value["tint"] == true { "tint:" } else { "" };
-        crate::media::sticker_image(p, &root)
+        crate::media::sticker_image(p, &root, &base)
             .map(|data| Value::String(mark.to_owned() + &data))
             .ok_or(())
     })
@@ -473,9 +565,15 @@ impl Model {
             Inspect::Thumb { chat } => {
                 Query::Ready(self.dialogs.items.get(&chat)?.mini.as_str().into())
             }
-            Inspect::Peek { chat, from } if from >= 0 && self.dialogs.items.contains_key(&chat) => {
+            Inspect::Peek { chat, from, .. }
+                if from >= 0 && self.dialogs.items.contains_key(&chat) =>
+            {
                 pins::history(chat, from, vec![])
             }
+            Inspect::Waiting { chat } if self.dialogs.items.contains_key(&chat) => Query::Ask(
+                json!({"@type":"getChatScheduledMessages","chat_id":chat}),
+                Step::Waiting(chat),
+            ),
             Inspect::Custom { id } if id.parse::<i64>().ok()? != 0 => Query::Ask(
                 json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[id]}),
                 Step::Custom,
@@ -507,6 +605,15 @@ impl Model {
             | Inspect::Ledger { .. }
             | Inspect::Checkout { .. }
             | Inspect::Pay { .. }) => return self.stars_query(request),
+            request @ (Inspect::Gifs | Inspect::Hunt { .. }) => return self.gif_query(request),
+            request @ (Inspect::Members { .. } | Inspect::Events { .. }) => {
+                return self.crowd_query(request)
+            }
+            request @ (Inspect::Follow { .. }
+            | Inspect::Preload { .. }
+            | Inspect::Find { .. }
+            | Inspect::Mention { .. }
+            | Inspect::Unseen { .. }) => return self.link_query(request),
             other => return self.people_query(other),
         })
     }
@@ -521,7 +628,7 @@ impl Model {
                 ))
             }
             Step::Card(id) => ready(self.dialogs.profile(id, v)?),
-            Step::Commands => ready(bots::commands(v)),
+            Step::Commands => ready(bots::commands(v, &self.dialogs)),
             Step::Callback if kind(v) == "callbackQueryAnswer" => {
                 ready(json!({"text":v["text"],"alert":v["show_alert"],"url":v["url"]}))
             }
@@ -547,6 +654,7 @@ impl Model {
                 _ => return None,
             }),
             Step::Peek(chat, rows) => self.peeked(chat, rows, v),
+            Step::Waiting(chat) => self.waiting(chat, v),
             Step::Custom if kind(v) == "stickers" => {
                 let s = &v["stickers"][0];
                 self.sticker(s)?;
@@ -588,6 +696,15 @@ impl Model {
             | Step::Live { .. }
             | Step::Posts
             | Step::Forwards) => self.managed(step, v),
+            step @ (Step::Crowd(..) | Step::Events) => self.crowd_result(step, v),
+            step @ (Step::Gifs | Step::Hunter(_) | Step::Found) => self.gif_result(step, v),
+            step @ (Step::Follow
+            | Step::Behind(_)
+            | Step::Invite(_)
+            | Step::Preload
+            | Step::Find(..)
+            | Step::Mention
+            | Step::Unseen) => self.link_result(step, v),
             step @ (Step::Market
             | Step::Offers(_)
             | Step::Ledger
@@ -604,7 +721,7 @@ impl Model {
                 .map(|s| {
                     json!({"id":s["id"],"current":s["is_current"],"app":format!("{} {}",string(&s["application_name"]),string(&s["application_version"])),
                         "device":string(&s["device_model"]),"system":format!("{} {}",string(&s["platform"]),string(&s["system_version"])),
-                        "active":s["last_active_date"],"place":s["location"],"pending":s["is_password_pending"]})
+                        "kind":string(&s["type"]["@type"]).trim_start_matches("sessionType"),"active":s["last_active_date"],"place":s["location"],"pending":s["is_password_pending"]})
                 })
                 .collect(),
             "messageProperties" => {
@@ -700,6 +817,7 @@ impl Model {
                 let s = self.stickers.get(&file)?;
                 json!({"@type":"inputMessageSticker","sticker":{"@type":"inputSticker","sticker":{"@type":"inputFileId","id":file},"width":s["width"],"height":s["height"]},"emoji":s["emoji"]})
             }
+            Command::Gif { key, .. } => self.gif_content(&key)?,
             Command::Voice {
                 audio,
                 duration,
@@ -749,21 +867,13 @@ impl Model {
         answer: Option<i64>,
         content: Value,
         reply: Reply,
-        mut send: impl FnMut(Value),
+        send: impl FnMut(Value),
     ) {
-        // Subscribers write to a channel in one chat, an answer goes to one of them.
-        let topic = answer.and_then(|id| Some(self.thread.rows.get(&id)?.topic.clone()));
-        let topic = topic.filter(|_| self.dialogs.rights(chat).direct);
-        if topic.is_none() && self.dialogs.rights(chat).direct {
-            let _ = reply.send(Err("topic"));
-            return;
-        }
-        self.serial += 1;
-        self.pending.insert(self.serial, reply);
-        send(
-            json!({"@type":"sendMessage","chat_id":chat,"topic_id":topic,"@extra":{"send":self.serial},
-            "reply_to":answer.map(|id|json!({"@type":"inputMessageReplyToMessage","message_id":id})),
-            "input_message_content":content}),
-        );
+        let post = sending::Post {
+            chat,
+            answer,
+            ..Default::default()
+        };
+        self.post(post, vec![vec![content]], reply, send)
     }
 }

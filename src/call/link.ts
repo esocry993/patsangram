@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { account, invokeFor } from "../ipc"
 import { command } from "../inbox"
 import { inspect } from "../native"
 import { Cipher } from "./cipher"
@@ -52,24 +52,27 @@ export function iceServers(servers: Server[]) {
 }
 
 // Packets may come before the call is ready, so they are collected from the start.
-const inbox = new Map<number, string[]>()
-const readers = new Map<number, (data: string) => void>()
-let listening = false
+// Every account has a queue of its own that is read once and to the end: a second reader
+// would take the packets away from the first.
+const inbox = new Map<string, string[]>()
+const readers = new Map<string, (data: string) => void>()
+const listening = new Set<number>()
+const name = (call: number, slot = account()) => slot + "/" + call
 export function listen() {
-  if (listening) return
-  listening = true
+  const slot = account()
+  if (listening.has(slot)) return
+  listening.add(slot)
   void (async () => {
     for (;;) {
-      const packets = await invoke<[number, string][]>("signals")
+      const packets = await invokeFor<[number, string][]>(slot, "signals")
       for (const [call, data] of packets) {
-        const reader = readers.get(call)
+        const id = name(call, slot)
+        const reader = readers.get(id)
         if (reader) reader(data)
-        else inbox.set(call, [...(inbox.get(call) ?? []), data].slice(-300))
+        else inbox.set(id, [...(inbox.get(id) ?? []), data].slice(-300))
       }
     }
-  })().catch(() => {
-    listening = false
-  })
+  })().catch(() => listening.delete(slot))
 }
 
 // One call: from the encrypted packets of Telegram to sound and picture.
@@ -125,9 +128,9 @@ export class Link {
           .catch(() => {})
       },
     })
-    readers.set(this.call, (data) => sctp.receive(decode(data)))
-    const early = inbox.get(this.call) ?? []
-    inbox.delete(this.call)
+    readers.set(name(this.call), (data) => sctp.receive(decode(data)))
+    const early = inbox.get(name(this.call)) ?? []
+    inbox.delete(name(this.call))
     early.forEach((data) => sctp.receive(decode(data)))
     this.peer.start(microphone, camera)
   }
@@ -138,8 +141,8 @@ export class Link {
     await this.peer?.show(camera)
   }
   close() {
-    readers.delete(this.call)
-    inbox.delete(this.call)
+    readers.delete(name(this.call))
+    inbox.delete(name(this.call))
     this.sctp?.close()
     this.peer?.close()
   }

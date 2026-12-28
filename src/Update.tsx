@@ -1,6 +1,8 @@
 import { openLink, phone } from "./phone"
 import { useEffect, useState } from "react"
 import { Channel, invoke } from "@tauri-apps/api/core"
+import { version } from "../package.json"
+import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { notes } from "./notes"
 import { Sheet } from "./Picker"
@@ -77,6 +79,55 @@ export function Update({ report }: { report: (text: string) => void }) {
         />
       )}
     </>
+  )
+}
+
+// The version that runs, and a question whether there is a newer one.
+export function Version() {
+  const [state, setState] = useState<"" | "asking" | "last" | "failed">("")
+  const [release, setRelease] = useState<Release>()
+  const [open, setOpen] = useState(false)
+  const ask = () => {
+    setState("asking")
+    invoke<Release | null>("release")
+      .then((r) => {
+        setRelease(r?.version ? r : undefined)
+        setOpen(!!r?.version)
+        setState(r?.version ? "" : "last")
+      })
+      .catch(() => setState("failed"))
+  }
+  return (
+    <div className="about">
+      <img src="/mark.svg" alt="" />
+      <b>{NAME}</b>
+      <small>Версия {version}</small>
+      <button
+        className="about-ask"
+        disabled={state === "asking"}
+        onClick={() => (release ? setOpen(true) : ask())}
+      >
+        {release
+          ? "Обновить до " + release.version
+          : state === "asking"
+            ? "Проверяем…"
+            : "Проверить обновления"}
+      </button>
+      <small role="status">
+        {state === "last"
+          ? "Стоит последняя версия"
+          : state === "failed"
+            ? "Не удалось проверить. Нужен интернет."
+            : ""}
+      </small>
+      {open && release && (
+        <News
+          release={release}
+          install={() => void invoke("update").catch(() => setOpen(false))}
+          close={() => setOpen(false)}
+        />
+      )}
+    </div>
   )
 }
 

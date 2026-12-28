@@ -73,6 +73,14 @@ test("voice picture is unpacked from five-bit values", () => {
 test("damaged settings fall back to the defaults field by field", () => {
   assert.deepEqual(restore(null), defaults)
   assert.deepEqual(restore("{broken"), defaults)
+  // The wallpaper that nobody has chosen follows the design, a chosen one stays.
+  const older = (wallpaper, dim) => {
+    const s = restore(JSON.stringify({ wallpaper, dim }))
+    return [s.wallpaper, s.dim, s.look]
+  }
+  assert.deepEqual(older("night", 20), ["auto", 0, 2])
+  assert.deepEqual(older("sea", 20), ["sea", 20, 2])
+  assert.equal(restore('{"wallpaper":"night","look":2}').wallpaper, "night")
   const s = restore(
     JSON.stringify({
       theme: "light",

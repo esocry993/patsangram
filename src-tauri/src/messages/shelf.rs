@@ -4,29 +4,75 @@ use std::collections::VecDeque;
 const LIMIT: usize = 6000;
 
 // Files shown outside the open chat: profile photos, shared media, backgrounds.
+// An avatar, a picker result and a file from a chat can have the same TDLib id.
+// Only the latter keys expire when that chat becomes protected.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+    General,
+    Picker,
+    Chat(i64),
+}
 #[derive(Default)]
 pub struct Shelf {
     pub items: Arc<HashMap<String, Attachment>>,
-    keys: HashMap<i64, String>,
-    order: VecDeque<(i64, String)>,
+    keys: HashMap<(Source, i64), String>,
+    order: VecDeque<(Source, i64, String)>,
 }
 impl Shelf {
-    // One key for one file, so that it is downloaded and shown once.
     pub fn put(&mut self, a: Attachment) -> Attachment {
-        if let Some(old) = self.keys.get(&a.file).and_then(|k| self.items.get(k)) {
+        self.store(Source::General, a)
+    }
+    pub(super) fn shared(&mut self, chat: i64, a: Attachment) -> Attachment {
+        self.store(Source::Chat(chat), a)
+    }
+    pub(super) fn animation(&mut self, a: Attachment) -> Attachment {
+        self.store(Source::Picker, a)
+    }
+    pub(super) fn gif(&self, key: &str) -> Option<&Attachment> {
+        let a = self.items.get(key)?;
+        (a.is_gif() && self.keys.get(&(Source::Picker, a.file))? == key).then_some(a)
+    }
+    fn store(&mut self, source: Source, a: Attachment) -> Attachment {
+        let id = (source, a.file);
+        if let Some(old) = self.keys.get(&id).and_then(|k| self.items.get(k)) {
             return old.clone();
         }
+        self.insert(source, a.clone());
+        self.keys.insert(id, a.key.clone());
+        a
+    }
+    fn insert(&mut self, source: Source, a: Attachment) {
         let items = Arc::make_mut(&mut self.items);
         if self.order.len() >= LIMIT {
-            if let Some((file, key)) = self.order.pop_front() {
-                self.keys.remove(&file);
+            if let Some((source, file, key)) = self.order.pop_front() {
+                if self.keys.get(&(source, file)) == Some(&key) {
+                    self.keys.remove(&(source, file));
+                }
                 items.remove(&key);
             }
         }
-        self.keys.insert(a.file, a.key.clone());
-        self.order.push_back((a.file, a.key.clone()));
-        items.insert(a.key.clone(), a.clone());
-        a
+        self.order.push_back((source, a.file, a.key.clone()));
+        items.insert(a.key.clone(), a);
+    }
+    // A kept copy has its own key, independent of the shared media list.
+    pub fn keep(&mut self, chat: i64, a: Attachment) {
+        if let Some(old) = self.items.get(&a.key) {
+            if !old.ready && a.ready {
+                Arc::make_mut(&mut self.items).insert(a.key.clone(), a);
+            }
+        } else {
+            self.insert(Source::Chat(chat), a);
+        }
+    }
+    pub(super) fn revoke(&mut self, chat: i64) {
+        self.order.retain(|(source, file, key)| {
+            if *source != Source::Chat(chat) {
+                return true;
+            }
+            self.keys.remove(&(*source, *file));
+            Arc::make_mut(&mut self.items).remove(key);
+            false
+        });
     }
     // Returns whether the file is ready.
     pub fn arrived(&mut self, key: &str, file: &Value) -> bool {
@@ -61,19 +107,7 @@ impl Wall {
             blur: t["is_blurred"] == true,
             ..Default::default()
         };
-        let fill = &t["fill"];
-        let color = |v: &Value| format!("#{:06x}", num(v) & 0xff_ffff);
-        match kind(fill) {
-            "backgroundFillSolid" => wall.colors = vec![color(&fill["color"])],
-            "backgroundFillGradient" => {
-                wall.colors = vec![color(&fill["top_color"]), color(&fill["bottom_color"])];
-                wall.angle = num(&fill["rotation_angle"]);
-            }
-            "backgroundFillFreeformGradient" => {
-                wall.colors = list(&fill["colors"]).iter().take(4).map(color).collect()
-            }
-            _ => {}
-        }
+        (wall.colors, wall.angle) = fill(&t["fill"]);
         wall.kind = match kind(t) {
             "backgroundTypeWallpaper" => "image",
             "backgroundTypePattern" => "pattern",
@@ -131,4 +165,21 @@ impl Model {
         self.recordings.insert(path.clone(), f);
         Some(path)
     }
+}
+
+#[test]
+fn evicting_a_kept_copy_preserves_the_same_file_on_the_shelf() {
+    let mut shelf = Shelf::default();
+    let audio =
+        |id: usize| Attachment::of("audio", &json!({"id":id}), &Value::Null, "song.mp3").unwrap();
+    let copy = audio(1);
+    let key = copy.key.clone();
+    shelf.keep(1, copy);
+    let original = shelf.shared(1, audio(1));
+    for id in 2..=LIMIT {
+        shelf.shared(1, audio(id));
+    }
+    assert!(!shelf.items.contains_key(&key));
+    assert_eq!(shelf.shared(1, audio(1)).key, original.key);
+    assert_eq!(shelf.items.len(), LIMIT);
 }

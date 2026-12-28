@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { quietly } from "./native"
@@ -18,10 +18,13 @@ export function Contacts({
   title = "Контакты",
   pick,
   close,
+  children,
 }: {
   title?: string
   pick: (id: number, person: Person) => void
   close: () => void
+  // What else can be begun here, above the people.
+  children?: ReactNode
 }) {
   const [list, setList] = useState<Person[]>()
   const [query, setQuery] = useState("")
@@ -41,6 +44,7 @@ export function Contacts({
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
+      {!query && children}
       <div className="people">
         {!shown ? (
           <p>Загрузка…</p>

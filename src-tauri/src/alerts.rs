@@ -1,17 +1,14 @@
 use crate::dialogs::{body, kind, list, num, Dialogs};
 use serde_json::{json, Value};
+#[cfg(desktop)]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex,
+};
 use std::{
     collections::VecDeque,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
-};
-#[cfg(desktop)]
-use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex,
-    },
-    time::Duration,
 };
 #[cfg(desktop)]
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -25,38 +22,33 @@ const LABEL: &str = "popups";
 const WIDTH: f64 = 372.0;
 #[cfg(desktop)]
 const TUNE: &str = "sound.wav";
+// Each account is silenced and has its own sound apart from the others.
+#[cfg(desktop)]
+const OFF: &str = "notifications.off";
 
 #[cfg(desktop)]
 pub struct Popups {
-    disabled: PathBuf,
-    enabled: AtomicBool,
     // What the page has not taken yet.
     waiting: Mutex<Vec<Value>>,
     open: AtomicBool,
 }
 #[cfg(desktop)]
 #[tauri::command]
-pub fn alerts(state: tauri::State<'_, Popups>, enabled: Option<bool>) -> Result<bool, ()> {
-    if let Some(value) = enabled {
-        if value {
-            if let Err(e) = std::fs::remove_file(&state.disabled) {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    return Err(());
-                }
-            }
-        } else {
-            std::fs::write(&state.disabled, b"off").map_err(|_| ())?;
-        }
-        state.enabled.store(value, Ordering::Release);
+pub fn alerts(service: crate::accounts::Mine, enabled: Option<bool>) -> Result<bool, ()> {
+    let file = service.dir.join(OFF);
+    match enabled {
+        Some(true) => match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(()),
+            _ => {}
+        },
+        Some(false) => std::fs::write(&file, b"off").map_err(|_| ())?,
+        None => {}
     }
-    Ok(state.enabled.load(Ordering::Acquire))
+    Ok(!file.exists())
 }
 #[cfg(desktop)]
-pub fn setup(app: &AppHandle, dir: PathBuf) -> Listener {
-    let disabled = dir.join("notifications.off");
+pub fn setup(app: &AppHandle) -> Listener {
     app.manage(Popups {
-        enabled: AtomicBool::new(!disabled.exists()),
-        disabled,
         waiting: Mutex::default(),
         open: AtomicBool::new(false),
     });
@@ -66,12 +58,17 @@ pub fn setup(app: &AppHandle, dir: PathBuf) -> Listener {
         while let Some(news) = rx.recv().await {
             let state = app.state::<Popups>();
             match news {
-                News::Came { chat, active, list } => {
+                News::Came {
+                    dir,
+                    chat,
+                    active,
+                    list,
+                } => {
                     let seen = chat == active
                         && app
                             .get_webview_window("main")
                             .is_some_and(|w| w.is_focused().unwrap_or(false));
-                    if seen || !state.enabled.load(Ordering::Acquire) || screen::busy() {
+                    if seen || dir.join(OFF).exists() || screen::busy() {
                         continue;
                     }
                     state.waiting.lock().unwrap().extend(list);
@@ -106,7 +103,7 @@ async fn raise(app: &AppHandle) {
             state.open.store(true, Ordering::Release);
             return;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     state.waiting.lock().unwrap().clear();
     tracing::warn!("Could not show a notification")
@@ -139,7 +136,12 @@ fn own(window: &WebviewWindow) -> Result<(), ()> {
 #[tauri::command]
 pub fn popups(window: WebviewWindow, state: tauri::State<'_, Popups>) -> Result<Vec<Value>, ()> {
     own(&window)?;
-    Ok(std::mem::take(&mut *state.waiting.lock().unwrap()))
+    let news = std::mem::take(&mut *state.waiting.lock().unwrap());
+    // The window lives only as long as its notifications, so it is not shown again.
+    if news.iter().any(|n| n["secret"] == true) {
+        crate::guard::keep(&window, crate::guard::Reason::Notice, true);
+    }
+    Ok(news)
 }
 // The page knows how high its notifications are. Without a height the window is hidden.
 #[cfg(desktop)]
@@ -182,16 +184,16 @@ pub async fn close_popups(
 // The sound of a new message: the own one, or the one that is chosen in Windows.
 #[cfg(desktop)]
 #[tauri::command]
-pub fn chime(state: tauri::State<'_, Popups>) {
-    let own = state.disabled.with_file_name(TUNE);
+pub fn chime(service: crate::accounts::Mine) {
+    let own = service.dir.join(TUNE);
     screen::chime(own.is_file().then_some(own.as_path()))
 }
 // The page makes a short WAV of any sound, see tune.ts. Without data the own one is dropped.
 #[cfg(desktop)]
 #[tauri::command]
-pub async fn own_chime(state: tauri::State<'_, Popups>, data: Option<String>) -> Result<(), ()> {
+pub async fn own_chime(service: crate::accounts::Mine, data: Option<String>) -> Result<(), ()> {
     use base64::Engine;
-    let file = state.disabled.with_file_name(TUNE);
+    let file = service.dir.join(TUNE);
     let Some(data) = data else {
         return match std::fs::remove_file(file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(()),
@@ -227,10 +229,12 @@ pub async fn front(app: AppHandle) {
 // Shows how a notification looks, from the settings.
 #[cfg(desktop)]
 #[tauri::command]
-pub async fn sample_popup(app: AppHandle) {
+pub async fn sample_popup(app: AppHandle, service: crate::accounts::Mine) {
     let state = app.state::<Popups>();
-    state.waiting.lock().unwrap().push(json!({"id":-1,"chat":0,"title":crate::desktop::NAME,"avatar":0,"sender":"",
-        "text":"Так выглядят новые сообщения. Нажатие открывает чат."}));
+    state.waiting.lock().unwrap().push(
+        json!({"id":"sample","account":service.slot,"chat":0,"title":crate::desktop::NAME,"avatar":0,"sender":"",
+        "text":"Так выглядят новые сообщения. Нажатие открывает чат."}),
+    );
     raise(&app).await
 }
 
@@ -238,9 +242,7 @@ pub async fn sample_popup(app: AppHandle) {
 mod screen {
     use tauri::WebviewWindow;
     use windows_sys::Win32::{
-        Media::Audio::{
-            PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM,
-        },
+        Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT, SND_SYSTEM},
         System::SystemInformation::GetTickCount,
         UI::{
             Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
@@ -249,8 +251,8 @@ mod screen {
                 QUNS_RUNNING_D3D_FULL_SCREEN,
             },
             WindowsAndMessaging::{
-                SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE,
-                SWP_NOSIZE, SWP_SHOWWINDOW,
+                SetWindowPos, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                SWP_SHOWWINDOW,
             },
         },
     };
@@ -272,8 +274,7 @@ mod screen {
         } else {
             SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE
         };
-        let done =
-            unsafe { SetWindowPos(handle, HWND_TOPMOST, at.0, at.1, size.0, size.1, how) };
+        let done = unsafe { SetWindowPos(handle, HWND_TOPMOST, at.0, at.1, size.0, size.1, how) };
         (done != 0).then_some(()).ok_or(())
     }
     pub fn chime(own: Option<&std::path::Path>) {
@@ -283,10 +284,7 @@ mod screen {
                 file.as_os_str().encode_wide().chain([0]).collect(),
                 SND_FILENAME,
             ),
-            None => (
-                "Notification.Default\0".encode_utf16().collect(),
-                SND_ALIAS,
-            ),
+            None => ("Notification.Default\0".encode_utf16().collect(), SND_ALIAS),
         };
         unsafe {
             PlaySoundW(
@@ -338,28 +336,46 @@ pub fn subscribe() -> Value {
 #[cfg_attr(mobile, allow(dead_code))]
 enum News {
     Came {
+        dir: PathBuf,
         chat: i64,
         active: i64,
         list: Vec<Value>,
     },
     // Read or taken away meanwhile.
-    Gone(Vec<i64>),
+    Gone(Vec<String>),
+}
+// The account that something has come to.
+#[derive(Clone, Copy)]
+pub struct Origin<'a> {
+    pub slot: u32,
+    pub dir: &'a Path,
+    // Its user, when there is more than one account.
+    pub name: Option<&'a str>,
+}
+impl Origin<'_> {
+    // Every account counts its notifications from the beginning.
+    fn id(&self, id: i64) -> String {
+        format!("{}:{id}", self.slot)
+    }
 }
 pub struct Listener {
     tx: tokio::sync::mpsc::Sender<News>,
-    seen: VecDeque<i64>,
+    seen: VecDeque<(u32, i64)>,
 }
 impl Listener {
-    pub fn event(&mut self, v: &Value, dialogs: &Dialogs, active: i64) {
+    pub fn event(&mut self, from: Origin, v: &Value, dialogs: &Dialogs, active: i64) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
-        let gone: Vec<_> = list(&v["removed_notification_ids"]).iter().map(num).collect();
+        let gone: Vec<_> = list(&v["removed_notification_ids"])
+            .iter()
+            .map(|id| from.id(num(id)))
+            .collect();
         if !gone.is_empty() {
             let _ = self.tx.try_send(News::Gone(gone));
         }
-        let new = candidates(v, now, &mut self.seen);
+        let new = candidates(from.slot, v, now, &mut self.seen);
         if new.is_empty() {
             return;
         }
@@ -367,12 +383,50 @@ impl Listener {
         // After a long time offline many come at once, the last ones are enough.
         let list = new[new.len().saturating_sub(3)..]
             .iter()
-            .map(|n| popup(n, chat, dialogs))
+            .map(|n| popup(from, n, chat, dialogs))
             .collect();
-        let _ = self.tx.try_send(News::Came { chat, active, list });
+        self.came(from, chat, active, list)
+    }
+    // Somebody calls an account that is not shown. It stays until the call is over.
+    pub fn call(&mut self, from: Origin, v: &Value, dialogs: &Dialogs) {
+        let c = &v["call"];
+        let state = &c["state"];
+        // Apart from the numbers of the notifications.
+        let id = -num(&c["id"]);
+        if kind(state) != "callStatePending" {
+            let _ = self.tx.try_send(News::Gone(vec![from.id(id)]));
+        } else if c["is_outgoing"] == false && !self.seen.contains(&(from.slot, id)) {
+            self.remember(from.slot, id);
+            let user = num(&c["user_id"]);
+            let person = dialogs.users.get(&user);
+            let one = json!({
+                "id":from.id(id),"account":from.slot,"owner":from.name,"chat":user,"secret":false,"call":true,
+                "title":person.map_or("", |u| u.name.as_str()),"avatar":person.map_or(0, |u| u.photo),"sender":"",
+                "text":if c["is_video"] == true { "Входящий видеозвонок" } else { "Входящий звонок" },
+            });
+            self.came(from, 0, 0, vec![one])
+        }
+    }
+    fn came(&self, from: Origin, chat: i64, active: i64, list: Vec<Value>) {
+        let dir = from.dir.to_owned();
+        let _ = self.tx.try_send(News::Came {
+            dir,
+            chat,
+            active,
+            list,
+        });
+    }
+    fn remember(&mut self, slot: u32, id: i64) {
+        remember(&mut self.seen, slot, id)
     }
 }
-fn popup(n: &Value, chat: i64, dialogs: &Dialogs) -> Value {
+fn remember(seen: &mut VecDeque<(u32, i64)>, slot: u32, id: i64) {
+    if seen.len() >= 512 {
+        seen.pop_front();
+    }
+    seen.push_back((slot, id));
+}
+fn popup(from: Origin, n: &Value, chat: i64, dialogs: &Dialogs) -> Value {
     let (t, d) = (&n["type"], dialogs.dialog(chat));
     let m = &t["message"];
     let group = d.as_ref().is_some_and(|d| d.kind == "group");
@@ -382,15 +436,23 @@ fn popup(n: &Value, chat: i64, dialogs: &Dialogs) -> Value {
         body(&m["content"])
     };
     json!({
-        "id":n["id"],
+        "id":from.id(num(&n["id"])),
+        "account":from.slot,
+        "owner":from.name,
         "chat":chat,
+        "secret":t["show_preview"] != false && d.as_ref().is_some_and(|d| d.protected),
         "title":d.as_ref().map_or("", |d| d.title.as_str()),
         "avatar":d.as_ref().map_or(0, |d| d.avatar),
         "sender":if group && t["show_preview"] != false { dialogs.name(&m["sender_id"]) } else { String::new() },
         "text":text.chars().take(240).collect::<String>(),
     })
 }
-fn candidates<'a>(v: &'a Value, now: i64, seen: &mut VecDeque<i64>) -> Vec<&'a Value> {
+fn candidates<'a>(
+    slot: u32,
+    v: &'a Value,
+    now: i64,
+    seen: &mut VecDeque<(u32, i64)>,
+) -> Vec<&'a Value> {
     if kind(v) != "updateNotificationGroup" {
         return vec![];
     }
@@ -399,7 +461,7 @@ fn candidates<'a>(v: &'a Value, now: i64, seen: &mut VecDeque<i64>) -> Vec<&'a V
         let id = num(&n["id"]);
         let t = &n["type"];
         if id == 0
-            || seen.contains(&id)
+            || seen.contains(&(slot, id))
             || n["is_silent"] != false
             || kind(t) != "notificationTypeNewMessage"
             || t["message"]["is_outgoing"] != false
@@ -407,10 +469,7 @@ fn candidates<'a>(v: &'a Value, now: i64, seen: &mut VecDeque<i64>) -> Vec<&'a V
         {
             continue;
         }
-        if seen.len() >= 512 {
-            seen.pop_front();
-        }
-        seen.push_back(id);
+        remember(seen, slot, id);
         new.push(n);
     }
     new
@@ -429,23 +488,40 @@ fn only_a_wav_becomes_the_sound() {
 fn only_new_audible_incoming_once() {
     let mut seen = VecDeque::new();
     let mut v = json!({"@type":"updateNotificationGroup","chat_id":42,"added_notifications":[{"id":7,"date":200,"is_silent":false,"type":{"@type":"notificationTypeNewMessage","show_preview":true,"message":{"is_outgoing":false,"content":{"@type":"messageText","text":{"text":"Привет"}}}}}]});
-    assert!(candidates(&v, 400, &mut seen).is_empty());
-    assert_eq!(candidates(&v, 201, &mut seen).len(), 1);
-    assert!(candidates(&v, 202, &mut seen).is_empty());
+    assert!(candidates(0, &v, 400, &mut seen).is_empty());
+    assert_eq!(candidates(0, &v, 201, &mut seen).len(), 1);
+    assert!(candidates(0, &v, 202, &mut seen).is_empty());
+    // The same number in another account is another message.
+    assert_eq!(candidates(1, &v, 202, &mut seen).len(), 1);
     seen.clear();
     v["added_notifications"][0]["is_silent"] = json!(true);
-    assert!(candidates(&v, 201, &mut seen).is_empty());
+    assert!(candidates(0, &v, 201, &mut seen).is_empty());
     v["added_notifications"][0]["is_silent"] = json!(false);
     v["added_notifications"][0]["type"]["message"]["is_outgoing"] = json!(true);
-    assert!(candidates(&v, 201, &mut seen).is_empty());
+    assert!(candidates(0, &v, 201, &mut seen).is_empty());
 }
 #[test]
 fn a_popup_shows_no_more_than_is_allowed() {
     let dialogs = Dialogs::default();
+    let from = Origin {
+        slot: 2,
+        dir: Path::new("."),
+        name: Some("Олег"),
+    };
     let mut n = json!({"id":7,"type":{"@type":"notificationTypeNewMessage","show_preview":true,"message":{"content":{"@type":"messageText","text":{"text":"я".repeat(900)}}}}});
-    let p = popup(&n, 42, &dialogs);
-    assert_eq!((num(&p["id"]), num(&p["chat"])), (7, 42));
+    let p = popup(from, &n, 42, &dialogs);
+    assert_eq!((&p["id"], num(&p["chat"])), (&json!("2:7"), 42));
+    assert_eq!((&p["account"], &p["owner"]), (&json!(2), &json!("Олег")));
     assert_eq!(p["text"].as_str().unwrap().chars().count(), 240);
+    assert_eq!(p["secret"], false);
+    // The text of a protected chat hides the window with it, the bare fact does not.
+    let mut dialogs = dialogs;
+    dialogs.update(
+        &json!({"@type":"updateNewChat","chat":{"id":42,"title":"А","has_protected_content":true}}),
+    );
+    assert_eq!(popup(from, &n, 42, &dialogs)["secret"], true);
     n["type"]["show_preview"] = json!(false);
-    assert_eq!(popup(&n, 42, &dialogs)["text"], "Новое сообщение");
+    let p = popup(from, &n, 42, &dialogs);
+    assert_eq!(p["text"], "Новое сообщение");
+    assert_eq!(p["secret"], false);
 }

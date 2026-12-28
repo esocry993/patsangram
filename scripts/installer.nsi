@@ -3,7 +3,7 @@
 Unicode true
 !include MUI2.nsh
 !include nsDialogs.nsh
-!define NAME "Поцанграм"
+!define NAME "Поцанграмм"
 !define ID "Patsangram"
 !define PROGRAM "Rustgram.exe"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
@@ -68,6 +68,9 @@ Section
   File "${STAGE}/LICENSE.txt"
   File "${STAGE}/THIRD-PARTY-LICENSES.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
+  ; The name was written with one letter less before 0.7.0.
+  Delete "$SMPROGRAMS\Поцанграм.lnk"
+  Delete "$DESKTOP\Поцанграм.lnk"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${NAME}"

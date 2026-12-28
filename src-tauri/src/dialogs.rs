@@ -226,12 +226,37 @@ impl Paint {
         Self::gift(&gift["backdrop"]["colors"], pattern)
     }
 }
+// The colours of a background and the angle of its gradient.
+pub fn fill(v: &Value) -> (Vec<String>, i64) {
+    match kind(v) {
+        "backgroundFillSolid" => (color(&v["color"]).into_iter().collect(), 0),
+        "backgroundFillGradient" => (
+            [&v["top_color"], &v["bottom_color"]]
+                .into_iter()
+                .filter_map(color)
+                .collect(),
+            num(&v["rotation_angle"]),
+        ),
+        "backgroundFillFreeformGradient" => (
+            list(&v["colors"])
+                .iter()
+                .take(4)
+                .filter_map(color)
+                .collect(),
+            0,
+        ),
+        _ => (vec![], 0),
+    }
+}
 // How a profile is painted: by the gift worn as a status, or by the chosen colour.
 #[derive(Clone, Default, PartialEq)]
 struct Look {
     worn: Option<Paint>,
     accent: Option<i64>,
     pattern: String,
+    // The colour of the name, of the replies and of the links, and the symbol on them.
+    name: i64,
+    sign: String,
 }
 impl Look {
     fn of(v: &Value) -> Self {
@@ -239,6 +264,8 @@ impl Look {
             worn: Self::worn(&v["emoji_status"]),
             accent: v["profile_accent_color_id"].as_i64().filter(|id| *id >= 0),
             pattern: emoji_id(&v["profile_background_custom_emoji_id"]),
+            name: num(&v["accent_color_id"]),
+            sign: emoji_id(&v["background_custom_emoji_id"]),
         }
     }
     fn worn(status: &Value) -> Option<Paint> {
@@ -246,6 +273,45 @@ impl Look {
         (kind(t) == "emojiStatusTypeUpgradedGift")
             .then(|| Paint::gift(&t["backdrop_colors"], &t["symbol_custom_emoji_id"]))?
     }
+}
+// A colour that Telegram offers for a name or for a profile.
+#[derive(Clone, Default)]
+struct Shade {
+    // One of the seven colours that every program has.
+    basic: i64,
+    // As it is shown among the others, on a dark ground and on a light one.
+    dark: Vec<String>,
+    light: Vec<String>,
+    // The profile itself, from top to bottom.
+    ground: Option<[String; 2]>,
+    // The level of boosts that a group and a channel need for it.
+    levels: [i64; 2],
+}
+// All known colours, and those that may be chosen, in the order of Telegram.
+#[derive(Default)]
+struct Shades {
+    known: HashMap<i64, Shade>,
+    offered: Vec<i64>,
+}
+impl Shades {
+    fn parse(v: &Value, shade: impl Fn(&Value) -> Shade) -> Self {
+        let colors = list(&v["colors"]).iter();
+        Self {
+            known: colors.map(|c| (num(&c["id"]), shade(c))).collect(),
+            offered: list(&v["available_accent_color_ids"])
+                .iter()
+                .map(num)
+                .collect(),
+        }
+    }
+}
+fn colors(v: &Value) -> Vec<String> {
+    list(v).iter().filter_map(color).take(3).collect()
+}
+// The colours of names in Telegram are red, orange, violet, green, cyan, blue and pink,
+// the interface keeps them in an order of its own.
+fn tone(basic: i64) -> usize {
+    [1, 4, 2, 3, 6, 0, 5][usize::try_from(basic).unwrap_or(5).min(6)]
 }
 // An upgraded gift worn as a status looks like its model.
 fn status_emoji(v: &Value) -> String {
@@ -317,6 +383,10 @@ pub struct Rights {
     pub sign: bool,
     // The chat where subscribers write to the channel, as its administrators see it.
     pub direct: bool,
+    // The members: who may be removed, invited and made an administrator.
+    pub restrict: bool,
+    pub invite: bool,
+    pub promote: bool,
     pub username: String,
 }
 impl Group {
@@ -326,6 +396,9 @@ impl Group {
         let may = |name: &str| owner || rights[name] == true;
         self.rights.owner = owner;
         self.rights.info = may("can_change_info");
+        self.rights.restrict = may("can_restrict_members");
+        self.rights.invite = may("can_invite_users");
+        self.rights.promote = may("can_promote_members");
         self.rights.story = may("can_post_stories");
         self.rights.stories = may("can_edit_stories") || may("can_post_stories");
         (self.member, self.post, self.admin) = match kind(v) {
@@ -344,6 +417,27 @@ impl Group {
     }
 }
 
+// An unfinished message, the same on all devices of the user.
+#[derive(Clone, Serialize)]
+pub struct Draft {
+    text: String,
+    entities: Vec<Value>,
+    answer: i64,
+    date: i64,
+}
+impl Draft {
+    fn parse(v: &Value) -> Option<Self> {
+        let text = &v["content"]["text"];
+        let draft = Self {
+            text: string(&text["text"]).into(),
+            entities: list(&text["entities"]).to_vec(),
+            answer: num(&v["reply_to"]["message_id"]),
+            date: num(&v["date"]),
+        };
+        (!draft.text.is_empty() || draft.answer != 0).then_some(draft)
+    }
+}
+
 #[derive(Clone, Default, Serialize)]
 pub struct Dialog {
     pub kind: &'static str,
@@ -353,6 +447,11 @@ pub struct Dialog {
     pub emoji: String,
     #[serde(skip)]
     look: Look,
+    // Only for channels: the colour of the name and the symbol on replies and links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tone: Option<usize>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    sign: String,
     // The message whose keyboard is shown under the message line.
     #[serde(skip)]
     pub keys: i64,
@@ -371,6 +470,12 @@ pub struct Dialog {
     // Members may write unless the group forbids it to everyone.
     #[serde(skip)]
     closed: bool,
+    // What every member of a group may do.
+    #[serde(skip)]
+    pub permissions: Value,
+    // Which reactions may be put there.
+    #[serde(skip)]
+    reactions: Value,
     // Whether the history can be erased for oneself and for everyone.
     #[serde(skip)]
     pub erase: (bool, bool),
@@ -388,6 +493,10 @@ pub struct Dialog {
     #[serde(skip)]
     pub ttl: i64,
     pub preview: String,
+    // In a group: who has written the last message.
+    pub by: String,
+    #[serde(skip)]
+    from: Value,
     pub date: i64,
     pub unread: i64,
     pub pinned: bool,
@@ -402,6 +511,18 @@ pub struct Dialog {
     #[serde(skip)]
     pub mini: String,
     pub archived: bool,
+    // Messages wait there for their time.
+    pub scheduled: bool,
+    // Unread messages where the user is named, and unread reactions to own ones.
+    pub mentions: i64,
+    pub hearts: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Draft>,
+    // Only known from a folder, its place in the main list is not loaded yet.
+    pub apart: bool,
+    // Folder, order and whether it is pinned there.
+    #[serde(skip)]
+    places: Vec<(i64, i64, bool)>,
     // The place among the archived chats and whether it is pinned there.
     #[serde(skip)]
     vault: (i64, bool),
@@ -420,16 +541,24 @@ impl Dialog {
         match kind(&p["list"]) {
             "chatListMain" => (self.order, self.pinned) = (order, pinned),
             "chatListArchive" => self.vault = (order, pinned),
+            "chatListFolder" => {
+                let id = num(&p["list"]["chat_folder_id"]);
+                self.places.retain(|f| f.0 != id);
+                if order > 0 {
+                    self.places.push((id, order, pinned));
+                }
+            }
             _ => {}
         }
     }
-    // Shown in the main list or in the archive.
+    // Shown in the main list, in the archive or in a folder.
     pub fn listed(&self) -> bool {
-        self.order > 0 || self.vault.0 > 0 || self.saved
+        self.order > 0 || self.vault.0 > 0 || self.saved || !self.places.is_empty()
     }
     fn positions(&mut self, v: &Value) {
         self.order = 0;
         self.vault = (0, false);
+        self.places.clear();
         for p in list(v) {
             self.position(p)
         }
@@ -438,6 +567,11 @@ impl Dialog {
         self.last = num(&m["id"]);
         self.date = num(&m["date"]);
         self.picture(mini(m));
+        self.from = if self.last == 0 || service(&m["content"]) {
+            Value::Null
+        } else {
+            m["sender_id"].clone()
+        };
         self.preview = if self.last == 0 {
             String::new()
         } else {
@@ -458,6 +592,38 @@ impl Dialog {
 
 const SAVED: &str = "Избранное";
 
+// Who has stories now, for the row above the list of chats.
+#[derive(Clone, Default, Serialize)]
+pub struct Strip {
+    id: i64,
+    title: String,
+    avatar: i64,
+    // How many there are, and how many of them nobody has looked at here.
+    count: usize,
+    fresh: usize,
+    #[serde(skip)]
+    order: i64,
+}
+
+// A folder of chats, as it is kept in Telegram.
+#[derive(Clone, Default, Serialize)]
+pub struct Folder {
+    pub id: i64,
+    name: Value,
+    icon: String,
+    // Chats with something new in them, and whether any of them is not muted.
+    unread: i64,
+    loud: bool,
+    more: bool,
+    // Pinned ones first, then by the time of the last message.
+    chats: Vec<i64>,
+    pinned: Vec<i64>,
+    #[serde(skip)]
+    loading: bool,
+    #[serde(skip)]
+    refused: Option<std::time::Instant>,
+}
+
 #[derive(Default)]
 pub struct Dialogs {
     me: i64,
@@ -466,17 +632,22 @@ pub struct Dialogs {
     pub focus: i64,
     pub users: HashMap<i64, User>,
     giving: HashMap<i64, Giving>,
+    strips: HashMap<i64, Strip>,
     // Basic groups and supergroups have separate identifiers.
     groups: HashMap<(bool, i64), Group>,
     // Default mute of private chats, groups and channels, and the backgrounds of chat themes.
     scopes: HashMap<&'static str, bool>,
-    themes: HashMap<String, Value>,
-    // Colours of profiles by their number, from top to bottom.
-    accents: HashMap<i64, [String; 2]>,
+    themes: Vec<(String, Value)>,
+    // All reactions that Telegram knows now.
+    faces: Value,
+    // Colours of names and of profiles.
+    names: Shades,
+    accents: Shades,
     online: HashMap<i64, i64>,
     pub loading: bool,
     pub end: bool,
     pub failed: bool,
+    folders: Vec<Folder>,
     // The same for the archive.
     stowing: bool,
     stowed: bool,
@@ -493,6 +664,45 @@ impl Dialogs {
         Some(
             json!({"@type":"loadChats","chat_list":{"@type":"chatListMain"},"limit":60,"@extra":"dialogs"}),
         )
+    }
+    // The next chats of a folder. The first ones come at once, so that it can show its number.
+    pub fn folder(&mut self, id: i64) -> Option<Value> {
+        let f = self.folders.iter_mut().find(|f| f.id == id)?;
+        if f.loading || !f.more || f.refused.is_some_and(|t| t.elapsed().as_secs() < 10) {
+            return None;
+        }
+        f.loading = true;
+        Some(
+            json!({"@type":"loadChats","chat_list":{"@type":"chatListFolder","chat_folder_id":id},"limit":60,"@extra":{"folder":id}}),
+        )
+    }
+    // Folders that have not been asked for their chats yet.
+    pub fn unopened(&mut self) -> Vec<Value> {
+        let new: Vec<_> = self
+            .folders
+            .iter()
+            .filter(|f| f.more && !f.loading && f.refused.is_none())
+            .map(|f| f.id)
+            .collect();
+        new.into_iter().filter_map(|id| self.folder(id)).collect()
+    }
+    pub fn folders(&self, rows: &[Dialog]) -> Vec<Folder> {
+        let mut folders = self.folders.clone();
+        for f in &mut folders {
+            let mut chats: Vec<_> = rows
+                .iter()
+                .filter_map(|d| {
+                    let p = d.places.iter().find(|p| p.0 == f.id)?;
+                    Some((p.1, d.id, p.2, (d.unread > 0 || d.marked) as i64, d.muted))
+                })
+                .collect();
+            chats.sort_unstable_by_key(|c| std::cmp::Reverse((c.0, c.1)));
+            f.unread = chats.iter().map(|c| c.3).sum();
+            f.loud = chats.iter().any(|c| c.3 > 0 && !c.4);
+            f.pinned = chats.iter().filter(|c| c.2).map(|c| c.1).collect();
+            f.chats = chats.into_iter().map(|c| c.1).collect();
+        }
+        folders
     }
     // Archived chats come in smaller portions, most people never open them.
     pub fn vault(&mut self) -> Option<Value> {
@@ -586,6 +796,21 @@ impl Dialogs {
         self.fill(&mut d);
         Some(d)
     }
+    fn muted(&self, d: &Dialog) -> bool {
+        if d.notify["use_default_mute_for"] != false {
+            self.scopes.get(d.kind).copied().unwrap_or_default()
+        } else {
+            num(&d.notify["mute_for"]) > 0
+        }
+    }
+    // The number beside the account: what is new in the main list and is not muted.
+    pub fn waiting(&self) -> i64 {
+        self.items
+            .values()
+            .filter(|d| d.order > 0 && (d.unread > 0 || d.marked) && !self.muted(d))
+            .map(|d| d.unread.max(1))
+            .sum()
+    }
     fn group(&self, d: &Dialog) -> Option<&Group> {
         self.groups.get(&(d.id < -1_000_000_000_000, d.peer))
     }
@@ -594,6 +819,7 @@ impl Dialogs {
         d.write = self.writable(d.id);
         d.member = true;
         d.archived = d.order == 0 && d.vault.0 > 0;
+        d.apart = d.order == 0 && d.vault.0 == 0 && !d.saved;
         if d.archived {
             d.pinned = d.vault.1;
         }
@@ -602,16 +828,23 @@ impl Dialogs {
         } else if d.tick == "check" && d.last <= d.read {
             d.tick = "checks";
         }
-        if d.notify["use_default_mute_for"] != false {
-            d.muted = self.scopes.get(d.kind).copied().unwrap_or_default();
-        } else {
-            d.muted = num(&d.notify["mute_for"]) > 0;
+        d.muted = self.muted(d);
+        if d.kind == "group" {
+            d.by = match num(&d.from["user_id"]) {
+                0 => self.name(&d.from),
+                id if id == self.me => "Вы".into(),
+                _ => self.name(&d.from),
+            };
         }
         if d.kind != "user" {
             if let Some(g) = self.group(d) {
                 d.member = g.member;
                 d.admin = g.admin;
                 d.verified = g.verified;
+            }
+            if d.kind == "channel" {
+                d.tone = Some(self.tone(d.look.name));
+                d.sign = d.look.sign.clone();
             }
         } else if let Some(u) = self.users.get(&d.peer).filter(|_| !d.saved) {
             d.online = u.presence.kind == "online";
@@ -640,6 +873,15 @@ impl Dialogs {
         let group = self.items.get(&id).and_then(|d| self.group(d));
         group.map(|g| g.rights.clone()).unwrap_or_default()
     }
+    // Appearance belongs to supergroups and channels, not their direct message inbox.
+    pub fn can_style(&self, id: i64) -> bool {
+        let rights = self.rights(id);
+        id < -1_000_000_000_000 && rights.info && !rights.direct
+    }
+    // Whether nothing may be copied from the chat.
+    pub fn secret(&self, id: i64) -> bool {
+        self.items.get(&id).is_some_and(|d| d.protected)
+    }
     // Whether the user may write to the chat.
     pub fn writable(&self, id: i64) -> bool {
         let Some(d) = self.items.get(&id) else {
@@ -656,10 +898,71 @@ impl Dialogs {
     // The background chosen in Telegram for this chat, or the one of its theme.
     pub fn background(&self, id: i64) -> Option<&Value> {
         let d = self.items.get(&id)?;
-        if !d.background["background"].is_null() {
+        let own = &d.background["background"];
+        // A channel may take the background of a theme, then only its name comes.
+        if kind(&own["type"]) == "backgroundTypeChatTheme" {
+            return self.theme(string(&own["type"]["theme_name"]));
+        }
+        if !own.is_null() {
             return Some(&d.background);
         }
-        self.themes.get(&d.theme)
+        self.theme(&d.theme)
+    }
+    pub fn theme(&self, name: &str) -> Option<&Value> {
+        self.themes.iter().find(|(n, _)| n == name).map(|(_, b)| b)
+    }
+    // The reactions of a chat: all, some or none, and those there are to choose from.
+    pub fn reactions(&self, d: &Dialog) -> Value {
+        let some = list(&d.reactions["reactions"]);
+        let part = |field: &str| -> Vec<&Value> {
+            some.iter()
+                .map(|r| &r[field])
+                .filter(|r| r.is_string())
+                .collect()
+        };
+        json!({"all":kind(&d.reactions) == "chatAvailableReactionsAll","emoji":part("emoji"),"custom":part("custom_emoji_id"),
+            "limit":num(&d.reactions["max_reaction_count"]).clamp(1, 11),"known":self.faces})
+    }
+    fn tone(&self, name: i64) -> usize {
+        tone(self.names.known.get(&name).map_or(name, |s| s.basic))
+    }
+    // How a channel or a group looks now, and what else its administrator may choose.
+    pub fn style(&self, id: i64, full: &Value) -> Option<Value> {
+        let d = self.items.get(&id)?;
+        let channel = d.kind == "channel";
+        let level = |s: &Shade| s.levels[usize::from(channel)];
+        let mut names: Vec<Value> = vec![];
+        if channel {
+            // Built-in shades have no entry in "colors", but the list of choices
+            // still determines their availability and position.
+            names.extend(self.names.offered.iter().filter_map(|n| {
+                if (0..=6).contains(n) {
+                    return Some(json!({"id":n,"tone":tone(*n),"dark":[],"light":[]}));
+                }
+                let s = self.names.known.get(n)?;
+                Some(json!({"id":n,"tone":tone(s.basic),"dark":s.dark,"light":s.light,"level":level(s)}))
+            }));
+        }
+        let profiles = self.accents.offered.iter().filter_map(|n| {
+            let s = self.accents.known.get(n)?;
+            Some(json!({"id":n,"dark":s.dark,"light":s.light,"ground":s.ground.as_ref()?,"level":level(s)}))
+        });
+        let themes = self.themes.iter().map(|(name, b)| {
+            let (colors, angle) = fill(&b["background"]["type"]["fill"]);
+            json!({"name":name,"colors":colors,"angle":angle})
+        });
+        let own = &d.background["background"];
+        let set = |v: &Value| emoji_id(v);
+        Some(
+            json!({"channel":channel,"group":d.peer,"title":d.title,"avatar":d.avatar,"emoji":d.emoji,"worn":d.look.worn,
+            "name":{"id":d.look.name,"sign":d.look.sign},
+            "profile":{"id":d.look.accent.unwrap_or(-1),"sign":d.look.pattern},
+            "names":names,"profiles":profiles.collect::<Vec<_>>(),"themes":themes.collect::<Vec<_>>(),
+            // The name of a theme, or a background of its own.
+            "wall":{"theme":string(&own["type"]["theme_name"]),"own":!own.is_null()},
+            "sets":full["can_set_sticker_set"] == true,
+            "stickers":set(&full["sticker_set_id"]),"symbols":set(&full["custom_emoji_sticker_set_id"])}),
+        )
     }
     pub fn name(&self, sender: &Value) -> String {
         if let Some(id) = sender["user_id"].as_i64() {
@@ -704,6 +1007,24 @@ impl Dialogs {
             at: 0,
         }
     }
+    // The own ones first, then in the order of Telegram.
+    pub fn strips(&self) -> Vec<Strip> {
+        let mut all: Vec<_> = self
+            .strips
+            .values()
+            .map(|s| Strip {
+                title: self
+                    .items
+                    .get(&s.id)
+                    .map(|d| d.title.clone())
+                    .unwrap_or_default(),
+                avatar: self.face(s.id),
+                ..s.clone()
+            })
+            .collect();
+        all.sort_by_key(|s| std::cmp::Reverse((s.id == self.me, s.order, s.id)));
+        all
+    }
     pub fn me(&self) -> i64 {
         self.me
     }
@@ -719,6 +1040,16 @@ impl Dialogs {
         Some(
             json!({"id":id,"title":u.name,"avatar":u.photo,"emoji":u.emoji,"premium":u.premium,"username":u.username,"status":u.presence}),
         )
+    }
+    // The public name of a chat or of the person behind it.
+    pub fn handle(&self, id: i64) -> &str {
+        let Some(d) = self.items.get(&id) else {
+            return "";
+        };
+        match self.group(d) {
+            Some(g) => &g.rights.username,
+            None => self.users.get(&d.peer).map_or("", |u| &u.username),
+        }
     }
     // Full-size profile photos that the interface may ask for.
     pub fn portrait(&self, file: i64) -> bool {
@@ -747,7 +1078,8 @@ impl Dialogs {
     }
     fn paint(&self, look: &Look) -> Option<Paint> {
         look.worn.clone().or_else(|| {
-            let [top, bottom] = self.accents.get(&look.accent?)?;
+            let shade = self.accents.known.get(&look.accent?)?;
+            let [top, bottom] = shade.ground.as_ref()?;
             Some(Paint {
                 center: top.clone(),
                 edge: bottom.clone(),
@@ -812,6 +1144,9 @@ impl Dialogs {
         let g = self.group(d).cloned().unwrap_or_default();
         Some(
             json!({"kind":d.kind,"id":id,"title":d.title,"emoji":d.emoji,"paint":self.paint(&d.look),"verified":g.verified,"member":g.member,"admin":g.admin,
+            // Only channels receive gifts, for a group Telegram has no list of them.
+            "gifts":if d.kind == "channel" { num(&full["gift_count"]) } else { 0 },
+            "manage":g.rights.info || g.rights.restrict || g.rights.invite,
             "username":g.username,"link":string(&full["invite_link"]["invite_link"]),
             "status":self.status(id),"avatar":d.avatar,"big":d.big,"me":false,
             "about":string(&full["description"]),"members":members}),
@@ -831,7 +1166,56 @@ impl Dialogs {
             self.refused = (kind(v) == "error" && !self.stowed).then(std::time::Instant::now);
             return true;
         }
+        if let Some(id) = v["@extra"]["folder"].as_i64() {
+            let Some(f) = self.folders.iter_mut().find(|f| f.id == id) else {
+                return false;
+            };
+            f.loading = false;
+            f.more = v["code"] != 404;
+            f.refused = (kind(v) == "error" && f.more).then(std::time::Instant::now);
+            return true;
+        }
         match kind(v) {
+            "updateChatActiveStories" => {
+                let s = &v["active_stories"];
+                let id = num(&s["chat_id"]);
+                let all = list(&s["stories"]);
+                let order = num(&s["order"]);
+                if order == 0 || all.is_empty() || kind(&s["list"]) != "storyListMain" {
+                    return self.strips.remove(&id).is_some();
+                }
+                let read = num(&s["max_read_story_id"]);
+                let new = |s: &&Value| num(&s["story_id"]) > read;
+                let strip = Strip {
+                    id,
+                    order,
+                    count: all.len(),
+                    fresh: all.iter().filter(new).count(),
+                    ..Default::default()
+                };
+                self.strips.insert(id, strip);
+                return true;
+            }
+            "updateChatFolders" => {
+                let mut old = std::mem::take(&mut self.folders);
+                self.folders = list(&v["chat_folders"])
+                    .iter()
+                    .map(|f| {
+                        let id = num(&f["id"]);
+                        let was = old.iter_mut().find(|o| o.id == id).map(std::mem::take);
+                        Folder {
+                            id,
+                            name: f["name"]["text"].clone(),
+                            icon: string(&f["icon"]["name"]).into(),
+                            ..was.unwrap_or(Folder {
+                                more: true,
+                                ..Default::default()
+                            })
+                        }
+                    })
+                    .collect();
+                return true;
+            }
             "updateUser" => {
                 let u = &v["user"];
                 let id = num(&u["id"]);
@@ -879,17 +1263,36 @@ impl Dialogs {
                 self.users.insert(id, user);
                 return id == self.focus || id == self.me || shown && self.available(id);
             }
-            "updateProfileAccentColors" => {
-                self.accents = list(&v["colors"])
-                    .iter()
-                    .filter_map(|c| {
-                        let colors = list(&c["dark_theme_colors"]["background_colors"]);
-                        let top = color(colors.first()?)?;
-                        let bottom = colors.get(1).and_then(color).unwrap_or(top.clone());
-                        Some((num(&c["id"]), [top, bottom]))
-                    })
-                    .collect();
+            "updateActiveEmojiReactions" => {
+                self.faces = v["emojis"].clone();
                 return false;
+            }
+            "updateProfileAccentColors" => {
+                self.accents = Shades::parse(v, |c| {
+                    let ground = colors(&c["dark_theme_colors"]["background_colors"]);
+                    let top = ground.first();
+                    Shade {
+                        dark: colors(&c["dark_theme_colors"]["palette_colors"]),
+                        light: colors(&c["light_theme_colors"]["palette_colors"]),
+                        ground: top.map(|t| [t.clone(), ground.get(1).unwrap_or(t).clone()]),
+                        levels: [
+                            num(&c["min_supergroup_chat_boost_level"]),
+                            num(&c["min_channel_chat_boost_level"]),
+                        ],
+                        ..Default::default()
+                    }
+                });
+                return false;
+            }
+            "updateAccentColors" => {
+                self.names = Shades::parse(v, |c| Shade {
+                    basic: num(&c["built_in_accent_color_id"]),
+                    dark: colors(&c["dark_theme_colors"]),
+                    light: colors(&c["light_theme_colors"]),
+                    levels: [0, num(&c["min_channel_chat_boost_level"])],
+                    ..Default::default()
+                });
+                return true;
             }
             "updateUserFullInfo" => {
                 return self.known(num(&v["user_id"]), &v["user_full_info"]);
@@ -1002,6 +1405,8 @@ impl Dialogs {
                     blocked: kind(&c["block_list"]) == "blockListMain",
                     notify: c["notification_settings"].clone(),
                     closed: c["permissions"]["can_send_basic_messages"] == false,
+                    permissions: c["permissions"].clone(),
+                    reactions: c["available_reactions"].clone(),
                     erase: (
                         c["can_be_deleted_only_for_self"] == true,
                         c["can_be_deleted_for_all_users"] == true,
@@ -1011,6 +1416,10 @@ impl Dialogs {
                     emoji: status_emoji(&c["emoji_status"]),
                     look: Look::of(c),
                     keys: num(&c["reply_markup_message_id"]),
+                    scheduled: c["has_scheduled_messages"] == true,
+                    mentions: num(&c["unread_mention_count"]),
+                    hearts: num(&c["unread_reaction_count"]),
+                    draft: Draft::parse(&c["draft_message"]),
                     ..Default::default()
                 };
                 if id == self.me && id != 0 {
@@ -1050,7 +1459,12 @@ impl Dialogs {
             "updateChatIsMarkedAsUnread" => d.marked = v["is_marked_as_unread"] == true,
             "updateChatBlockList" => d.blocked = kind(&v["block_list"]) == "blockListMain",
             "updateChatPermissions" => {
+                d.permissions = v["permissions"].clone();
                 d.closed = v["permissions"]["can_send_basic_messages"] == false
+            }
+            "updateChatAvailableReactions" => {
+                d.reactions = v["available_reactions"].clone();
+                return false;
             }
             "updateChatBackground" => d.background = v["background"].clone(),
             "updateChatTheme" => d.theme = string(&v["theme"]["name"]).into(),
@@ -1061,7 +1475,17 @@ impl Dialogs {
                 d.last(&v["last_message"]);
                 d.positions(&v["positions"])
             }
-            "updateChatDraftMessage" => d.positions(&v["positions"]),
+            "updateChatDraftMessage" => {
+                d.draft = Draft::parse(&v["draft_message"]);
+                d.positions(&v["positions"])
+            }
+            "updateChatHasScheduledMessages" => d.scheduled = v["has_scheduled_messages"] == true,
+            "updateChatUnreadMentionCount" | "updateMessageMentionRead" => {
+                d.mentions = num(&v["unread_mention_count"])
+            }
+            "updateChatUnreadReactionCount" | "updateMessageUnreadReactions" => {
+                d.hearts = num(&v["unread_reaction_count"])
+            }
             "updateChatReadInbox" => d.unread = num(&v["unread_count"]),
             "updateChatReadOutbox" => d.read = num(&v["last_read_outbox_message_id"]),
             "updateMessageContent" if d.last == num(&v["message_id"]) => {
@@ -1132,6 +1556,74 @@ fn statuses_and_profiles() {
     d.update(&json!({"@type":"updateUser","user":{"id":6,"first_name":"B","type":{"@type":"userTypeBot"}}}));
     d.update(&json!({"@type":"updateUserStatus","user_id":6,"status":{"@type":"userStatusOffline","was_online":1}}));
     assert_eq!(d.users[&6].presence.kind, "bot");
+}
+
+#[test]
+fn a_channel_shows_its_own_colours_and_the_ones_to_choose() {
+    let mut d = Dialogs::default();
+    let id = -1_000_000_000_044i64;
+    d.update(&json!({"@type":"updateAccentColors","available_accent_color_ids":[5,9,8],"colors":[
+        {"id":8,"built_in_accent_color_id":3,"dark_theme_colors":[1,2],"light_theme_colors":[3],"min_channel_chat_boost_level":6},
+        {"id":9,"built_in_accent_color_id":0,"dark_theme_colors":[4],"light_theme_colors":[5],"min_channel_chat_boost_level":7}]}));
+    d.update(&json!({"@type":"updateProfileAccentColors","available_accent_color_ids":[2,1],"colors":[
+        {"id":1,"min_supergroup_chat_boost_level":4,"min_channel_chat_boost_level":5,
+            "dark_theme_colors":{"palette_colors":[16],"background_colors":[17]},"light_theme_colors":{"palette_colors":[18]}},
+        {"id":2,"min_supergroup_chat_boost_level":6,"min_channel_chat_boost_level":7,
+            "dark_theme_colors":{"palette_colors":[19,20],"background_colors":[21,22]},"light_theme_colors":{"palette_colors":[23]}}]}));
+    let theme = |name: &str, color: i64| {
+        json!({"name":name,"dark_settings":{"background":{"type":{"@type":"backgroundTypeFill",
+            "fill":{"@type":"backgroundFillGradient","top_color":color,"bottom_color":1,"rotation_angle":45}}}}})
+    };
+    d.update(
+        &json!({"@type":"updateEmojiChatThemes","chat_themes":[theme("🏠", 7),theme("🐥", 8)]}),
+    );
+    for channel in [true, false] {
+        d.update(&json!({"@type":"updateNewChat","chat":{"id":id,"title":"Канал","accent_color_id":8,"background_custom_emoji_id":"70",
+            "profile_accent_color_id":2,"profile_background_custom_emoji_id":"0","background":{"background":{"type":{"@type":"backgroundTypeChatTheme","theme_name":"🐥"}}},
+            "type":{"@type":"chatTypeSupergroup","supergroup_id":44,"is_channel":channel}}}));
+        let s = d
+            .style(id, &json!({"can_set_sticker_set":true,"sticker_set_id":"0","custom_emoji_sticker_set_id":"5"}))
+            .unwrap();
+        let ids = |v: &Value| list(v).iter().map(|x| num(&x["id"])).collect::<Vec<_>>();
+        assert_eq!(ids(&s["profiles"]), [2, 1]);
+        assert_eq!(s["profiles"][0]["ground"], json!(["#000015", "#000016"]));
+        assert_eq!(s["profiles"][1]["ground"], json!(["#000011", "#000011"]));
+        assert_eq!(s["profiles"][1]["level"], if channel { 5 } else { 4 });
+        assert_eq!(s["profile"], json!({"id":2,"sign":""}));
+        assert_eq!(s["wall"], json!({"theme":"🐥","own":true}));
+        assert_eq!(
+            s["themes"][0],
+            json!({"name":"🏠","colors":["#000007","#000001"],"angle":45})
+        );
+        assert_eq!((&s["stickers"], &s["symbols"]), (&json!(""), &json!("5")));
+        // The background of a theme is drawn although only its name has come.
+        assert_eq!(
+            d.background(id).unwrap()["background"]["type"]["fill"]["top_color"],
+            8
+        );
+        let row = json!(d.dialog(id).unwrap());
+        if channel {
+            assert_eq!(ids(&s["names"]), [5, 9, 8]);
+            assert_eq!(s["names"][1]["level"], 7);
+            // The eighth colour is a kind of green.
+            assert_eq!((&row["tone"], &row["sign"]), (&json!(3), &json!("70")));
+        } else {
+            assert!(list(&s["names"]).is_empty());
+            assert!(row["tone"].is_null() && row["sign"].is_null());
+        }
+        // Only a channel has a list of gifts.
+        let card = d.profile(id, &json!({"gift_count":12})).unwrap();
+        assert_eq!(card["gifts"], if channel { 12 } else { 0 });
+        assert_eq!(card["manage"], false);
+    }
+    d.update(&json!({"@type":"updateChatAccentColors","chat_id":id,"accent_color_id":5,"background_custom_emoji_id":"0","profile_accent_color_id":-1}));
+    let s = d.style(id, &Value::Null).unwrap();
+    assert_eq!(
+        (&s["name"]["id"], &s["profile"]["id"]),
+        (&json!(5), &json!(-1))
+    );
+    d.update(&json!({"@type":"updateChatBackground","chat_id":id,"background":null}));
+    assert!(d.background(id).is_none());
 }
 
 #[test]
@@ -1214,6 +1706,102 @@ fn list_order_and_removal() {
     assert!(d.end && !d.failed);
 }
 
+#[test]
+fn folders_have_their_own_order() {
+    let mut d = Dialogs::default();
+    let info = |id: i64, name: &str| json!({"id":id,"name":{"text":{"text":name,"entities":[]}},"icon":{"name":"Work"}});
+    let place = |id: i64, order: &str, pinned: bool| json!({"list":{"@type":"chatListFolder","chat_folder_id":id},"order":order,"is_pinned":pinned});
+    d.update(
+        &json!({"@type":"updateChatFolders","chat_folders":[info(2,"Работа"), info(3,"Дом")]}),
+    );
+    let asked = d.unopened();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0]["chat_list"]["chat_folder_id"], 2);
+    assert!(d.unopened().is_empty() && d.folder(2).is_none());
+    let mut chat = |id: i64, positions: Value, unread: i64| {
+        d.update(&json!({"@type":"updateNewChat","chat":{"id":id,"title":"Ч","unread_count":unread,"positions":positions}}));
+    };
+    let main = json!({"list":{"@type":"chatListMain"},"order":"5"});
+    chat(1, json!([main, place(2, "5", false)]), 4);
+    chat(7, json!([place(2, "9", true), place(3, "9", false)]), 0);
+    let rows = d.sorted();
+    // The second chat is known only from the folders.
+    assert_eq!(
+        rows.iter().map(|r| (r.id, r.apart)).collect::<Vec<_>>(),
+        [(1, false), (7, true)]
+    );
+    let f = d.folders(&rows);
+    assert_eq!((f[0].chats.clone(), f[0].unread), (vec![7, 1], 1));
+    assert_eq!(
+        (f[0].pinned.clone(), f[1].chats.clone()),
+        (vec![7], vec![7])
+    );
+    assert_eq!(string(&f[0].name["text"]), "Работа");
+    // Taken out of a folder, and all of them are loaded.
+    d.update(&json!({"@type":"updateChatPosition","chat_id":1,"position":place(2, "0", false)}));
+    d.update(&json!({"@type":"error","code":404,"@extra":{"folder":2}}));
+    let f = d.folders(&d.sorted());
+    assert_eq!(
+        (f[0].chats.clone(), f[0].more, f[1].more),
+        (vec![7], false, true)
+    );
+    // Another name keeps what is known about it.
+    d.update(&json!({"@type":"updateChatFolders","chat_folders":[info(2,"Дела")]}));
+    let f = d.folders(&d.sorted());
+    assert_eq!((f.len(), f[0].more), (1, false));
+}
+#[test]
+fn a_group_says_who_has_written_last() {
+    let mut d = Dialogs::default();
+    d.me = 5;
+    d.update(&json!({"@type":"updateUser","user":{"id":6,"first_name":"Аня","last_name":""}}));
+    let last = |sender: Value, content: Value| json!({"id":9,"date":5,"sender_id":sender,"content":content});
+    let text = json!({"@type":"messageText","text":{"text":"Привет"}});
+    d.update(&json!({"@type":"updateNewChat","chat":{"id":-7,"title":"Г","type":{"@type":"chatTypeBasicGroup","basic_group_id":7},
+        "positions":[{"list":{"@type":"chatListMain"},"order":"9"}],"last_message":last(json!({"user_id":6}), text.clone())}}));
+    assert_eq!(d.sorted()[0].by, "Аня");
+    let mut next = |m: Value| {
+        d.update(&json!({"@type":"updateChatLastMessage","chat_id":-7,"last_message":m,"positions":[{"list":{"@type":"chatListMain"},"order":"9"}]}));
+        d.sorted()[0].by.clone()
+    };
+    assert_eq!(next(last(json!({"user_id":5}), text)), "Вы");
+    // What the group says about itself has nobody's name.
+    assert_eq!(
+        next(last(
+            json!({"user_id":6}),
+            json!({"@type":"messageChatDeletePhoto"})
+        )),
+        ""
+    );
+}
+#[test]
+fn who_has_stories_now() {
+    let mut d = Dialogs::default();
+    d.me = 5;
+    for (id, title) in [(5, "Я"), (6, "Аня"), (-7, "Канал")] {
+        d.update(&json!({"@type":"updateNewChat","chat":{"id":id,"title":title,"positions":[]}}));
+    }
+    let active = |chat: i64, order: i64, read: i64, ids: &[i64], place: &str| {
+        json!({"@type":"updateChatActiveStories","active_stories":{"chat_id":chat,"list":{"@type":place},"order":order,"max_read_story_id":read,
+            "stories":ids.iter().map(|i| json!({"story_id":i,"date":1})).collect::<Vec<_>>()}})
+    };
+    assert!(d.update(&active(6, 10, 3, &[2, 3, 4], "storyListMain")));
+    assert!(d.update(&active(-7, 20, 9, &[8, 9], "storyListMain")));
+    assert!(d.update(&active(5, 1, 1, &[1], "storyListMain")));
+    let row = |d: &Dialogs| {
+        d.strips()
+            .iter()
+            .map(|s| (s.id, s.count, s.fresh))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(row(&d), [(5, 1, 0), (-7, 2, 0), (6, 3, 1)]);
+    // Seen to the end, hidden, and gone.
+    d.update(&active(6, 10, 4, &[2, 3, 4], "storyListMain"));
+    d.update(&active(-7, 20, 9, &[8, 9], "storyListArchive"));
+    d.update(&active(5, 0, 1, &[], "storyListMain"));
+    assert_eq!(row(&d), [(6, 3, 0)]);
+    assert_eq!(d.strips()[0].title, "Аня");
+}
 #[test]
 fn archived_chats_and_pictures_in_the_list() {
     let mut d = Dialogs::default();

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, invokeFor, onLeave } from "./ipc"
 import { useEffect, useState } from "react"
 import { Shape } from "./Shapes"
 // Pictures by the numbers of their files. What is on the screen is never dropped.
@@ -7,6 +7,11 @@ import { Shape } from "./Shapes"
 const cache = new Map<number, HTMLImageElement>()
 const coming = new Map<number, Promise<void>>()
 const shown = new Map<number, number>()
+onLeave(() => {
+  cache.clear()
+  coming.clear()
+  shown.clear()
+})
 function fetch(id: number) {
   let work = coming.get(id)
   if (!work) {
@@ -26,7 +31,7 @@ function fetch(id: number) {
 function hold(id: number) {
   shown.set(id, (shown.get(id) ?? 0) + 1)
   return () => {
-    const left = shown.get(id)! - 1
+    const left = (shown.get(id) ?? 1) - 1
     if (left) shown.set(id, left)
     else shown.delete(id)
     for (const old of cache.keys()) {
@@ -35,6 +40,49 @@ function hold(id: number) {
     }
   }
 }
+const letters = (title: string) =>
+  title
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((s) => Array.from(s)[0])
+    .join("")
+    .toUpperCase() || "·"
+
+// Faces for the list of accounts and for the notifications. They come from any account, and
+// each of them counts its files by itself.
+const faces = new Map<string, Promise<string | null>>()
+export function Face(props: {
+  slot: number
+  id: number
+  title: string
+  photo: number
+}) {
+  const { slot, id, title, photo } = props
+  const [src, setSrc] = useState<string | null>(null)
+  useEffect(() => {
+    if (!photo) return setSrc(null)
+    let live = true
+    const key = slot + "/" + photo
+    let work = faces.get(key)
+    if (!work) {
+      if (faces.size >= 60) faces.delete(faces.keys().next().value!)
+      work = invokeFor<string | null>(slot, "avatar", { id: photo })
+      work.catch(() => faces.delete(key))
+      faces.set(key, work)
+    }
+    work.then((s) => live && setSrc(s)).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [slot, photo])
+  return (
+    <span className={"avatar tone" + Math.abs(id % 7)} aria-hidden>
+      {src ? <img src={src} alt="" /> : letters(title)}
+    </span>
+  )
+}
+
 export function Avatar({
   chat,
   large,
@@ -57,12 +105,6 @@ export function Avatar({
     }
   }, [id])
   const src = cache.get(id)?.src
-  const initials = chat.title
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((s) => Array.from(s)[0])
-    .join("")
   if (chat.saved)
     return (
       <span className={"avatar saved" + (large ? " large" : "")} aria-hidden>
@@ -76,7 +118,7 @@ export function Avatar({
       }
       aria-hidden
     >
-      {src ? <img src={src} alt="" /> : initials.toUpperCase() || "·"}
+      {src ? <img src={src} alt="" /> : letters(chat.title)}
       {online && <i className="dot" />}
     </span>
   )

@@ -24,7 +24,7 @@ const read = (folder) =>
 const parts = []
 // What the page is made of. Tools of the build do not get into the program.
 const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"))
-const shipped = /^node_modules\/(@tauri-apps\/api|lottie-web|react|react-dom|react-virtuoso|scheduler|tailwindcss|prebuilt-tdlib)$/
+const shipped = /^node_modules\/(@tauri-apps\/api|jsqr|lottie-web|react|react-dom|react-virtuoso|scheduler|tailwindcss|prebuilt-tdlib)$/
 for (const [path, p] of Object.entries(lock.packages))
   if (shipped.test(path)) parts.push([path.slice(13), p.version, p.license, read(join(root, path))])
 

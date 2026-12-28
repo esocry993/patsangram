@@ -1,6 +1,6 @@
 [package]
 name = "rustgram"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 
 [build-dependencies]
@@ -16,7 +16,6 @@ tracing = "0.1"
 tokio = { version = "1", features = ["sync","rt","time"] }
 tempfile = "3"
 imagesize = "0.14"
-mp4 = "0.14"
 sqlx = { version = "0.8", default-features = false, features = ["sqlite","runtime-tokio"] }
 zeroize = "1"
 
@@ -31,7 +30,7 @@ rfd = { version = "0.15", default-features = false }
 # The same bindings that Tauri itself is built with, see desktop::thrift.
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_Networking_WinHttp","Win32_Security","Win32_System_Threading","Win32_System_SystemInformation","Win32_Media_Audio","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography","Win32_Foundation","Win32_Networking_WinHttp","Win32_Security","Win32_System_Threading","Win32_System_SystemInformation","Win32_Media_Audio","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Input_KeyboardAndMouse","Win32_Graphics_Gdi","Win32_System_LibraryLoader"] }
 
 # What Windows does itself: requests over HTTPS and sealing of the saved texts.
 [target.'cfg(not(windows))'.dependencies]
@@ -41,11 +40,16 @@ chacha20poly1305 = "0.10"
 [target.'cfg(target_os = "ios")'.dependencies]
 security-framework = { version = "3", default-features = false }
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString","NSURL","NSArray","NSDictionary","NSValue"] }
-objc2-ui-kit = { version = "0.3", features = ["UIApplication","UIActivityViewController","UIViewController","UIWindow","UIWindowScene","UIScene","UIResponder","UIView","UIPopoverPresentationController","UIPresentationController","UIImpactFeedbackGenerator","UIFeedbackGenerator","UINotificationFeedbackGenerator","UIOpenURLContext","block2"] }
+block2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString","NSURL","NSArray","NSDictionary","NSValue","NSNotification"] }
+objc2-ui-kit = { version = "0.3", features = ["UIApplication","UIActivityViewController","UIViewController","UIWindow","UIWindowScene","UIScene","UIResponder","UIView","UIPopoverPresentationController","UIPresentationController","UIScreen","UIImpactFeedbackGenerator","UIFeedbackGenerator","UINotificationFeedbackGenerator","UIOpenURLContext","block2"] }
 
 [target.'cfg(not(any(windows, target_os = "ios")))'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "async-std"] }
+
+# Writes the videos that the tests look at.
+[dev-dependencies]
+mp4 = "0.14"
 
 [profile.dev]
 debug = 0

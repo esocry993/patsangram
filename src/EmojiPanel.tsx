@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import groups from "./assets/emoji.json"
 import { quietly } from "./native"
+import { counted, often, oftenCustom, parse } from "./often"
 import { change, settings } from "./settings"
 import { Icon } from "./icons"
+import { Gifs } from "./Gifs"
+import type { Attachment } from "./Media"
 import { still, useFarewell } from "./motion"
 import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
+  Grid,
   onlyCustom,
   reach,
   sideways,
   Shelf,
   Stickers,
-  Tile,
   type Pack,
   type Sticker,
 } from "./Stickers"
@@ -46,38 +49,33 @@ export function search(query: string) {
     .map(([e]) => e)
 }
 
-// Ordinary and custom emoji are remembered together: "c:<id>:<emoji>" is a custom one.
-export const token = (emoji: string, id?: string | null) =>
-  id ? `c:${id}:${emoji}` : emoji
-export function parse(item: string): { emoji: string; id?: string } {
-  const [, id, emoji] = item.match(/^c:(\d+):(.*)$/s) ?? []
-  return id ? { emoji: emoji || "🙂", id } : { emoji: item }
-}
-function remember(emoji: string, id?: string | null) {
-  const { recent, recentCustom } = settings()
-  const next = token(emoji, id)
-  change({
-    recent: [
-      next,
-      ...recent.filter((x) => (id ? parse(x).id !== id : x !== next)),
-    ].slice(0, 40),
-    ...(id && {
-      recentCustom: [id, ...recentCustom.filter((x) => x !== id)].slice(0, 40),
-    }),
-  })
-}
-
 export function EmojiPanel({
+  chat,
   insert,
   sticker,
+  gif,
   close,
 }: {
+  chat: number
   insert: (emoji: string, id?: string) => void
   sticker: (file: number) => void
+  gif: (file: Attachment) => void
   close: () => void
 }) {
-  const [tab, setTab] = useState<"emoji" | "stickers">("emoji")
+  const [tab, setTab] = useState<"emoji" | "stickers" | "gifs">("emoji")
   const box = useRef<HTMLDivElement>(null)
+  // A big group may give its members a set of stickers and a set of emoji.
+  const [given, setGiven] = useState<{ stickers: string; symbols: string }>()
+  useEffect(() => {
+    if (chat > -1_000_000_000_000) return
+    let live = true
+    quietly<NonNullable<typeof given>>({ kind: "tools", chat })
+      .then((t) => live && setGiven(t))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
   useFarewell(box)
   useEffect(() => {
     const outside = (e: MouseEvent) => {
@@ -104,15 +102,18 @@ export function EmojiPanel({
   return (
     <div className="emoji-panel" ref={box} role="dialog" aria-label="Эмодзи">
       {tab === "emoji" ? (
-        <Emoji insert={insert} />
+        <Emoji insert={insert} group={given?.symbols} />
+      ) : tab === "stickers" ? (
+        <Stickers send={sticker} group={given?.stickers} />
       ) : (
-        <Stickers send={sticker} />
+        <Gifs chat={chat} send={gif} />
       )}
       <nav>
         {(
           [
             ["emoji", "Эмодзи"],
             ["stickers", "Стикеры"],
+            ["gifs", "GIF"],
           ] as const
         ).map(([name, label]) => (
           <button
@@ -129,19 +130,35 @@ export function EmojiPanel({
   )
 }
 
-// One ribbon: the recent ones, the usual groups, and further right the packs of Premium.
-function Emoji({ insert }: { insert: (emoji: string, id?: string) => void }) {
+// One ribbon: the most used ones, the usual groups, and further right the packs of Premium.
+function Emoji({
+  insert,
+  group,
+}: {
+  insert: (emoji: string, id?: string) => void
+  group?: string
+}) {
   const [query, setQuery] = useState("")
-  const [packs, setPacks] = useState<Pack[]>([])
+  const [mine, setPacks] = useState<Pack[]>([])
+  const packs = useMemo(
+    () =>
+      group
+        ? [
+            { id: group, title: "Эмодзи группы", size: 40, cover: null },
+            ...mine.filter((p) => p.id !== group),
+          ]
+        : mine,
+    [mine, group],
+  )
   const [alike, setAlike] = useState<Sticker[]>([])
   // The order stays put while the panel is open.
   const [lately] = useState(() => {
-    const { recent, recentCustom } = settings()
-    const known = new Set(recent.map((x) => parse(x).id))
-    return recent
+    const s = settings()
+    const known = new Set(s.recent.map((x) => parse(x).id))
+    return often(s.recent, s.used)
       .map(parse)
       .concat(
-        recentCustom
+        oftenCustom(s)
           .filter((id) => !known.has(id))
           .map((id) => ({ emoji: "🙂", id })),
       )
@@ -175,7 +192,7 @@ function Emoji({ insert }: { insert: (emoji: string, id?: string) => void }) {
     }
   }, [text])
   function pick(emoji: string, id?: string | null) {
-    remember(emoji, id)
+    change(counted(settings(), emoji, id))
     insert(emoji, id ?? undefined)
   }
   const choose = (s: Sticker) => s.custom && pick(s.emoji || "🙂", s.custom)
@@ -245,7 +262,11 @@ function Emoji({ insert }: { insert: (emoji: string, id?: string) => void }) {
       {!text && (
         <div className="ribbon" onWheel={sideways}>
           {lately.length > 0 &&
-            mark("recent", "Недавние", <Icon name="stories" size={21} />)}
+            mark(
+              "recent",
+              "Часто используемые",
+              <Icon name="stories" size={21} />,
+            )}
           {/* The usual groups turn in a small window of their own. */}
           <div className="reel" ref={reel} onWheel={sideways}>
             {marks.map((m, i) => mark(String(i), names[i], m))}
@@ -273,16 +294,12 @@ function Emoji({ insert }: { insert: (emoji: string, id?: string) => void }) {
               {alike.length > 0 && (
                 <section>
                   <h4>Премиум</h4>
-                  <div className="stickers">
-                    {alike.map((s) => (
-                      <Tile
-                        key={s.file}
-                        sticker={s}
-                        label="Вставить эмодзи"
-                        pick={() => choose(s)}
-                      />
-                    ))}
-                  </div>
+                  <Grid
+                    stickers={alike}
+                    columns={8}
+                    label="Вставить эмодзи"
+                    pick={choose}
+                  />
                 </section>
               )}
             </>
@@ -291,7 +308,7 @@ function Emoji({ insert }: { insert: (emoji: string, id?: string) => void }) {
           <>
             {lately.length > 0 && (
               <section data-group="recent">
-                <h4>Недавние</h4>
+                <h4>Часто используемые</h4>
                 <div className="glyphs">
                   {lately.map(({ emoji, id }) =>
                     id ? (

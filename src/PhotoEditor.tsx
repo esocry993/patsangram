@@ -37,16 +37,18 @@ function copy(from: HTMLCanvasElement) {
 // Drawing on a photo, turning and cropping it. The original stays as it is.
 export function PhotoEditor({
   src,
-  target,
-  send,
+  ready,
   save,
   close,
 }: {
   src: string
-  // The open chat, if something can be sent there.
-  target?: string
-  send: (picture: Blob) => Promise<void>
-  save: (picture: Blob) => Promise<void>
+  // Where the picture goes when it is finished, if it can go there.
+  ready?: {
+    label: string
+    title?: string
+    run: (picture: Blob) => Promise<void>
+  }
+  save?: (picture: Blob) => Promise<void>
   close: () => void
 }) {
   const view = useRef<HTMLCanvasElement>(null)
@@ -59,6 +61,7 @@ export function PhotoEditor({
   const [frame, setFrame] = useState(whole)
   const [, redraw] = useState(0)
   const [busy, setBusy] = useState(true)
+  const saving = busy && !!state.current
   const [error, setError] = useState("")
   const show = () => {
     const box = view.current
@@ -223,8 +226,15 @@ export function PhotoEditor({
     setBusy(true)
     setError("")
     try {
+      // A JPEG has no clear places, they would turn black.
+      const { art } = state.current!
+      const whole = sheet(art.width, art.height)
+      const g = whole.getContext("2d")!
+      g.fillStyle = "#fff"
+      g.fillRect(0, 0, whole.width, whole.height)
+      g.drawImage(art, 0, 0)
       const blob = await new Promise<Blob | null>((made) =>
-        state.current!.art.toBlob(made, "image/jpeg", 0.92),
+        whole.toBlob(made, "image/jpeg", 0.92),
       )
       if (!blob) throw Error("empty")
       await what(blob)
@@ -237,6 +247,9 @@ export function PhotoEditor({
     const keys = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopImmediatePropagation()
+        // Otherwise the window under the editor would be closed by the same press.
+        e.preventDefault()
+        if (saving) return
         if (cropped) setFrame(whole)
         else close()
       }
@@ -310,7 +323,7 @@ export function PhotoEditor({
         </div>
       )}
       <div className="easel-bar">
-        <button className="text" onClick={close}>
+        <button className="text" disabled={saving} onClick={close}>
           Отмена
         </button>
         <div>
@@ -369,21 +382,23 @@ export function PhotoEditor({
           </button>
         </div>
         <span>
-          <button
-            className="text"
-            disabled={busy}
-            onClick={() => void done(save)}
-          >
-            Сохранить
-          </button>
-          {target !== undefined && (
+          {save && (
+            <button
+              className="text"
+              disabled={busy}
+              onClick={() => void done(save)}
+            >
+              Сохранить
+            </button>
+          )}
+          {ready && (
             <button
               className="primary"
-              title={`В чат «${target}»`}
+              title={ready.title}
               disabled={busy}
-              onClick={() => void done(send)}
+              onClick={() => void done(ready.run)}
             >
-              Отправить
+              {ready.label}
             </button>
           )}
         </span>

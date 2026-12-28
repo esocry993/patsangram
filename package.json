@@ -1,7 +1,7 @@
 {
   "name": "patsangram",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
+    "jsqr": "1.4.0",
     "lottie-web": "5.13.0",
     "react": "^19",
     "react-dom": "^19",
@@ -22,12 +23,12 @@
     "@tauri-apps/cli": "2.13.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "playwright-core": "1.66.1",
     "prebuilt-tdlib": "0.1008072.0",
     "tailwindcss": "^4",
     "typescript": "^5.9",
-    "vite": "^8",
-    "playwright-core": "1.66.1"
+    "vite": "^8"
   },
-  "description": "Поцанграм, неофициальный клиент Telegram",
+  "description": "Поцанграмм, неофициальный клиент Telegram",
   "license": "GPL-3.0-or-later"
 }

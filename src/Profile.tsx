@@ -1,4 +1,5 @@
 import { phone } from "./phone"
+import { onLeave } from "./ipc"
 import { RatingSheet, Shield, type Rating } from "./Rating"
 import {
   useEffect,
@@ -56,6 +57,8 @@ export type Card = Person & {
   video?: boolean
   blocked?: boolean
   gifts?: number
+  // Whether the user may change something in this group or channel.
+  manage?: boolean
   note?: string
   link?: string
   member?: boolean
@@ -99,6 +102,10 @@ export type Photo = Attachment & {
 // What was shown before is shown at once, and then replaced with the fresh answer.
 const cards = new Map<number, Card>()
 const totals = new Map<number, number[]>()
+onLeave(() => {
+  cards.clear()
+  totals.clear()
+})
 export const known = (id: number) => cards.get(id)
 export const profile = (id: number) =>
   inspect<Card>({ kind: "profile", id }).then((card) => {
@@ -261,6 +268,7 @@ export function Portrait({
         ) : card.big || card.avatar ? (
           <button
             className="portrait-photo"
+            data-shot="face"
             title="Посмотреть фото"
             aria-label="Посмотреть фото профиля"
             onClick={() => void showPhotos(card).catch(missing)}
@@ -340,7 +348,7 @@ const names: [Kind, string][] = [
   ["links", "link"],
   ["voice", "mic"],
   ["music", "music"],
-  ["gifs", "play"],
+  ["gifs", "gif"],
 ]
 const titles: Record<Place, string> = {
   main: "",
@@ -367,6 +375,7 @@ export function Profile({
   contact,
   gift,
   wall,
+  manage,
   search,
   archive,
   jump,
@@ -386,6 +395,7 @@ export function Profile({
   contact: () => void
   gift: (title: string) => void
   wall: () => void
+  manage: (kind: string, title: string) => void
   search?: () => void
   archive?: () => void
   jump: (chat: number, message: number) => void
@@ -409,11 +419,12 @@ export function Profile({
   const left = useRef(0)
   // A list opens from its top, and the way back leads to the same row.
   function enter(next: Place) {
-    left.current = body.current?.scrollTop ?? 0
+    if (!phone) left.current = body.current?.scrollTop ?? 0
     setPlace(next)
     setCame(next === "main" ? " page-back" : " page-in")
   }
   useLayoutEffect(() => {
+    if (phone) return
     // Back to the same row, but never to a photo that is cut in half.
     const top = left.current < 210 ? 0 : left.current
     if (body.current) body.current.scrollTop = place === "main" ? top : 0
@@ -559,6 +570,14 @@ export function Profile({
             run: contact,
           },
         person && { icon: "photo", label: "Обои чата", run: wall },
+        !!card.manage && {
+          icon: "gear",
+          label:
+            card.kind === "channel"
+              ? "Управление каналом"
+              : "Управление группой",
+          run: () => manage(card.kind, card.title),
+        },
         archive && {
           icon: "trash",
           label: "Удалённые сообщения",
@@ -580,38 +599,85 @@ export function Profile({
           },
       ]
     : []
-  if (ask && card)
-    return (
-      <Confirm
-        chat={{
-          id,
-          title: card.title,
-          kind: card.kind,
-          peer: card.id,
-          saved: false,
-          blocked: !!card.blocked,
-        }}
-        ask={ask}
-        report={report}
-        close={() => {
-          setAsk(undefined)
-          if (ask !== "block") close()
-          else setTimeout(load, 400)
-        }}
-      />
-    )
+  const confirm = ask && card && (
+    <Confirm
+      chat={{
+        id,
+        title: card.title,
+        kind: card.kind,
+        peer: card.id,
+        saved: false,
+        blocked: !!card.blocked,
+      }}
+      ask={ask}
+      report={report}
+      close={() => {
+        setAsk(undefined)
+        if (ask !== "block") close()
+        else setTimeout(load, 400)
+      }}
+    />
+  )
+  if (confirm && !phone) return confirm
+  const list = !card ? null : place === "common" ? (
+    <Common id={card.id} open={go} />
+  ) : place === "songs" ? (
+    <Songs id={card.id} own={card.me} report={report} changed={load} />
+  ) : place === "archive" ? (
+    <Shared
+      id={card.id}
+      kind="stories"
+      title="История"
+      note={
+        phone
+          ? "Архив видите только вы. Удержите историю, чтобы показать её в профиле."
+          : "Архив видите только вы. Правая кнопка мыши на истории показывает её в профиле."
+      }
+      jump={() => {}}
+      report={report}
+    />
+  ) : place === "gifts" ? (
+    <ReceivedGifts
+      id={card.id}
+      name={card.title}
+      avatar={card.avatar}
+      person={open}
+      report={report}
+    />
+  ) : place !== "main" ? (
+    <Shared
+      key={place}
+      id={id}
+      kind={place}
+      title={titles[place]}
+      jump={(m) => jump(id, m)}
+      report={report}
+    />
+  ) : null
+  // On the phone a list lies over the profile, and the profile stays as it was.
+  const main = place === "main" || phone
   return (
     <Sheet
-      title={place !== "main" ? titles[place] : (card?.title ?? "Профиль")}
-      close={() => (place === "main" ? close() : enter("main"))}
+      title={main ? (card?.title ?? "Профиль") : titles[place]}
+      close={() => (main ? close() : enter("main"))}
       busy={false}
       body={body}
-      cover={
-        place === "main" && !failed && card ? (card.paint ?? {}) : undefined
-      }
-      kind={"light card profile" + (place === "main" ? "" : " inner")}
+      cover={main && !failed && card ? (card.paint ?? {}) : undefined}
+      kind={"light card profile" + (main ? "" : " inner")}
     >
-      {place !== "main" && (
+      {confirm}
+      {phone && list && (
+        <Sheet
+          key={place}
+          title={titles[place]}
+          close={() => enter("main")}
+          busy={false}
+          kind="card profile inner"
+        >
+          <div className="place">{list}</div>
+        </Sheet>
+      )}
+      {!main && (
         <button
           className="flat step-back"
           aria-label="Назад к профилю"
@@ -620,44 +686,16 @@ export function Profile({
           <Icon name="back" />
         </button>
       )}
-      <div className={"place" + came} key={place}>
+      <div
+        className={"place" + (phone ? "" : came)}
+        key={phone ? "main" : place}
+      >
         {failed ? (
           <p role="alert">Профиль сейчас недоступен. Попробуйте ещё раз.</p>
         ) : !card ? (
           <p>Загрузка…</p>
-        ) : place === "common" ? (
-          <Common id={card.id} open={go} />
-        ) : place === "songs" ? (
-          <Songs id={card.id} own={card.me} report={report} changed={load} />
-        ) : place === "archive" ? (
-          <Shared
-            id={card.id}
-            kind="stories"
-            title="История"
-            note={
-              phone
-                ? "Архив видите только вы. Удержите историю, чтобы показать её в профиле."
-                : "Архив видите только вы. Правая кнопка мыши на истории показывает её в профиле."
-            }
-            jump={() => {}}
-            report={report}
-          />
-        ) : place === "gifts" ? (
-          <ReceivedGifts
-            id={card.id}
-            name={card.title}
-            avatar={card.avatar}
-            person={open}
-          />
-        ) : place !== "main" ? (
-          <Shared
-            key={place}
-            id={id}
-            kind={place}
-            title={titles[place]}
-            jump={(m) => jump(id, m)}
-            report={report}
-          />
+        ) : !main ? (
+          list
         ) : (
           <>
             <Hero paint={card.paint} middle={64}>
@@ -749,7 +787,7 @@ export function Profile({
               !!card.gifts ||
               stored > 0) && (
               <div className="part">
-                {!!card.gifts && card.kind === "user" && (
+                {!!card.gifts && (
                   <button className="row" onClick={() => enter("gifts")}>
                     <Icon name="gift" size={24} />
                     <span>Подарки</span>

@@ -1,8 +1,8 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useEffect, useRef, useState } from "react"
 import { command, type Dialog } from "./inbox"
 import { Icon } from "./icons"
-import { beside } from "./Picker"
+import { beside, CloseButton, useWindow, wayOf } from "./Picker"
 interface Hit {
   chat: number
   id: number
@@ -46,15 +46,12 @@ export function MessageSearch({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const serial = useRef(0)
+  const way = wayOf("find")
+  useWindow(modal, way, close)
   useEffect(() => {
-    const dlg = modal.current!
-    dlg.showModal()
-    dlg.querySelector("input")?.focus()
+    modal.current!.querySelector("input")?.focus()
     if (initial) void search()
-    return () => {
-      serial.current++
-      dlg.close()
-    }
+    return () => void serial.current++
   }, [])
   function clear() {
     serial.current++
@@ -107,14 +104,12 @@ export function MessageSearch({
       ref={modal}
       onCancel={close}
       onMouseDown={(e) => beside(e) && close()}
-      className="sheet box find"
+      className={"sheet box find" + (way ? " from-side" : "")}
       aria-label="Поиск сообщений"
     >
       <header>
         <strong>Поиск сообщений</strong>
-        <button className="flat" onClick={close} aria-label="Закрыть поиск">
-          <Icon name="close" size={20} />
-        </button>
+        <CloseButton way={way} close={close} />
       </header>
       <form
         onSubmit={(e) => {

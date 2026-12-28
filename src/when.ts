@@ -33,6 +33,7 @@ export function day(at: number, now = Date.now()) {
   const days = daysAgo(at, now)
   if (days === 0) return "Сегодня"
   if (days === 1) return "Вчера"
+  if (days === -1) return "Завтра"
   const date = new Date(at * 1000)
   return date.toLocaleDateString("ru", {
     day: "numeric",

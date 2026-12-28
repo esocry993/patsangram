@@ -38,7 +38,7 @@ pub struct Call {
     avatar: i64,
     out: bool,
     video: bool,
-    state: &'static str,
+    pub(super) state: &'static str,
     reason: &'static str,
     emojis: Vec<String>,
     // Servers and the key, given out once by the request "line".
@@ -72,6 +72,22 @@ impl Past {
 }
 
 impl Model {
+    // Only calls between two people, those of a group have no other side to call again.
+    pub(super) fn called(&self, v: &Value) -> Value {
+        let rows: Vec<_> = list(&v["messages"])
+            .iter()
+            .filter_map(|m| {
+                let call = Past::parse(&m["content"])?;
+                let mut row = self.dialogs.person(num(&m["chat_id"]))?;
+                row["message"] = m["id"].clone();
+                row["date"] = m["date"].clone();
+                row["out"] = m["is_outgoing"].clone();
+                row["call"] = json!(call);
+                Some(row)
+            })
+            .collect();
+        json!({"rows":rows,"next":string(&v["next_offset"])})
+    }
     pub(super) fn line(&self, call: i64) -> Option<Value> {
         self.call
             .as_ref()

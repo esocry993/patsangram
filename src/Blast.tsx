@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { still } from "./motion"
 
 // The program opens with a bang, like the video montages of 2015: a flash, fire, sparks, a
@@ -198,5 +199,12 @@ export function Blast() {
       moving?.cancel()
     }
   }, [on])
-  return on ? <canvas ref={canvas} className="blast" aria-hidden /> : null
+  // Outside of the shaken window: inside it the fire would be cut by its edges, and the
+  // edges would jump together with it.
+  return on
+    ? createPortal(
+        <canvas ref={canvas} className="blast" aria-hidden />,
+        document.body,
+      )
+    : null
 }

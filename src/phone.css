@@ -29,44 +29,661 @@
   display: none;
 }
 
-/* Two layers: the list and the chat that comes from the right. */
+/* The screens lie on each other, how they come and go is in layers.ts. At the bottom of all
+   are the tabs with the bar under them. */
 [data-phone] .messenger {
-  position: relative;
-  height: var(--height, 100dvh);
+  position: fixed;
+  inset: 0;
+  height: auto;
   overflow: hidden;
 }
-[data-phone] .messenger aside,
-[data-phone] .messenger.opened aside {
-  display: flex;
+[data-phone] .base {
   position: absolute;
   inset: 0;
-  width: 100% !important;
+  overflow: hidden;
+  background: var(--side);
+}
+[data-phone] .tab {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+[data-phone] .tab[data-shown] {
+  visibility: inherit;
+}
+/* What scrolls goes on under the bars and melts there, without a blur. */
+[data-phone] .base::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  inset: auto 0 0;
+  height: calc(var(--bottom) + 76px);
+  background: linear-gradient(transparent, rgb(0 0 0 / 38%));
+  pointer-events: none;
+}
+[data-phone][data-theme="light"] .base::after {
+  background: linear-gradient(transparent, rgb(80 95 110 / 22%));
+}
+[data-phone] .dock {
+  position: absolute;
+  z-index: 5;
+  right: 18px;
+  bottom: max(calc(var(--bottom) - 12px), 12px);
+  left: 18px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: 60px;
+  padding: 4px;
+  border-radius: 30px;
+  background: var(--menu);
+  box-shadow: var(--lift);
+}
+[data-phone][data-glass] .dock {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim), var(--lift);
+}
+.dock-mark {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 4);
+  border-radius: 26px;
+  background: var(--press);
+}
+.dock button {
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1px;
+  color: color-mix(in srgb, var(--text) 82%, transparent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dock button[aria-selected="true"] {
+  color: var(--accent);
+}
+.dock-sign {
+  position: relative;
+  display: grid;
+  place-items: center;
+  transition: transform 0.28s var(--soft);
+}
+.dock button:active .dock-sign {
+  transform: scale(0.88);
+}
+.dock .count {
+  position: absolute;
+  top: -4px;
+  left: calc(50% + 4px);
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  text-align: center;
+}
+.dock .dot {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* The list of chats. */
+[data-phone] .messenger aside {
+  --head: calc(var(--top) + 46px);
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: auto !important;
   max-width: none;
   margin: 0;
+  overflow: hidden;
   border-radius: 0;
+  background: var(--side);
   box-shadow: none;
-  transition: transform 0.32s cubic-bezier(0.32, 0.72, 0, 1);
 }
-[data-phone] .messenger.opened aside {
-  transform: translateX(-28%);
+[data-phone] .messenger aside[data-tabbed] {
+  --head: calc(var(--top) + 88px);
 }
-[data-phone] .dialog-list {
-  border-radius: 0;
+.home-shade {
+  position: absolute;
+  z-index: 1;
+  inset: -200px 0 auto;
+  height: calc(var(--head) + 208px);
+  background: linear-gradient(
+    var(--side) calc(100% - 26px),
+    color-mix(in srgb, var(--side) 60%, transparent) calc(100% - 11px),
+    transparent
+  );
+  pointer-events: none;
 }
-[data-phone]:not([data-still]) .conversation {
-  animation: chat-in 0.32s cubic-bezier(0.32, 0.72, 0, 1);
+[data-phone] .home-head {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 8px;
+  height: calc(var(--top) + 46px);
+  padding: var(--top) 10px 0;
 }
-@keyframes chat-in {
-  from {
-    transform: translateX(100%);
-  }
+[data-phone] .home-head .flat {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--accent);
 }
-[data-phone] .conversation {
+.home-title {
+  position: relative;
+  display: grid;
+  align-items: center;
+  justify-self: center;
+  max-width: 100%;
+}
+.strip-few {
+  position: absolute;
+  right: 100%;
+  display: flex;
+  align-items: center;
+  margin-right: 9px;
+  height: 44px;
+}
+.strip-few .avatar {
+  width: 25px;
+  height: 25px;
+  margin-left: -9px;
+  box-sizing: content-box;
+  border: 2px solid var(--side);
+  font-size: 10px;
+}
+.strip-few .avatar:first-child {
+  margin-left: 0;
+}
+.strip-few[data-new] .avatar {
+  box-shadow: 0 0 0 1.5px #35bfd0;
+}
+/* It hangs under the title and pushes the list down, see Strips.tsx. */
+.strips {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--top) + 46px);
+  right: 0;
+  left: 0;
+  display: flex;
+  gap: 4px;
+  height: 96px;
+  padding: 4px 10px 0;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  opacity: 0;
+  transform-origin: 50% 0;
+}
+.strips button {
+  display: grid;
+  flex: none;
+  justify-items: center;
+  align-content: start;
+  gap: 4px;
+  width: 74px;
+}
+.strips button > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 66px;
+  height: 66px;
+  transition: scale 0.2s var(--soft);
+}
+.strips button:active > span {
+  scale: 0.94;
+}
+.strips .avatar {
+  width: 54px;
+  height: 54px;
+  font-size: 20px;
+}
+.strips small {
+  max-width: 72px;
+  overflow: hidden;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.strip-ring {
   position: absolute;
   inset: 0;
+  fill: none;
+  stroke: url("#strip-new");
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.strip-ring .seen {
+  stroke: rgb(128 140 152 / 46%);
+  stroke-width: 1.6;
+}
+[data-phone] .home-head strong {
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 650;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-phone] .home-head strong[data-waiting] {
+  animation: breathe 1.4s ease-in-out infinite alternate;
+}
+@keyframes breathe {
+  to {
+    opacity: 0.5;
+  }
+}
+[data-phone] aside > .folders {
+  position: absolute;
   z-index: 2;
+  top: calc(var(--top) + 46px);
+  right: 0;
+  left: 0;
+  height: 40px;
+  padding: 0 8px;
+  box-shadow: none;
+}
+[data-phone] aside > .folders button {
+  height: 40px;
+  padding: 0 11px;
+  font-size: 15px;
+}
+[data-phone] aside > .dialog-list {
+  position: absolute;
+  inset: 0 0 -96px;
+  border-radius: 0;
+}
+[data-phone] .list-end {
+  height: calc(var(--bottom) + 14px);
+}
+[data-phone] aside > .dialog-list .list-end {
+  height: calc(var(--bottom) + 180px);
+}
+[data-phone] .list-find {
+  position: relative;
+  padding: calc(var(--head) + 7px) 12px 8px;
+}
+[data-phone] .list-find .seeker {
+  display: block;
+  transition: margin-right 0.3s var(--soft);
+}
+[data-phone] .list-find input {
+  height: 38px;
+  border-radius: 19px;
+  font-size: 16px;
+}
+/* On a grey page the grey of a field would not be seen. */
+[data-phone] .sheet input[type="search"] {
+  height: 38px;
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  font-size: 16px;
+}
+[data-phone] .list-find > .flat {
+  position: absolute;
+  top: calc(var(--head) + 7px);
+  right: 8px;
+  width: auto;
+  height: 38px;
+  padding: 0 6px;
+  color: var(--accent);
+  font-size: 16px;
+  opacity: 0;
+  transform: translateX(20px);
+  transition:
+    opacity 0.2s,
+    transform 0.3s var(--soft);
+  pointer-events: none;
+}
+/* The search takes the place of the title. */
+[data-phone] aside :is(.home-head, .folders),
+[data-phone] aside > .dialog-list,
+.home-shade {
+  transition:
+    transform 0.32s var(--soft),
+    opacity 0.2s;
+}
+[data-phone] aside[data-seeking] :is(.home-head, .folders) {
+  opacity: 0;
+  transform: translateY(-24px);
+  pointer-events: none;
+}
+[data-phone] aside[data-seeking] > .dialog-list,
+[data-phone] aside[data-seeking] .home-shade {
+  transform: translateY(calc(var(--top) - 1px - var(--head)));
+}
+[data-phone] aside[data-seeking] .seeker {
+  margin-right: 76px;
+}
+[data-phone] aside[data-seeking] .list-find > .flat {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+[data-phone] .find-more {
+  margin: 8px 0 0;
+}
+[data-phone] aside > .hint {
+  position: absolute;
+  z-index: 1;
+  top: 46%;
+  right: 24px;
+  left: 24px;
+}
+/* Letters for a finger's distance. */
+[data-phone] .dialog-row {
+  gap: 12px;
+}
+[data-phone] .dialog-row .avatar {
+  width: 56px;
+  height: 56px;
+}
+[data-phone] .dialog-row .row-line {
+  height: 22px;
+}
+[data-phone] .dialog-row .row-line b {
+  font-size: 16px;
+}
+[data-phone] .dialog-row .last-words {
+  font-size: 15px;
+}
+[data-phone] .dialog-row time {
+  font-size: 13.5px;
+}
+[data-phone] .people button {
+  padding: 7px 8px;
+  font-size: 16px;
+}
+[data-phone] .people small {
+  font-size: 14px;
+}
+[data-phone] .people .avatar {
+  width: 46px;
+  height: 46px;
+  font-size: 17px;
+}
+[data-phone] .stowed > .sheet-body {
+  flex: 1;
+  padding: 0;
+  overflow: hidden;
+}
+[data-phone] .stowed.box {
+  background: var(--side);
+}
+.stowed-rows {
+  height: 100%;
+}
+[data-phone] :is(.dialog-list, .stowed-rows) * {
+  touch-action: pan-y;
+}
+[data-phone] :is(.dialog-list, .stowed-rows) > [data-virtuoso-scroller] {
+  overflow-x: hidden !important;
+}
+/* What can be done with a row lies under it, see Swipes.tsx. */
+[data-pulled] {
+  position: relative;
+  overflow: clip;
+}
+[data-pulled] > .dialog-row {
+  transition: none;
+}
+[data-pulled] > .dialog-row::after {
+  content: none;
+}
+.deeds > button {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  display: grid;
+  place-items: center;
+  height: calc(100% - 10px);
+  padding: 0;
+  border-radius: 18px;
+  overflow: hidden;
+  color: #fff;
+  will-change: transform;
+}
+.deeds > button:active {
+  filter: brightness(0.86);
+}
+.deeds span {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+[data-phone] .list-start {
+  height: var(--head);
+}
+
+/* Stories, see StoryView.tsx. */
+.stories-view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: #fff;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+.stories-view::backdrop {
+  background: none;
+}
+.stories-shade {
+  position: absolute;
+  inset: 0;
+  background: #000;
+}
+.stories-track,
+.story-card {
+  position: absolute;
+  inset: 0;
+}
+.story-card {
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--top) + 4px) 0 max(var(--bottom), 10px);
+}
+.stories-track[data-alone] .story-card[inert] {
+  visibility: hidden;
+}
+.story-frame {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #14181d;
+}
+.story-frame :is(img, video) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.story-frame > p[role="status"] {
+  color: rgb(255 255 255 / 62%);
+}
+.story-words {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-height: 40%;
+  overflow-y: auto;
+  margin: 0;
+  padding: 44px 16px 16px;
+  background: linear-gradient(transparent, rgb(0 0 0 / 66%) 44px);
+  font-size: 16px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.story-card > header {
+  position: absolute;
+  top: calc(var(--top) + 4px);
+  right: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 0 10px;
+  padding: 8px 6px 20px 12px;
+  border-radius: 14px 14px 0 0;
+  background: linear-gradient(rgb(0 0 0 / 44%), transparent);
+  pointer-events: none;
+}
+.story-card > header .flat {
+  width: 44px;
+  height: 44px;
+  color: #fff;
+  pointer-events: auto;
+}
+.story-card > header .avatar {
+  width: 36px;
+  height: 36px;
+  font-size: 14px;
+}
+.story-card > header b {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.story-card > header small {
+  color: rgb(255 255 255 / 74%);
+  font-size: 13px;
+}
+.story-lines {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 3px;
+  margin: 0 6px 2px 0;
+}
+.story-lines i {
+  flex: 1;
+  height: 2.5px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 36%);
+}
+.story-lines i[data-past],
+.story-lines b {
+  background: #fff;
+}
+.story-lines b {
+  display: block;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: 0 0;
+}
+.story-card > footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 58px;
+  padding: 8px 8px 0 12px;
+}
+[data-phone][data-keys] .story-card > footer {
+  translate: 0 calc(max(var(--bottom), 10px) - var(--keys));
+}
+[data-phone]:not([data-still]) .story-card > footer {
+  transition: translate 0.42s cubic-bezier(0.38, 0.7, 0.125, 1);
+}
+.story-card > footer form {
+  flex: 1;
+}
+.story-card > footer input {
+  width: 100%;
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 22px;
+  outline: none;
+  background: rgb(255 255 255 / 14%);
+  color: #fff;
+}
+.story-card > footer .flat {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: #fff;
+  transition: transform 0.3s cubic-bezier(0.3, 1.9, 0.5, 1);
+}
+.story-card > footer .flat:active {
+  transform: scale(0.8);
+}
+.story-card > footer .flat[aria-pressed="true"] {
+  color: #ff4f5e;
+}
+.story-card > footer .flat[aria-pressed="true"] path {
+  fill: currentColor;
+}
+.story-own {
+  justify-content: center !important;
+  color: rgb(255 255 255 / 76%);
+}
+/* While it is held nothing covers the picture. */
+.story-card > header,
+.story-words {
+  transition: opacity 0.22s;
+}
+.story-card[data-quiet] > header,
+.story-card[data-quiet] .story-words {
+  opacity: 0;
+}
+
+/* The chat lies over the list. */
+[data-phone] .conversation {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0 0 var(--keys, 0px);
+  overflow: hidden;
+  border: 0;
   background: var(--chat);
-  box-shadow: -8px 0 24px rgb(0 0 0 / 22%);
+  color: inherit;
+  box-shadow: 0 0 26px rgb(0 0 0 / 26%);
 }
 [data-phone] .messenger > .empty {
   display: none;
@@ -78,13 +695,32 @@
   display: none;
 }
 
+/* What has happened is said over the field or over the tabs, as wide as they are. */
+[data-phone] .notice {
+  bottom: calc(max(var(--keys, 0px), var(--bottom)) + 62px);
+  width: calc(100% - 20px);
+  max-width: none;
+  padding: 13px 16px;
+  border-radius: 18px;
+  background: rgb(58 62 72 / 78%);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  color: #fff;
+  font-size: 15px;
+}
+[data-phone]:not([data-still]) .notice {
+  animation: notice-in 0.38s cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-phone]:not([data-still]) .notice.leaving {
+  animation: notice-in 0.2s ease-in reverse forwards !important;
+}
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.96);
+  }
+}
 /* The notch and the line at the bottom. */
-[data-phone] aside > header {
-  padding-top: calc(var(--top) + 6px);
-}
-[data-phone] .dialog-list [data-virtuoso-scroller] {
-  scroll-padding-bottom: var(--bottom);
-}
 [data-phone] .composer {
   padding: 2px 8px calc(var(--bottom) + 4px);
 }
@@ -204,33 +840,398 @@
   opacity: 0;
   pointer-events: none;
 }
+[data-phone] .answering[data-far] {
+  background: var(--button);
+}
+[data-phone]:not([data-still]) .answering {
+  transition: background-color 0.18s;
+}
+[data-phone]:not([data-still]) .answering[data-far] svg {
+  animation: pop-over 0.32s cubic-bezier(0.34, 1.7, 0.5, 1);
+}
+@keyframes pop-over {
+  from {
+    scale: 0.6;
+    rotate: -24deg;
+  }
+}
+
+/* The next channel, pulled in at the end of this one, see NextUp.tsx. */
+.next-up {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #fff;
+  pointer-events: none;
+}
+.next-pill {
+  position: relative;
+  width: 44px;
+  border-radius: 22px;
+  background: rgb(0 0 0 / 46%);
+  transform-origin: 50% 100%;
+}
+.next-pill > svg {
+  position: absolute;
+  top: 11px;
+  left: 11px;
+}
+.next-face {
+  position: absolute;
+  bottom: 5px;
+  left: 5px;
+}
+.next-face .avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+.next-face em {
+  position: absolute;
+  top: -5px;
+  left: 60%;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--count);
+  font: 600 11.5px/18px var(--face, inherit);
+  text-align: center;
+  opacity: 0;
+  scale: 0.4;
+}
+.next-up > b {
+  position: absolute;
+  bottom: calc(var(--low, 0px) + 10px);
+  max-width: 80%;
+  padding: 3px 12px;
+  border-radius: 13px;
+  background: rgb(0 0 0 / 46%);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(6px) scale(0.8);
+}
+.next-up > small {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: var(--low, 48px);
+  padding-bottom: var(--bottom);
+  margin-top: 10px;
+  color: #fff;
+  font-size: 14px;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 50%);
+}
+.next-up > small > span {
+  grid-area: 1 / 1;
+}
+.next-up > small > span + span,
+[data-next="ripe"] .next-up > small > span:first-child:not(:last-child) {
+  opacity: 0;
+}
+[data-next="ripe"] .next-up > small > span + span {
+  opacity: 1;
+}
+[data-next="ripe"] .next-pill {
+  height: 82px !important;
+  background: transparent;
+}
+[data-next="ripe"] .next-pill > svg {
+  opacity: 0;
+  transform: translateY(-14px);
+}
+[data-next="ripe"] .next-face {
+  transform: translateY(-28px) scale(1.42);
+}
+[data-next="ripe"] .next-face em {
+  opacity: 1;
+  scale: 0.75;
+}
+[data-next="ripe"] .next-up > b {
+  opacity: 1;
+  transform: none;
+}
+:root:not([data-still])
+  :is([data-next="ripe"], [data-next="turning"])
+  .next-up
+  :is(.next-pill, svg, .next-face, em, b, small > span) {
+  transition:
+    transform 0.34s cubic-bezier(0.3, 1.5, 0.5, 1),
+    scale 0.34s cubic-bezier(0.3, 1.5, 0.5, 1),
+    height 0.26s var(--soft),
+    opacity 0.18s,
+    background-color 0.18s;
+}
+[data-phone] .history ~ :is(.composer, .read-only) {
+  transition: opacity 0.18s;
+}
+[data-phone] .history[data-next] ~ :is(.composer, .read-only) {
+  opacity: 0;
+}
+
+/* What is recorded while the button is held: it is large, over it is the lock. */
+.mic {
+  position: relative;
+  z-index: 4;
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.mic-move {
+  position: absolute;
+  inset: 0;
+  translate: calc(var(--left, 0) * -0.7px) calc(var(--up, 0) * -0.8px);
+}
+.mic-move > * {
+  position: absolute;
+  inset: -24px;
+  border-radius: 50%;
+}
+.mic-move > b {
+  display: grid;
+  place-items: center;
+  background: var(--button);
+  color: #fff;
+  scale: calc(1 - var(--left, 0) / 320 - var(--up, 0) / 260);
+}
+.mic-move > i {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  transform: scale(calc(1.05 + 0.42 * var(--loud, 0)));
+  transition: transform 0.14s linear;
+}
+.mic-move > i + i {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  transform: scale(calc(1.12 + 0.85 * var(--loud, 0)));
+}
+[data-phone]:not([data-still]) .mic-move {
+  animation: mic-in 0.42s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+@keyframes mic-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+.mic-lock {
+  position: absolute;
+  bottom: calc(100% + 58px);
+  left: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 40px;
+  height: calc(76px - var(--up, 0) * 0.42px);
+  padding: 10px 0 8px;
+  border-radius: 20px;
+  background: var(--menu);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 34%);
+  color: var(--dim);
+  overflow: hidden;
+  opacity: calc(1 - var(--left, 0) / 50);
+  translate: 0 calc(var(--up, 0) * -0.3px);
+}
+.mic-lock > :last-child {
+  flex: none;
+  rotate: 180deg;
+  opacity: calc(1 - var(--up, 0) / 46);
+}
+[data-phone]:not([data-still]) .mic-lock {
+  animation: lock-in 0.46s 0.12s cubic-bezier(0.3, 1.4, 0.5, 1) backwards;
+}
+[data-phone]:not([data-still]) .mic-lock > :last-child {
+  animation: nudge 0.9s ease-in-out infinite alternate;
+}
+@keyframes lock-in {
+  from {
+    opacity: 0;
+    transform: translateY(70px) scale(0.6);
+  }
+}
+@keyframes nudge {
+  from {
+    transform: translateY(3px);
+  }
+  to {
+    transform: translateY(-3px);
+  }
+}
+[data-phone] .hold-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding-right: 26px;
+  opacity: calc(1 - var(--left, 0) / 90);
+  translate: calc(var(--left, 0) * -0.45px);
+}
+[data-phone]:not([data-still]) .hold-hint .icon {
+  animation: nudge-left 0.9s ease-in-out infinite alternate;
+}
+@keyframes nudge-left {
+  from {
+    transform: translateX(3px);
+  }
+  to {
+    transform: translateX(-2px);
+  }
+}
+[data-phone] .recorder[data-hands] {
+  -webkit-user-select: none;
+  user-select: none;
+}
 
 /* Emoji take the place of the keyboard. */
 [data-phone] .emoji-panel {
+  top: 100%;
   right: 0;
-  bottom: 100%;
-  width: 100vw;
-  height: min(380px, 50vh);
-  border-radius: 16px 16px 0 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: var(--panel, 336px);
+  padding-bottom: var(--bottom);
+  border-radius: 20px 20px 0 0;
+  animation: none;
+}
+[data-phone] .leaving.emoji-panel {
+  animation: panel-out 0.4s both !important;
+}
+@keyframes panel-out {
+  to {
+    opacity: 0.99;
+  }
+}
+
+/* Pages: they take the whole screen, what scrolls in them goes under their title. */
+[data-phone] .sheet:is(.from-side, .tab-page) {
+  --head: calc(var(--top) + 46px);
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  animation: none;
+}
+[data-phone] .sheet.from-side:not(:popover-open, [open], .ghost) {
+  display: none;
+}
+[data-phone] .sheet.tab-page {
+  position: absolute;
+  background: var(--sheet);
+  box-shadow: none;
+}
+[data-phone] .sheet.from-side {
+  box-shadow: 0 0 26px rgb(0 0 0 / 26%);
+}
+[data-phone] .sheet.from-side:not(.stowed) {
+  background: var(--sheet);
+}
+[data-phone] .sheet:is(.from-side, .tab-page) > header {
+  z-index: 3;
+  height: var(--head);
+  padding: var(--top) 60px 0;
+}
+[data-phone] .sheet:is(.from-side, .tab-page) > header strong {
+  font-size: 17px;
+  font-weight: 650;
+}
+[data-phone]
+  .sheet:is(.from-side, .tab-page):not(.covered, .find, .records-box)
+  > header {
+  position: absolute;
+  inset: 0 0 auto;
+}
+[data-phone]
+  .sheet:is(.from-side, .tab-page):not(.covered, .find, .records-box)
+  > header::before {
+  --back: var(--sheet);
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -16px;
+  background: linear-gradient(
+    var(--back) calc(100% - 30px),
+    color-mix(in srgb, var(--back) 60%, transparent) calc(100% - 14px),
+    transparent
+  );
+  pointer-events: none;
+}
+[data-phone] .stowed.stowed > header::before {
+  --back: var(--side);
+}
+[data-phone] .sheet:is(.from-side, .tab-page) > .sheet-body {
+  flex: 1;
+  padding-inline: 16px;
+  padding-bottom: calc(var(--bottom) + 24px + var(--keys, 0px));
+}
+[data-phone] .sheet.tab-page > .sheet-body {
+  padding-bottom: calc(var(--bottom) + 96px + var(--keys, 0px));
+}
+[data-phone]
+  .sheet:is(.from-side, .tab-page):not(.covered, .find, .records-box, .stowed)
+  > .sheet-body {
+  padding-top: calc(var(--head) + 8px);
+}
+[data-phone] .sheet.stowed.stowed > .sheet-body,
+[data-phone] .sheet.profile.covered.covered > .sheet-body {
+  padding-inline: 0;
+}
+[data-phone] .sheet.stowed.stowed > .sheet-body {
+  padding-block: 0;
+}
+[data-phone] .sheet.box > header .side-back {
+  top: calc(var(--top) + 1px);
+  right: auto;
+  left: 6px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: none;
+  color: var(--accent);
+}
+[data-phone] .sheet.box > header .side-back .icon {
+  width: 25px;
+  height: 25px;
+}
+[data-phone] .sheet.covered > header .side-back {
+  color: var(--ink);
 }
 
 /* Windows come from below and are pulled away the same way. */
-[data-phone] .sheet.box:not(.drawer) {
+[data-phone] .sheet.box:not(.from-side, .tab-page) {
+  top: auto;
+  bottom: var(--keys, 0px);
   width: 100vw;
   max-width: 100vw;
   height: fit-content;
-  max-height: calc(100% - var(--top) - 10px);
+  max-height: calc(100% - var(--top) - 10px - var(--keys, 0px));
   margin: auto 0 0;
   border: 0;
-  border-radius: 18px 18px 0 0;
+  border-radius: 22px 22px 0 0;
+  animation: none;
 }
-[data-phone]
-  .sheet.box:is(.settings, .profile, .find, .records-box, .stars-home):not(
-    .drawer
-  ) {
-  height: calc(100% - var(--top) - 10px);
+/* While it is thrown up a little there is something under it. */
+[data-phone] .sheet.box:not(.from-side, .tab-page)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 100% 0 auto;
+  height: 60px;
+  background: inherit;
 }
-[data-phone] .sheet.box:not(.drawer) > header::before {
+[data-phone] .sheet.box:not(.from-side, .tab-page) > header::before {
   content: "";
   position: absolute;
   top: 6px;
@@ -241,34 +1242,344 @@
   border-radius: 3px;
   background: rgb(128 140 152 / 42%);
 }
-[data-phone] .sheet.box:not(.drawer) .sheet-body {
+[data-phone] .sheet.box:not(.from-side, .tab-page) .sheet-body {
   padding-bottom: calc(var(--bottom) + 16px);
 }
 [data-phone] .sheet > footer {
   padding-bottom: calc(var(--bottom) + 10px);
 }
-[data-phone]:not([data-still]) .sheet.box[open]:not(.drawer) {
-  animation: sheet-in 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+[data-phone] .sheet.box::backdrop {
+  animation: none;
+  background: #000;
+  opacity: calc(var(--shade, 0) * 0.46);
+  transition: opacity var(--shade-time, 0s) var(--soft);
 }
-[data-phone]:not([data-still]) .leaving.sheet.box:not(.drawer) {
-  animation: sheet-out 0.22s cubic-bezier(0.4, 0, 1, 1) forwards !important;
+[data-phone][data-theme="light"] .sheet.box::backdrop {
+  background: rgb(15 25 35);
+  opacity: calc(var(--shade, 0) * 0.3);
 }
-@keyframes sheet-in {
+[data-phone] .ghost {
+  animation: none !important;
+}
+
+[data-phone] .sheet.settings.covered:not([data-scrolled]) > header strong {
+  opacity: 0;
+}
+[data-phone] .sheet .option {
+  min-height: 48px;
+  font-size: 16px;
+}
+[data-phone] :is(aside, .sheet) :is(input, select):focus-visible {
+  box-shadow: none !important;
+}
+[data-phone] .sheet.covered .hero {
+  padding-top: calc(var(--top) + 22px);
+}
+/* A long press: the pressed thing rises over everything else, see Lift.tsx. */
+.lift {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  overflow: hidden;
+  user-select: none;
+}
+.lift::backdrop {
+  background: none;
+}
+.lift-shade {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 34%);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
+}
+[data-theme="light"] .lift-shade {
+  background: rgb(60 75 90 / 24%);
+}
+.lift-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: calc(var(--top) + 10px) 0 calc(var(--bottom) + 12px);
+}
+.lift-top {
+  position: relative;
+  z-index: 2;
+  width: min(calc(100vw - 16px), 344px);
+  height: 48px;
+  margin-bottom: 8px;
+}
+.lift-body {
+  position: relative;
+}
+.lift-body > .entry {
+  display: block;
+  padding: 0 !important;
+}
+.lift-body .bubble {
+  max-width: none;
+  margin: 0 !important;
+  width: 100%;
+  pointer-events: none;
+}
+.lift-body.faced {
+  --top: 0px;
+  --bottom: 0px;
+  height: min(46vh, 400px);
+  margin-inline: 14px;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--side);
+}
+.lift-body .peek {
+  --head: 0px;
+}
+.lift-body .peek > header,
+.lift-body .peek-open {
+  display: none;
+}
+[data-phone] .lift-body .peek > .sheet-body.sheet-body {
+  padding: 0 !important;
+}
+.lift-menu {
+  width: 272px;
+  margin-top: 8px;
+  padding: 5px;
+  border-radius: 18px;
+  background: var(--menu);
+  transform-origin: var(--grow, 0%) 0;
+}
+[data-phone][data-glass] .lift-menu,
+[data-phone][data-glass] .lift .reactions {
+  background: color-mix(in srgb, var(--menu) 86%, transparent);
+}
+.lift-menu .row {
+  min-height: 44px;
+  padding-inline: 13px;
+  gap: 14px;
+  border-radius: 13px;
+  font-size: 16px;
+}
+.lift-menu .row[data-over] {
+  background: var(--press);
+}
+.lift-menu hr {
+  margin: 5px 13px;
+}
+.lift .reactions {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 352px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--menu);
+  clip-path: inset(0 0 304px round 24px);
+}
+[data-phone]:not([data-still]) .lift .reactions {
+  animation: reactions-in 0.36s var(--soft);
+  transition:
+    clip-path 0.34s var(--soft),
+    transform 0.34s var(--soft);
+}
+@keyframes reactions-in {
   from {
-    transform: translateY(100%);
+    clip-path: inset(0 0 304px calc(100% - 48px) round 24px);
+    opacity: 0;
   }
 }
-@keyframes sheet-out {
-  to {
-    transform: translateY(100%);
+.lift .reactions[data-open] {
+  clip-path: inset(0 round 22px);
+  transform: translateY(var(--raise, 0px));
+}
+.lift .reactions > .reactions-bar {
+  height: 48px;
+  grid-template-columns: minmax(0, 1fr) 42px;
+  padding-left: 5px;
+}
+.lift .reactions-line {
+  grid-column: auto;
+  align-items: center;
+}
+.lift .reactions-line button {
+  width: 42px;
+  height: 42px;
+  font-size: 28px;
+}
+.lift .reactions-line .custom-emoji {
+  width: 32px;
+  height: 32px;
+}
+.lift .reactions-line button {
+  margin: 0 !important;
+}
+.lift .reactions-bar .reactions-more {
+  width: 30px;
+  height: 30px;
+}
+[data-phone]:not([data-still]) .lift .reactions-line button:nth-child(-n + 8) {
+  animation: reaction-in 0.42s cubic-bezier(0.3, 1.7, 0.5, 1) backwards;
+  animation-delay: calc(70ms + var(--n, 0) * 32ms);
+}
+.reactions-line button:nth-child(2) {
+  --n: 1;
+}
+.reactions-line button:nth-child(3) {
+  --n: 2;
+}
+.reactions-line button:nth-child(4) {
+  --n: 3;
+}
+.reactions-line button:nth-child(5) {
+  --n: 4;
+}
+.reactions-line button:nth-child(6) {
+  --n: 5;
+}
+.reactions-line button:nth-child(7) {
+  --n: 6;
+}
+.reactions-line button:nth-child(8) {
+  --n: 7;
+}
+@keyframes reaction-in {
+  from {
+    opacity: 0;
+    transform: scale(0.2);
   }
 }
-[data-phone] .drawer {
-  padding-top: var(--top);
-  padding-bottom: var(--bottom);
+.lift .reactions-rest {
+  display: block;
+  height: 304px;
+  transition: opacity 0.2s;
+}
+.lift .reactions-rest > div {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 0 4px;
+}
+.lift .reactions-grid {
+  flex: 1;
+  max-height: none;
+}
+.lift:has(.reactions[data-open]) .lift-menu {
+  opacity: 0 !important;
+  visibility: hidden;
+  transition: visibility 0.2s;
+}
+.lift .note {
+  display: block;
+  padding: 10px 13px;
+}
+/* The settings begin with the own photo. */
+.own-head {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  width: calc(100% + 32px);
+  margin: 0 -16px;
+  padding: calc(var(--top, 0px) + 50px) 16px 14px;
+  text-align: center;
+}
+.own-head .avatar {
+  width: 96px;
+  height: 96px;
+  margin-bottom: 9px;
+  font-size: 36px;
+}
+.own-head h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+}
+.own-head small {
+  color: var(--dim);
+  font-size: 15px;
+}
+.own-head.painted {
+  color: #fff;
+}
+.own-head.painted small {
+  color: rgb(255 255 255 / 78%);
+}
+[data-phone] .head-action {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--top) + 1px);
+  right: 10px;
+  width: auto;
+  height: 44px;
+  padding: 0 8px;
+  color: var(--ink, var(--accent));
+  font-size: 16px;
+}
+[data-phone] .settings .accounts {
+  padding: 0;
+  box-shadow: none;
+}
+[data-phone] .settings .accounts::before,
+[data-phone] .settings .accounts::after {
+  content: none;
+}
+[data-phone] .accounts > * {
+  opacity: 1;
+  transform: none;
+}
+[data-phone] .part .row {
+  min-height: 48px;
+  font-size: 16px;
+}
+
+/* The list of calls. */
+.made {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+}
+.made .missed {
+  color: var(--danger);
+}
+.made small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.made time {
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 14px;
+}
+.made > .flat {
+  width: 44px;
+  height: 44px;
+  color: var(--accent);
 }
 [data-phone] .context .row {
+  gap: 14px;
   min-height: 44px;
+  padding-inline: 13px;
+  border-radius: 13px;
+  font-size: 16px;
+}
+[data-phone] .context.sheet {
+  width: 268px;
+  border-radius: 18px;
+}
+[data-phone]:not([data-still]) .context[open] {
+  animation: open-menu 0.36s cubic-bezier(0.3, 1.36, 0.5, 1);
 }
 
 /* Photos open over the chat and its windows. */
@@ -294,30 +1605,121 @@
   justify-content: safe center;
   padding: 4px 6px 2px;
 }
+/* The photos and videos stand on one line, see Slides.tsx. */
 [data-phone] .viewer {
   position: fixed;
   inset: 0;
   z-index: 50;
+  background: none;
+  overflow: hidden;
+  animation: none !important;
+}
+.slides,
+.slides-dark,
+.slides-track {
+  position: absolute;
+  inset: 0;
+}
+.slides {
+  touch-action: none;
+}
+.slides-dark {
   background: #000;
+}
+.slide {
+  position: absolute;
+  top: 0;
+  width: 100vw;
+  height: 100%;
+}
+.slide-lens {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.slide-media {
+  flex: none;
+  background: center / cover no-repeat;
+}
+.slide-media > :is(img, video) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.slide-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.slide-media > .viewer-wait {
+  background: #000;
+}
+/* What lies over the pictures: glass above and a shade below. */
+[data-phone] .viewer :is(.viewer-close, .viewer-who, .viewer-panel, footer) {
+  transition: opacity 0.2s;
+}
+[data-phone]
+  .viewer:is([data-bare], [data-flying], [data-rush])
+  :is(.viewer-close, .viewer-who, .viewer-panel, footer) {
+  opacity: 0;
+  pointer-events: none;
 }
 [data-phone] .viewer-close {
   top: calc(var(--top) + 4px);
-  right: 6px;
+  right: auto;
+  left: 10px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgb(40 43 50 / 62%);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+}
+[data-phone] .viewer-who {
+  position: fixed;
+  top: calc(var(--top) + 4px);
+  left: 50%;
+  display: grid;
+  align-content: center;
+  height: 44px;
+  max-width: calc(100vw - 130px);
+  padding: 0 18px;
+  border-radius: 22px;
+  background: rgb(40 43 50 / 62%);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+  line-height: 1.3;
+  text-align: center;
+  transform: translateX(-50%);
+}
+.viewer-who:empty {
+  display: none;
+}
+[data-phone] .viewer-who small {
+  font-size: 12px;
 }
 [data-phone] .viewer > footer {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 6px;
-  padding: 26px 6px calc(var(--bottom) + 6px) 16px;
-  background: linear-gradient(transparent, rgb(0 0 0 / 78%) 40%);
+  display: block;
+  min-height: 0;
+  padding: 40px 0 calc(var(--bottom) + 2px);
+  background: linear-gradient(transparent, rgb(0 0 0 / 72%) 60%);
 }
 [data-phone] .viewer > footer > p {
-  grid-column: 1 / -1;
-  grid-row: 1;
-  justify-self: center;
-  max-width: 100%;
+  max-width: none;
+  max-height: 32vh;
+  margin: 0;
+  padding: 0 16px 10px;
+  border-radius: 0;
+  background: none;
+  font-size: 16px;
+  text-align: start;
 }
 [data-phone] .viewer-tools {
-  grid-column: 2;
+  justify-content: space-between;
+  padding: 0 12px;
 }
 [data-phone] .viewer-tools .flat {
   width: 44px;
@@ -326,21 +1728,49 @@
 [data-phone] .viewer :is(.side, .expand) {
   display: none;
 }
-[data-phone] .viewer .stage {
-  inset: 0;
-  padding: 0;
-  touch-action: none;
+[data-phone] .viewer-panel {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 calc(var(--foot, 90px) - 30px);
 }
-[data-phone] .viewer .stage :is(img, video) {
-  width: 100vw;
-  max-width: 100vw;
-  max-height: 100dvh;
-  object-fit: contain;
+/* A video that is held goes faster. */
+.rush {
+  position: absolute;
+  top: calc(var(--top) + 12px);
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -10px) scale(0.9);
 }
-[data-phone] .viewer .stage[data-turned] :is(img, video) {
-  width: 100dvh;
-  max-width: 100dvh;
-  max-height: 100vw;
+[data-phone]:not([data-still]) .rush {
+  transition:
+    opacity 0.18s,
+    transform 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+[data-rush] .rush {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+.rush b {
+  padding: 5px 14px;
+  border-radius: 16px;
+  background: rgb(40 43 50 / 70%);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.rush b::after {
+  content: " ▸▸";
+  letter-spacing: -3px;
+}
+.rush small {
+  font-size: 13px;
+  white-space: nowrap;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 70%);
 }
 /* Drawing: the colours and the tools in two lines, what ends it is at the top. */
 [data-phone] .photo-editor {
@@ -393,7 +1823,259 @@
   display: none;
 }
 [data-phone] .viewer .controls {
-  bottom: calc(var(--bottom) + 10px);
+  position: relative;
+  inset: auto;
+  background: rgb(40 43 50 / 62%);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5);
+  backdrop-filter: blur(20px) saturate(1.5);
+  border-radius: 20px;
+}
+/* The buttons at the side of the phone do this. */
+[data-phone] .player-sound input {
+  display: none;
+}
+
+/* New colours spread from the finger, see repaint in motion.ts. */
+[data-repaint]::view-transition-old(root),
+[data-repaint]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+[data-phone]:not([data-still]) .swatches > [aria-pressed="true"] b {
+  animation: hop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+@keyframes hop {
+  from {
+    transform: translate(14px, 10px) scale(0.3);
+  }
+}
+/* The box of folders over the list of them. */
+.drawer-art {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 2px 0 10px;
+}
+.drawer-art svg {
+  overflow: visible;
+}
+:root:not([data-still]) .drawer-art g {
+  animation: look-out 0.72s cubic-bezier(0.35, 0, 0.3, 1) backwards;
+}
+@keyframes look-out {
+  35% {
+    transform: translateY(-15px);
+    animation-timing-function: cubic-bezier(0.5, 0, 0.6, 1.4);
+  }
+  72% {
+    transform: translateY(3px);
+  }
+}
+/* What the files take, see Storage.tsx. */
+.storage {
+  position: relative;
+}
+.storage-all {
+  transition:
+    filter 0.35s,
+    opacity 0.35s;
+}
+[data-busy] > .storage-all {
+  filter: blur(14px) saturate(1.4);
+  opacity: 0.45;
+}
+.hoard {
+  position: relative;
+  width: 240px;
+  height: 240px;
+  margin: 4px auto 0;
+  touch-action: none;
+}
+.hoard svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.hoard-bed,
+.hoard path {
+  fill: none;
+  stroke-width: 42;
+}
+.hoard-bed {
+  stroke: var(--field);
+}
+.hoard text {
+  fill: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+:root:not([data-still]) .hoard g {
+  transition:
+    transform 0.36s cubic-bezier(0.3, 1.6, 0.5, 1),
+    opacity 0.2s;
+}
+:root:not([data-still]) .hoard path {
+  transition: stroke-width 0.36s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.hoard g[data-on] path {
+  stroke-width: 52;
+}
+.hoard[data-chosen] g:not([data-on]) {
+  opacity: 0.42;
+}
+.hoard > b {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.hoard-name {
+  position: absolute;
+  padding: 7px 13px;
+  border-radius: 15px;
+  background: rgb(30 33 40 / 88%);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+:root:not([data-still]) .hoard-name {
+  animation: hoard-in 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+@keyframes hoard-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+}
+.storage-word {
+  margin: 2px 24px 20px;
+  color: var(--dim);
+  text-align: center;
+}
+.storage-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.storage-row > span {
+  flex: 1;
+}
+.storage-row i {
+  color: var(--dim);
+  font-style: normal;
+}
+.storage-row em {
+  color: var(--dim);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.storage .storage-row input {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border: 2px solid var(--tone);
+  border-radius: 50%;
+}
+.storage .storage-row input::after {
+  content: "";
+  position: static;
+  width: 9px;
+  height: 5px;
+  margin-top: -2px;
+  border: solid #fff;
+  border-width: 0 0 2px 2px;
+  rotate: -45deg;
+  scale: 0;
+}
+.storage .storage-row input:checked {
+  background: var(--tone);
+}
+.storage .storage-row input:checked::after {
+  scale: 1;
+}
+:root:not([data-still]) .storage-row input,
+:root:not([data-still]) .storage-row input::after {
+  transition:
+    background-color 0.16s,
+    scale 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.storage-go {
+  display: block;
+  width: calc(100% - 24px);
+  height: 48px;
+  margin: 10px 12px 12px;
+  border-radius: 16px;
+  background: var(--button);
+  color: #fff;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.storage-go:disabled {
+  opacity: 0.5;
+}
+.sweeping {
+  position: absolute;
+  inset: 30px 0 auto;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.sweeping svg {
+  width: 210px;
+}
+.sweeping > b {
+  font-size: 18px;
+}
+.sweeping > i {
+  width: 180px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--field);
+  overflow: hidden;
+}
+.sweeping > i::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+:root:not([data-still]) .sweeping {
+  animation: mic-in 0.4s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+:root:not([data-still]) .sweeping .lad {
+  transform-origin: 50% 100%;
+  animation: sweep-lad 0.5s ease-in-out infinite alternate;
+}
+:root:not([data-still]) .sweeping > i::after {
+  animation: sweep-line 0.9s ease-in-out infinite alternate;
+}
+@keyframes sweep-lad {
+  from {
+    transform: rotate(-3deg);
+  }
+  to {
+    transform: rotate(3deg) translateY(-8px);
+  }
+}
+@keyframes sweep-line {
+  to {
+    transform: translateX(150%);
+  }
 }
 
 /* The new version: a small pill beside the search. */
@@ -401,7 +2083,7 @@
   position: absolute;
   z-index: 3;
   left: 50%;
-  bottom: calc(var(--bottom) + 14px);
+  bottom: calc(max(var(--bottom) - 12px, 12px) + 72px);
   width: auto;
   height: 38px;
   padding: 0 18px;
@@ -434,8 +2116,208 @@
   font-family: inherit;
 }
 [data-phone] .login {
-  height: 100%;
+  position: fixed;
+  inset: 0;
+  height: auto;
   min-height: 0;
-  padding: var(--top) 0 var(--bottom);
+  padding: var(--top) 0 max(var(--bottom), var(--keys, 0px));
   overflow-y: auto;
+}
+
+/* The computers and phones of the account, see Devices.tsx. */
+.laptop-art + .link-note {
+  margin: 0 18px;
+  text-align: center;
+}
+[data-phone] .link-note + .primary {
+  margin: 14px 0 6px;
+}
+.lid {
+  transform-origin: 50% 79px;
+  transform-box: view-box;
+}
+.lid-code {
+  opacity: 0;
+}
+:root:not([data-still]) .drawer-art .lid {
+  animation: lid 0.7s cubic-bezier(0.3, 1.2, 0.5, 1) 0.15s backwards;
+}
+:root:not([data-still]) .drawer-art .lid-code {
+  animation: code-seen 1.7s linear 0.15s backwards;
+}
+:root:not([data-still]) .drawer-art .lid-chats {
+  animation: code-read 0.35s ease-out 1.75s backwards;
+}
+:root:not([data-still]) .drawer-art .lid-chats g {
+  animation: none;
+}
+@keyframes lid {
+  from {
+    transform: scaleY(0.04) skewX(8deg);
+  }
+}
+@keyframes code-seen {
+  0%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes code-read {
+  from {
+    opacity: 0;
+  }
+}
+.scan-eye {
+  position: relative;
+  overflow: hidden;
+  align-self: center;
+  width: min(100%, 340px);
+  aspect-ratio: 1;
+  margin: 4px 0 0;
+  border-radius: 28px;
+  background: #0c0f14;
+  color: #fff;
+}
+.scan-eye video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: filter 0.4s;
+}
+.scan-eye svg:not(.icon) {
+  position: absolute;
+  inset: 16%;
+  width: 68%;
+  height: 68%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition:
+    transform 0.5s cubic-bezier(0.3, 1.6, 0.5, 1),
+    color 0.2s;
+}
+:root:not([data-still]) .scan-eye[data-state="look"] svg:not(.icon) {
+  animation: breathe-in 1.6s ease-in-out infinite alternate;
+}
+@keyframes breathe-in {
+  to {
+    transform: scale(0.93);
+  }
+}
+.scan-eye:is([data-state="found"], [data-state="done"]) svg:not(.icon) {
+  color: #4fd37a;
+  transform: scale(0.82);
+}
+.scan-eye:is([data-state="done"], [data-state="failed"]) video {
+  filter: blur(18px) brightness(0.6);
+  transform: scale(1.15);
+}
+.scan-eye > .icon {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  animation: hop 0.45s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.scan p {
+  text-align: center;
+}
+
+/* The telephone over the number, see Login.tsx. */
+.bell-art {
+  justify-self: center;
+  align-self: center;
+  margin-bottom: 4px;
+}
+.bell-art svg {
+  overflow: visible;
+}
+.bell-sound {
+  opacity: 0;
+}
+:root:not([data-still]) .bell-art :is(.bell-ear, .bell-body, .bell-sound) {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+:root:not([data-still]) .bell-art .bell-ear {
+  animation: ring-ear 1.5s linear 0.7s;
+}
+:root:not([data-still]) .bell-art .bell-body {
+  animation: ring-body 1.5s linear 0.7s;
+}
+:root:not([data-still]) .bell-art .bell-sound {
+  animation: ring-sound 1.5s linear 0.7s;
+}
+@keyframes ring-ear {
+  0%,
+  40%,
+  56%,
+  100% {
+    transform: none;
+  }
+  4%,
+  12%,
+  20%,
+  28%,
+  36%,
+  60%,
+  68%,
+  76%,
+  84% {
+    transform: translateY(-9px) rotate(-7deg);
+  }
+  8%,
+  16%,
+  24%,
+  32%,
+  64%,
+  72%,
+  80%,
+  88% {
+    transform: translateY(-6px) rotate(6deg);
+  }
+}
+@keyframes ring-body {
+  0%,
+  40%,
+  56%,
+  100% {
+    transform: none;
+  }
+  4%,
+  12%,
+  20%,
+  28%,
+  36%,
+  60%,
+  68%,
+  76%,
+  84% {
+    transform: scale(1.03, 0.96) rotate(1.2deg);
+  }
+  8%,
+  16%,
+  24%,
+  32%,
+  64%,
+  72%,
+  80%,
+  88% {
+    transform: scale(0.98, 1.02) rotate(-1.2deg);
+  }
+}
+@keyframes ring-sound {
+  0%,
+  42%,
+  54%,
+  94%,
+  100% {
+    opacity: 0;
+  }
+  4%,
+  36%,
+  60%,
+  86% {
+    opacity: 1;
+  }
 }
