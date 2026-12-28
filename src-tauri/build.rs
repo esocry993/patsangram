@@ -4,7 +4,7 @@ fn main() {
     let name = std::fs::read_to_string("../local/name.txt").unwrap_or_default();
     let name = name.trim_start_matches('\u{feff}').trim();
     let name = if name.is_empty() {
-        "Поцанграм"
+        "Поцанграмм"
     } else {
         name
     };

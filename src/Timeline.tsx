@@ -19,6 +19,7 @@ import {
   type Quote,
   type View,
 } from "./inbox"
+import { onLeave } from "./ipc"
 import { Actions, type Spot } from "./Actions"
 import { Album } from "./Album"
 import { Face, quick, react, same } from "./Reactions"
@@ -42,6 +43,98 @@ import { day, daysAgo, full, spell, time } from "./when"
 
 // The last wish that was fulfilled: the list that is opened for it must not repeat it.
 let sought = 0
+// The list of the chat that was just left. It stays over the next one until that is drawn,
+// so that between two chats there are never bare wallpapers.
+let leftover:
+  | { node: HTMLElement; tops: [HTMLElement, number][]; time: number }
+  | undefined
+let leftoverTimer = 0
+onLeave(() => {
+  sought = 0
+  leftover = undefined
+})
+// Outgoing or not, width in per cent, height in pixels: the last messages of an imagined chat.
+const GHOSTS: [boolean, number, number][] = [
+  [false, 46, 38],
+  [false, 30, 38],
+  [true, 38, 38],
+  [false, 52, 58],
+  [true, 28, 38],
+  [true, 44, 58],
+  [false, 34, 38],
+]
+function useCover(
+  box: React.RefObject<HTMLDivElement | null>,
+  drawn: boolean,
+  waiting: boolean,
+) {
+  const cover = useRef<HTMLElement>(undefined)
+  useLayoutEffect(() => {
+    const own = box.current!
+    const area = own.querySelector<HTMLElement>(":scope > .scroll-area")
+    const old = leftover
+    leftover = undefined
+    if (old && performance.now() - old.time < 400 && !still()) {
+      old.node.classList.add("cover")
+      old.node.inert = true
+      old.node.ariaHidden = "true"
+      own.append(old.node)
+      old.tops.forEach(([el, top]) => (el.scrollTop = top))
+      cover.current = old.node
+      // The new list does not fade in by itself, the old one fades away over it.
+      own.dataset.handed = ""
+    }
+    return () => {
+      if (!area || still()) return
+      // Taken out of the page, an element forgets how far it was scrolled.
+      const tops = [
+        ...area.querySelectorAll<HTMLElement>("[data-virtuoso-scroller]"),
+      ].map((el) => [el, el.scrollTop] as [HTMLElement, number])
+      leftover?.node.remove()
+      leftover = { node: area, tops, time: performance.now() }
+      clearTimeout(leftoverTimer)
+      // Nobody took it: the next chat did not open.
+      leftoverTimer = window.setTimeout(() => (leftover = undefined), 400)
+    }
+  }, [])
+  useEffect(() => () => cover.current?.remove(), [])
+  // The next list is drawn, or nothing is known of it yet: the old one fades away.
+  const done = drawn || waiting
+  useEffect(() => {
+    const node = cover.current
+    if (!node || !done) return
+    const area = box.current!.querySelector(":scope > .scroll-area:not(.cover)")
+    // The list tells of its first line while it only tries it on. Then it is empty until
+    // it knows its place, on a busy computer for several frames.
+    const filled = () => {
+      const lines = area?.querySelectorAll("[data-index]") ?? []
+      const { top = 0, bottom = 0 } = area?.getBoundingClientRect() ?? {}
+      return [...lines].some((line) => {
+        const at = line.getBoundingClientRect()
+        return at.height > 0 && at.bottom > top && at.top < bottom
+      })
+    }
+    const leave = () => {
+      if (still()) return node.remove()
+      node.classList.add("gone")
+      // What ends inside of it, such as a button under the pointer, does not count.
+      node.addEventListener("transitionend", (e) => {
+        if (e.target === node) node.remove()
+      })
+      setTimeout(() => node.remove(), 400)
+    }
+    const from = performance.now()
+    let good = 0
+    const look = () => {
+      good = waiting || filled() || performance.now() - from > 500 ? good + 1 : 0
+      // One more frame: the first place of a list that has just been drawn is not exact.
+      if (good > 1) leave()
+      else frame = requestAnimationFrame(look)
+    }
+    let frame = requestAnimationFrame(look)
+    return () => cancelAnimationFrame(frame)
+  }, [done])
+}
 // The list goes on under the message line, and on glass under the head of the chat.
 const ends = {
   Header: () => <div className="entry start" />,
@@ -49,8 +142,10 @@ const ends = {
 }
 // Tells the styles how high the parts above and below the list are.
 // Returns what brings the end of the chat back into sight, if it was there.
-function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
+function useEdges(ref: React.RefObject<HTMLDivElement | null>, end: boolean) {
   const keep = useRef(() => {})
+  const ending = useRef(end)
+  ending.current = end
   useLayoutEffect(() => {
     const list = ref.current!
     const chat = list.parentElement!
@@ -69,13 +164,20 @@ function useEdges(ref: React.RefObject<HTMLDivElement | null>) {
       keep.current()
     }
     // The list, while its end is seen. A line that grows makes it shorter without a scroll.
-    let down: HTMLElement | undefined
+    // Nothing has scrolled yet: a message that comes while the chat is being opened would
+    // leave the list at its top.
+    let down: HTMLElement | undefined | null = null
     keep.current = () => {
-      if (down) down.scrollTop = down.scrollHeight
+      const at =
+        down === null && ending.current
+          ? document.querySelector(LIST + " [data-virtuoso-scroller]")
+          : down
+      if (at) at.scrollTop = at.scrollHeight
     }
     const scrolled = (e: Event) => {
       const box = e.target as HTMLElement
-      if (box.dataset.virtuosoScroller)
+      // The list of the chat before may still lie over this one.
+      if (box.dataset.virtuosoScroller && !box.closest(".cover"))
         down =
           box.scrollHeight - box.scrollTop - box.clientHeight < 40
             ? box
@@ -128,6 +230,7 @@ export const near = (a: Message | undefined, b: Message | undefined) =>
   Math.abs(a.date - b.date) < 600 &&
   daysAgo(a.date) === daysAgo(b.date)
 
+const LIST = "#timeline > .scroll-area:not(.cover)"
 // Messages that have just come move into their place, the loaded history does not.
 function useArrivals(messages: Message[], down: boolean) {
   const known = useRef<Message[]>(undefined)
@@ -159,7 +262,7 @@ function useArrivals(messages: Message[], down: boolean) {
       for (const m of came)
         if (m.id > top) {
           fresh.current.set(m.id, Date.now())
-          const place = document.querySelector(`#timeline [data-mid="${last}"]`)
+          const place = document.querySelector(`${LIST} [data-mid="${last}"]`)
           if (down && !still() && place && !before.current)
             before.current = {
               id: last,
@@ -176,9 +279,9 @@ function useArrivals(messages: Message[], down: boolean) {
     slide() {
       const from = before.current
       if (!from) return
-      const place = document.querySelector(`#timeline [data-mid="${from.id}"]`)
+      const place = document.querySelector(`${LIST} [data-mid="${from.id}"]`)
       const list = document.querySelector(
-        '#timeline [data-testid="virtuoso-item-list"]',
+        LIST + ' [data-testid="virtuoso-item-list"]',
       )
       if (!place || !list) return void (before.current = undefined)
       const way = from.top - place.getBoundingClientRect().top
@@ -326,7 +429,10 @@ export function Timeline({
   useReadReceipts(chat.id)
   const ref = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
-  const keep = useEdges(box)
+  const [drawn, setDrawn] = useState(false)
+  useCover(box, drawn, !data.messages.length)
+  // Nothing was known of the chat when it was opened.
+  const [awaited] = useState(!data.messages.length)
   const { reactions } = useSettings()
   const [bottom, setBottom] = useState(true)
   const [action, setAction] = useState<{ id: number; spot: Spot }>()
@@ -343,6 +449,7 @@ export function Timeline({
   const find = (id: number) =>
     data.rows.findIndex((r) => r.some((m) => m.id === id))
   const anchor = data.anchor ? find(data.anchor) : -1
+  const keep = useEdges(box, !data.anchor && !data.newer)
   useEffect(() => arrived(chat.id, data.messages, report), [data])
   const arrivals = useArrivals(data.messages, bottom && !data.newer)
   // What is already loaded is reached by scrolling, the rest is opened anew.
@@ -375,10 +482,11 @@ export function Timeline({
     twice: (id: number) => {
       const m = byId.get(id)
       if (!m) return
-      if (settings().double === "reply" || !reactions)
+      const s = settings()
+      if (s.double === "reply" || !s.quickOn || !reactions)
         return answerable(chat, m) && reply(id)
       if (m.deleted || m.state !== "sent") return
-      const e = quick(settings())
+      const e = quick(s)
       const chosen = m.reactions.some((r) => same(r, e) && r.chosen)
       react(chat.id, id, e, chosen).catch(() =>
         report("Telegram не принял эту реакцию."),
@@ -487,7 +595,7 @@ export function Timeline({
           Не удалось загрузить. Повторить
         </button>
       )}
-      <div className="scroll-area">
+      <div className={"scroll-area" + (awaited ? " awaited" : "")}>
         {data.anchor > 0 && !data.fetching && anchor < 0 && !data.problem && (
           <small className="pill">Сообщение больше недоступно</small>
         )}
@@ -506,6 +614,9 @@ export function Timeline({
             }
             alignToBottom
             increaseViewportBy={{ top: 600, bottom: 200 }}
+            itemsRendered={(items) => {
+              if (items.length && !drawn) setDrawn(true)
+            }}
             startReached={() => {
               if (data.older && !data.fetching && !data.problem) older()
             }}
@@ -551,6 +662,17 @@ export function Timeline({
             {chat.saved
               ? "Здесь можно хранить заметки и пересланное"
               : "Сообщений пока нет"}
+          </div>
+        ) : !data.problem ? (
+          // The chat comes from the network: quiet outlines of messages until then.
+          <div className="ghosts" aria-hidden>
+            {GHOSTS.map(([out, width, high], i) => (
+              <i
+                key={i}
+                className={out ? "out" : undefined}
+                style={{ width: width + "%", height: high }}
+              />
+            ))}
           </div>
         ) : null}
       </div>
@@ -907,7 +1029,12 @@ export function Bubble({
       )}
       {named && (
         <button
-          className={"name tone" + Math.abs((channel ? chat.id : m.from) % 7)}
+          className={
+            "name tone" +
+            (channel && chat.tone !== undefined
+              ? chat.tone
+              : Math.abs((channel ? chat.id : m.from) % 7))
+          }
           dir="auto"
           onClick={() => (channel ? person(chat.id) : m.from && person(m.from))}
         >
@@ -916,9 +1043,21 @@ export function Bubble({
         </button>
       )}
       {m.forward && (
-        <div className="forwarded">
+        <button
+          className="forwarded"
+          disabled={aside}
+          onClick={() => {
+            const from = m.origin
+            if (!from) report?.("Отправитель скрыл свой аккаунт.")
+            else if ("user" in from) person(from.user)
+            else
+              command({ kind: "visit", ...from }).catch((e) =>
+                report?.(explain(e)),
+              )
+          }}
+        >
           Переслано от <b dir="auto">{m.forward}</b>
-        </div>
+        </button>
       )}
       {m.reply !== 0 && (
         <button className="quoted" onClick={() => jump(m.reply)}>

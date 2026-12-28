@@ -1,4 +1,4 @@
-use crate::{dialogs::*, dispatcher::Service, messages::Command};
+use crate::{accounts::Mine, dialogs::*, messages::Command};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
@@ -81,10 +81,7 @@ pub fn parse(v: &Value, dialogs: &Dialogs) -> Result<Results, &'static str> {
 }
 
 #[tauri::command]
-pub async fn find_messages(
-    service: tauri::State<'_, Service>,
-    query: Query,
-) -> Result<Results, &'static str> {
+pub async fn find_messages(service: Mine, query: Query) -> Result<Results, &'static str> {
     let (answer, result) = oneshot::channel();
     let (tx, ack) = oneshot::channel();
     service

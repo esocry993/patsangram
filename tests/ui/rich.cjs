@@ -2,6 +2,7 @@
 //   npm run test:ui [part of a name]   (Edge; set CHROME=<path> for another Chromium)
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
+const path = require("node:path")
 const { start, message, entity: e, file, mini } = require("./mock.cjs")
 const id = "5368324170671202286"
 const url = "https://example.com/a?b=1#c"
@@ -50,6 +51,7 @@ async function moves(canvas) {
   return false
 }
 const scenarios = {
+  ...require("./accounts.cjs"),
   async "edit keeps styles, ids and links"(p) {
     const box = await edit(p, 1)
     assert.equal(await box.inputValue(), text)
@@ -311,7 +313,8 @@ const scenarios = {
     await bar.getByLabel("Копировать текст").click()
     await bar.waitFor({ state: "detached" })
     const copied = await p.evaluate(() => navigator.clipboard.readText())
-    assert.match(copied, /^.+, \[.+\]\nПривет/)
+    // Windows puts its own line ends on the clipboard.
+    assert.match(copied, /^.+, \[.+\]\r?\nПривет/)
     await right(p, bubble(p, 1), { x: 14, y: 12 })
     await pick(p, "Выбрать")
     await bubble(p, 3).click()
@@ -743,10 +746,10 @@ const scenarios = {
     // The user's own packs come first, then a search by mood.
     await click(p, "Эмодзи и стикеры")
     await click(p, "Стикеры")
-    await p.locator('[data-pack="81"] canvas').first().waitFor()
+    await p.locator('[data-pack="81"] [data-drawn]').first().waitFor()
     assert.deepEqual(await p.locator(".packs h4").allInnerTexts(), ["Недавние", "Мои стикеры", "Пёсели"])
     await p.getByTitle("Пёсели").click()
-    await p.locator('[data-pack="82"] canvas').first().waitFor()
+    await p.locator('[data-pack="82"] [data-drawn]').first().waitFor()
     await p.locator('[data-pack="82"] .stickers button').first().click()
     assert.deepEqual(await last(p).then((c) => [c.kind, c.file]), ["sticker", 8200])
     await p.locator(".emoji-panel").waitFor({ state: "detached" })
@@ -760,10 +763,10 @@ const scenarios = {
   async "own custom emoji and the recent ones"(p) {
     await click(p, "Эмодзи и стикеры")
     // One ribbon: the usual groups, further to the right the packs of Premium.
-    assert.deepEqual(await p.locator(".emoji-panel nav button").allInnerTexts(), ["Эмодзи", "Стикеры"])
+    assert.deepEqual(await p.locator(".emoji-panel nav button").allInnerTexts(), ["Эмодзи", "Стикеры", "GIF"])
     assert.deepEqual((await p.locator(".ribbon button").evaluateAll((l) => l.map((b) => b.title))).slice(-3), ["Флаги", "Мои эмодзи", "Котики"])
     await p.getByTitle("Котики").click()
-    await p.locator('[data-pack="92"] canvas').first().waitFor()
+    await p.locator('[data-pack="92"] [data-drawn]').first().waitFor()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/packs.png" })
     await p.locator('[data-pack="92"] .stickers button').nth(1).click()
     const custom = "536832417067129201"
@@ -944,6 +947,8 @@ const scenarios = {
     await cards.nth(5).waitFor()
     assert.equal(await cards.nth(4).isDisabled(), true)
     await cards.nth(4).getByText("раскуплен").waitFor()
+    // Only a gift with a limit has the band.
+    assert.deepEqual(await cards.evaluateAll((l) => l.map((c) => c.querySelector(".only-so-many")?.innerText ?? "")), ["", "", "", "", "раскуплен", ""])
     await cards.nth(5).getByText("на маркете").waitFor()
     await click(p, "Маркет")
     assert.equal(await cards.count(), 1)
@@ -1082,6 +1087,43 @@ const scenarios = {
     await p.keyboard.press("Escape")
     await p.locator(".stars-home").waitFor()
   },
+  async "the menu hangs under its button and leaves the top free"(p) {
+    const button = p.locator('aside > header [aria-label="Меню"]')
+    const menu = p.locator(".drawer[open]")
+    for (const [width, height] of [[1000, 740], [900, 430], [420, 700]]) {
+      await p.setViewportSize({ width, height })
+      if (width === 420) await p.getByLabel("К списку чатов").click()
+      await button.click()
+      await menu.waitFor()
+      await p.waitForTimeout(300)
+      const [at, box, head] = [await button.boundingBox(), await menu.boundingBox(), await p.locator("aside > header").boundingBox()]
+      // Under the whole head, on one line with the button, inside of the window.
+      assert.ok(box.y >= head.y + head.height - 1 && box.y - at.y - at.height < 16, JSON.stringify([at, box, head]))
+      assert.ok(Math.abs(box.x - at.x) < 4 && box.x + box.width < width && box.y + box.height <= height - 8, JSON.stringify([at, box]))
+      assert.equal(await button.getAttribute("aria-expanded"), "true")
+      if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/menu-" + width + ".png" })
+      if (height === 430) {
+        // What does not fit is scrolled.
+        await menu.getByText("Настройки").scrollIntoViewIfNeeded()
+        assert.ok(await menu.locator(".sheet-body").evaluate((e) => e.scrollTop > 0))
+      }
+      // The second press on the button closes it and does not open it again.
+      await p.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+      await p.locator(".drawer").waitFor({ state: "detached" })
+      assert.equal(await button.getAttribute("aria-expanded"), "false")
+    }
+    // The window is still moved by its bar, the menu stays where it is.
+    await p.setViewportSize({ width: 1000, height: 740 })
+    await button.click()
+    await menu.waitFor()
+    await p.mouse.move(200, 12)
+    await p.mouse.down()
+    await p.mouse.up()
+    assert.deepEqual((await invoked(p, "frame")).at(-1), { act: "drag" })
+    assert.equal(await menu.count(), 1)
+    await p.keyboard.press("Escape")
+    await p.locator(".drawer").waitFor({ state: "detached" })
+  },
   async "the symbols of a gift reach the edges of the menu"(p) {
     await p.evaluate(() => (window.paint = { center: "#3a3f3c", edge: "#111412", linear: false, ink: "#ffffff", symbol: "#ff0000", pattern: "77" }))
     await p.getByLabel("Меню").click()
@@ -1152,6 +1194,73 @@ const scenarios = {
     await p.waitForTimeout(250)
     assert.deepEqual(await look(), { over: 0, bar: "rgba(0, 0, 0, 0)", title: "0", top: 0 })
   },
+  async "a forwarded message leads to where it was written"(p) {
+    await p.evaluate(() => {
+      const from = (id, forward, origin) => window.chats[1].push({ ...window.blank, id, out: false, date: 1766830000 + id, text: "Пост " + id, forward, origin })
+      from(701, "Новости гор", { chat: -1000000000050, id: 31 })
+      from(702, "Пётр", { user: 32 })
+      from(703, "Кто-то")
+      bump()
+    })
+    const line = (id) => bubble(p, id).locator(".forwarded")
+    await line(701).click()
+    assert.deepEqual(await last(p), { kind: "visit", chat: -1000000000050, id: 31 })
+    // A closed channel says so instead of silence.
+    await p.evaluate(() => (window.refuse = "closed"))
+    await line(701).click()
+    await p.getByText("Этот канал закрыт, его видят только участники.").waitFor()
+    await p.evaluate(() => (window.refuse = undefined))
+    await line(703).click()
+    await p.getByText("Отправитель скрыл свой аккаунт.").waitFor()
+    await line(702).click()
+    await p.locator("dialog.profile", { hasText: "@name32" }).waitFor()
+  },
+  async "own gifts: the hidden ones are seen, and can be shown"(p) {
+    const gifts = p.locator("dialog .gifts > button")
+    const open = () => p.evaluate(() => [...document.querySelectorAll("dialog .row")].find((r) => r.innerText.includes("Подарки")).click())
+    // Of another person only what is shown, without any way to change it.
+    await p.getByLabel("Открыть профиль").click()
+    await p.locator(".facts").waitFor()
+    await open()
+    await gifts.nth(1).waitFor()
+    assert.equal(await p.locator("dialog .gift-veil").count(), 0)
+    await gifts.first().click({ button: "right" })
+    assert.equal(await p.locator(".sheet.context").count(), 0)
+    await gifts.first().click()
+    await p.getByText("Мишка").or(p.locator(".gift-first")).first().waitFor({ timeout: 300 }).catch(() => {})
+    assert.equal(await p.getByRole("button", { name: "Скрыть", exact: true }).count(), 0)
+    await p.keyboard.press("Escape")
+    await p.keyboard.press("Escape")
+    await p.keyboard.press("Escape")
+    await p.waitForFunction(() => !document.querySelector("dialog[open]"))
+    await p.getByLabel("Меню").click()
+    await click(p, "Мой профиль")
+    await p.locator(".facts").waitFor()
+    await open()
+    await gifts.nth(1).waitFor()
+    // The number of the limited gift stands across its corner.
+    assert.equal(await gifts.first().locator(".only-so-many").innerText(), "1 из 40K")
+    assert.equal(await gifts.nth(1).locator(".only-so-many").count(), 0)
+    assert.deepEqual(await gifts.evaluateAll((l) => l.map((g) => !!g.querySelector(".gift-veil"))), [true, false])
+    if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gifts-own.png" })
+    await gifts.first().click({ button: "right" })
+    await pick(p, "Показать в профиле")
+    const told = { kind: "set", name: "toggleGiftIsSaved", args: { received_gift_id: "g1", is_saved: true } }
+    assert.deepEqual(await last(p), told)
+    await p.locator("dialog .gift-veil").waitFor({ state: "detached" })
+    // A refusal puts it back.
+    await p.evaluate(() => (window.refuse = "failed"))
+    await gifts.nth(1).click({ button: "right" })
+    await pick(p, "Скрыть из профиля")
+    await p.waitForFunction(() => window.calls.at(-1).args?.received_gift_id === "g2" && !document.querySelector("dialog .gift-veil"))
+    await p.evaluate(() => (window.refuse = undefined))
+    // The card of the gift says the same and can do the same.
+    await gifts.first().click()
+    await sheet(p).getByText("Подарок виден всем в вашем профиле.").waitFor()
+    await sheet(p).getByRole("button", { name: "Скрыть", exact: true }).click()
+    await sheet(p).getByText("Подарок скрыт, его видите только вы.").waitFor()
+    assert.deepEqual((await last(p)).args, { received_gift_id: "g1", is_saved: false })
+  },
   async "stars: a saved card and a page of the payment system"(p) {
     await p.evaluate(() => (window.checkout = { terms: "", cards: [{ id: "c1", title: "Visa *4242" }], provider: { kind: "page", url: "https://pay.example/form" } }))
     await p.getByLabel("Меню").click()
@@ -1189,7 +1298,10 @@ const scenarios = {
     await p.reload()
     await p.locator(".splash.shown img").waitFor()
     await p.waitForFunction(() => window.go)
-    assert.equal((await p.locator("body").innerText()).trim(), "Поцанграм")
+    // A build may have a name of its own, see vite.config.ts.
+    const own = path.join(__dirname, "../../local/name.txt")
+    const name = fs.existsSync(own) ? fs.readFileSync(own, "utf8").trim() : "Поцанграмм"
+    assert.equal((await p.locator("body").innerText()).trim(), name)
     await p.evaluate(() => window.go("ready"))
     await p.locator(".dialog-row").first().waitFor()
     assert.equal(await p.locator(".splash").count(), 0)
@@ -1387,9 +1499,11 @@ const scenarios = {
     await click(p, "Отмена")
     assert.equal((await last(p)).kind, "discard")
     await p.evaluate(() => ((state.wall = { kind: "image", key: "wallpaper", ready: true, colors: [], angle: 0, blur: false, dim: 30, intensity: 0, inverted: false }), bump()))
-    await p.waitForFunction(() => getComputedStyle(document.querySelector(".own-wall")).backgroundImage.includes("wallpaper"))
+    // The picture itself is fetched as a part of the page, a moment later.
+    await p.locator(".own-wall").last().waitFor({ state: "attached" })
+    await p.waitForFunction(() => [...document.querySelectorAll(".own-wall")].some((w) => getComputedStyle(w).backgroundImage.includes("wallpaper")))
     await p.evaluate(() => ((state.wall = { ...state.wall, kind: "fill", colors: ["#ff0000", "#0000ff"], angle: 45 }), bump()))
-    await p.waitForFunction(() => getComputedStyle(document.querySelector(".own-wall")).backgroundImage.includes("225deg"))
+    await p.waitForFunction(() => [...document.querySelectorAll(".own-wall")].some((w) => getComputedStyle(w).backgroundImage.includes("225deg")))
     await p.locator(".dialog-row", { hasText: "Иван" }).click({ button: "right" })
     await pick(p, "Обои чата")
     const [chooser] = await Promise.all([p.waitForEvent("filechooser"), p.getByLabel("Выбрать картинку").click()])
@@ -1486,6 +1600,36 @@ const scenarios = {
     await twice(7)
     await twice(8)
     assert.deepEqual((await calls()).slice(1), [[7, { kind: "react", emoji: "🔥", custom: null, remove: true }]])
+    // The same one is the first above the menu, once, until it is switched off.
+    const first = async () => {
+      await right(p, bubble(p, 7), { x: 14, y: 12 })
+      await p.locator(".reactions-line button").first().waitFor()
+      const all = await p.locator(".reactions-line button").allInnerTexts()
+      await p.keyboard.press("Escape")
+      await p.locator(".sheet.context").waitFor({ state: "detached" })
+      assert.equal(new Set(all).size, all.length)
+      return all.slice(0, 3)
+    }
+    assert.deepEqual(await first(), ["🔥", "👍", "❤️"])
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await click(p, "Настройки чатов")
+    await p.getByLabel("Первой в меню сообщения").click()
+    await p.locator(".quick-choice").waitFor({ state: "detached" })
+    await p.getByLabel("Закрыть").last().click()
+    await p.locator("dialog[open]").waitFor({ state: "detached" })
+    assert.deepEqual(await first(), ["👍", "❤️", "🔥"])
+    // Without it a double click answers again.
+    await twice(7)
+    await p.locator(".context-line").waitFor()
+    assert.equal((await calls()).length, 2)
+    // A chat that does not take it does not offer it.
+    await p.evaluate(() => {
+      localStorage.setItem("rustgram.settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("rustgram.settings")), quickOn: true, quick: "🐳" }))
+      window.dispatchEvent(new StorageEvent("storage", { key: "rustgram.settings" }))
+      window.reactions = { any: false, list: ["👍", "🔥"].map((emoji) => ({ emoji, custom: null })) }
+    })
+    assert.deepEqual(await first(), ["👍", "🔥"])
   },
   async "reactions: a line for the wheel, the rest behind the arrow"(p) {
     await right(p, bubble(p, 7), { x: 14, y: 12 })
@@ -1493,13 +1637,20 @@ const scenarios = {
       const r = b.getBoundingClientRect()
       return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
     }).map((b) => b.textContent))
-    assert.deepEqual(await seen(), ["👍", "❤️", "🔥", "😂", "😮"])
+    // The quick reaction comes first, and a half of the sixth one tells that there are more.
+    assert.deepEqual(await seen(), ["❤️", "👍", "🔥", "😂", "😮"])
+    const cut = () => p.evaluate(() => {
+      const line = document.querySelector(".reactions-line").getBoundingClientRect()
+      const r = document.querySelectorAll(".reactions-line button")[5].getBoundingClientRect()
+      return (line.right - r.left) / r.width
+    })
+    assert.ok((await cut()) > 0.3 && (await cut()) < 0.7, String(await cut()))
     // The wheel turns the line, the arrow stays at the right.
     const line = await p.locator(".reactions-line").boundingBox()
     const arrow = () => p.getByLabel("Все реакции").boundingBox()
     const place = await arrow()
     await p.mouse.move(line.x + 40, line.y + 15)
-    await p.mouse.wheel(0, line.width)
+    await p.mouse.wheel(0, (line.width / 5.5) * 5)
     await p.waitForFunction(() => document.querySelector(".reactions-line").scrollLeft > 100)
     assert.deepEqual(await seen(), ["😢", "👎", "🎉", "🤔", "🤯"])
     assert.deepEqual(await arrow(), place)
@@ -1567,6 +1718,12 @@ const scenarios = {
     // A call right after it must not break the page: the canvas is taken away by React.
     await q.locator(".blast").waitFor({ state: "attached" })
     assert.ok(await q.locator(".blast").evaluate((c) => getComputedStyle(c).pointerEvents === "none" && c.width > 500))
+    // It covers the whole window with its bar and is not shaken with the chats, so there is
+    // no line where it is cut. At the edges it melts away.
+    assert.deepEqual(await q.locator(".blast").evaluate((c) => {
+      const s = getComputedStyle(c)
+      return [c.offsetLeft, c.offsetTop, c.offsetWidth === innerWidth, c.offsetHeight === innerHeight, !!c.closest(".messenger"), s.maskImage.split("transparent").length > 1 || s.maskImage.includes("rgba(0, 0, 0, 0)")]
+    }), [0, 0, true, true, false, true])
     await q.locator(".blast").waitFor({ state: "detached" })
     assert.equal(await q.evaluate(() => getComputedStyle(document.querySelector(".messenger")).transform), "none")
     await q.evaluate(() => ((window.state.call = { id: 5, user: 1, title: "Анна", avatar: 0, out: false, video: false, state: "incoming", reason: "", emojis: [] }), bump()))
@@ -1666,13 +1823,43 @@ const scenarios = {
     await p.waitForFunction(() => document.querySelectorAll(".peek .bubble").length === 70)
     assert.ok((await place())[0] > 500)
     assert.deepEqual(await p.evaluate(() => window.asked), [0, 41])
-    const told = await p.evaluate(() => [window.calls.length, window.invoked.filter(([c, o]) => c === "messaging" && o.command.chat === 2).length, state.active])
+    const told = await p.evaluate(() => [window.calls.length, window.invoked.filter(([c, o]) => c === "messaging" && o.command.chat === 2 && o.command.kind !== "warm").length, state.active])
     assert.deepEqual(told, [0, 0, 1])
+    // A look into a protected chat hides the window from captures, its end has to be told: see guard.rs.
+    const looking = (await invoked(p, "unveil")).length
     await click(p, "Открыть чат")
     await p.waitForFunction(() => state.active === 2)
+    await p.waitForFunction((n) => window.invoked.filter(([c]) => c === "unveil").length === n + 1, looking)
     // A short press opens a chat as before.
     await p.locator(".dialog-row", { hasText: "Тест" }).click()
     await p.waitForFunction(() => state.active === 1)
+  },
+  async "a late preview cannot uncover the next one"(p) {
+    await p.evaluate(() => {
+      window.peeked = () => new Promise((done) => {
+        window.finishPeek = () => done({ messages: [], next: 0, secret: true })
+      })
+    })
+    const hold = async () => {
+      const box = await p.locator(".dialog-row", { hasText: "Иван" }).boundingBox()
+      await p.mouse.move(box.x + 90, box.y + 20)
+      await p.mouse.down()
+      await p.locator(".peek").waitFor()
+      await p.mouse.up()
+    }
+    await hold()
+    await p.waitForFunction(() => window.finishPeek !== undefined)
+    await p.keyboard.press("Escape")
+    await p.locator(".peek").waitFor({ state: "detached" })
+    await p.evaluate(() => (window.peeked = () => ({ messages: [], next: 0, secret: true })))
+    await hold()
+    await p.locator(".peek").getByText("Сообщений пока нет").waitFor()
+    await p.evaluate(() => window.finishPeek())
+    const closed = await invoked(p, "unveil")
+    assert.equal(closed.length, 1)
+    const readers = (await invoked(p, "inspect")).map((o) => o.request).filter((r) => r.kind === "peek")
+    assert.equal(closed[0].ticket, readers[0].ticket)
+    assert.notEqual(readers[0].ticket, readers[1].ticket)
   },
   async "files of a chat that is looked at come by their key"(p) {
     await p.evaluate(() => {
@@ -1821,6 +2008,185 @@ const scenarios = {
     await pick(p, "Автоудаление")
     await pick(p, "Через неделю")
     await p.waitForFunction(() => window.calls.some((c) => c.name === "setChatMessageAutoDeleteTime" && c.args.message_auto_delete_time === 604800))
+  },
+  async "a channel gets its colours, symbols and background"(p) {
+    const sets = () => p.evaluate(() => window.calls.filter((c) => ["set", "wall"].includes(c.kind)))
+    await p.evaluate(() => {
+      Object.assign(dialogs[0], { kind: "channel", title: "Мой канал", channel: true, admin: true, tone: 0, avatar: 501 })
+      window.may = { me: 7, info: true, invite: true, owner: true, boost: true, group: 44, title: "Мой канал", members: 1200 }
+      window.card = { manage: true, gifts: 3, emoji: "" }
+      window.got.getChatBoostStatus.level = 9
+      Object.assign(chats[1][0], { sender: "Мой канал", reply: 2, link: { url: "https://example.com/", site: "Пример", title: "Статья", text: "О горах", large: false, above: false, video: false, duration: 0, photo: null } })
+      bump()
+    })
+    // From the profile of the channel, where its gifts are now too.
+    await p.getByLabel("Открыть профиль").click()
+    await p.locator("dialog .row", { hasText: "Подарки" }).waitFor()
+    await click(p, "Ещё")
+    await pick(p, "Управление каналом")
+    await sheet(p).getByRole("button", { name: "Оформление" }).click()
+    const apply = p.getByRole("button", { name: "Применить" })
+    await apply.waitFor()
+    assert.equal(await apply.isDisabled(), true)
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/style.png" })
+    const hero = p.locator(".style-head .hero")
+    assert.equal(await hero.evaluate((h) => h.classList.contains("painted")), false)
+    await p.getByLabel("Фон 5").click()
+    assert.equal(await hero.evaluate((h) => h.classList.contains("painted")), true)
+    const symbol = async (row) => {
+      await p.locator("dialog .row", { hasText: row }).click()
+      const first = p.locator(".status-sheet .stickers button").first()
+      await first.waitFor()
+      if (row.includes("Смайлик")) {
+        const allowed = p.locator('.status-sheet [data-pack="92"] .stickers button')
+        await allowed.first().waitFor()
+        assert.equal(await allowed.count(), 19)
+      }
+      // Only what Telegram accepts there, without a search by mood.
+      assert.equal(await p.locator(".status-sheet .categories").count(), 0)
+      assert.deepEqual(await p.locator(".status-sheet h4").allInnerTexts(), ["ПРЕДЛАГАЕТ TELEGRAM", row.includes("Смайлик") ? "КОТИКИ" : "МОИ ЭМОДЗИ"].map((t) => t[0] + t.slice(1).toLowerCase()).map((t) => t.replace("telegram", "Telegram")))
+      await first.click()
+      await p.locator(".status-sheet").waitFor({ state: "detached" })
+    }
+    await symbol("Узор на фоне")
+    await p.waitForFunction(() => document.querySelector(".style-head .backdrop canvas"))
+    await p.getByLabel("Цвет 9").click()
+    await symbol("Узор на ответах")
+    await symbol("Смайлик у названия")
+    await p.locator(".style-head .name-badge").waitFor()
+    await p.getByLabel("Тема 🐥").click()
+    if (process.env.SHOTS) {
+      await p.waitForTimeout(400)
+      await p.locator(".sheet-body").last().evaluate((b) => (b.scrollTop = 0))
+      await p.screenshot({ path: process.env.SHOTS + "/style-chosen.png" })
+      await p.locator(".sheet-body").last().evaluate((b) => (b.scrollTop = 9999))
+      await p.waitForTimeout(200)
+      await p.screenshot({ path: process.env.SHOTS + "/style-below.png" })
+    }
+    // Nothing has gone out before the button.
+    assert.equal((await sets()).length, 0)
+    await apply.click()
+    await p.getByText("Оформление обновлено.").waitFor()
+    const [name, profile, status, wall] = await sets()
+    assert.deepEqual([name.name, name.args.accent_color_id, name.args.background_custom_emoji_id], ["setChatAccentColor", 8, "53683241706712600"])
+    assert.deepEqual([profile.name, profile.args.profile_accent_color_id, profile.args.profile_background_custom_emoji_id], ["setChatProfileAccentColor", 4, "53683241706712600"])
+    assert.deepEqual([status.name, status.args.emoji_status.type.custom_emoji_id], ["setChatEmojiStatus", "77"])
+    assert.deepEqual([wall.kind, wall.theme, wall.image], ["wall", "🐥", null])
+    assert.equal((await sets()).length, 4)
+    assert.equal(await apply.isDisabled(), true)
+    // A higher level is needed: the button says so and leads to the boosts.
+    await p.getByLabel("Фон 8").click()
+    await click(p, "Нужен уровень 10")
+    await sheet(p).getByText("Уровень 9").waitFor()
+    await p.keyboard.press("Escape")
+    // The first part succeeds, the second is refused. Keep only the saved choices.
+    await p.getByLabel("Без цвета").click()
+    await p.getByLabel("Цвет 2", { exact: true }).click()
+    await p.evaluate(() => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = (cmd, args, ...more) => {
+        if (args?.command?.name === "setChatProfileAccentColor") return Promise.reject("boosts")
+        return invoke(cmd, args, ...more)
+      }
+    })
+    await apply.click()
+    await p.getByText("Не хватает бустов").waitFor()
+    assert.equal(await apply.isDisabled(), true)
+    assert.equal(await p.getByLabel("Фон 5").getAttribute("aria-pressed"), "true")
+    assert.equal(await p.getByLabel("Цвет 2", { exact: true }).getAttribute("aria-pressed"), "true")
+    await p.keyboard.press("Escape")
+    await p.waitForFunction(() => !document.querySelector(".sheet.manage"))
+    await p.keyboard.press("Escape")
+    await p.waitForFunction(() => !document.querySelector("dialog[open]"))
+    // The posts take the colour and the symbol of the channel.
+    await p.evaluate(() => (Object.assign(dialogs[0], { tone: 3, sign: "77" }), bump()))
+    await p.waitForFunction(() => getComputedStyle(document.querySelector(".conversation .link-card")).backgroundImage.startsWith("url"))
+    const colours = await p.evaluate(() => [".bubble .name", ".bubble .quoted b", ".bubble .link-words b"].map((s) => getComputedStyle(document.querySelector(".conversation " + s)).color))
+    assert.deepEqual(new Set(colours), new Set(["rgb(134, 207, 134)"]))
+    if (process.env.SHOTS) await p.waitForTimeout(200), await p.screenshot({ path: process.env.SHOTS + "/style-posts.png" })
+  },
+  async "a group excludes retired reactions when saving"(p) {
+    await p.evaluate(() => {
+      Object.assign(dialogs[0], { kind: "group", admin: true })
+      window.may = { info: true, group: 44, reactions: { all: false, emoji: ["🔥", "❤️"], custom: [], limit: 5, known: ["🔥", "👍"] } }
+      bump()
+    })
+    await p.getByLabel("Действия с чатом").click()
+    await pick(p, "Управление группой")
+    await sheet(p).getByRole("button", { name: "Реакции" }).click()
+    await p.locator(".allowed button", { hasText: "👍" }).click()
+    await click(p, "Сохранить")
+    await p.getByText("Сохранено.").waitFor()
+    assert.deepEqual((await last(p)).args.available_reactions.reactions.map((r) => r.emoji), ["🔥", "👍"])
+  },
+  async "a group without permission to replace its stickers"(p) {
+    await p.evaluate(() => {
+      Object.assign(dialogs[0], { kind: "group", admin: true })
+      window.may = { info: true, group: 44 }
+      window.look = { sets: false, stickers: "81" }
+      bump()
+    })
+    await p.getByLabel("Действия с чатом").click()
+    await pick(p, "Управление группой")
+    await sheet(p).getByRole("button", { name: "Оформление" }).click()
+    await p.locator(".style-head").waitFor()
+    assert.equal(await sheet(p).getByRole("button", { name: /Стикеры группы/ }).count(), 0)
+  },
+  async "a group: its reactions, stickers and photo"(p) {
+    const id = -1000000000044
+    await p.evaluate((id) => {
+      dialogs.push(Object.assign(structuredClone(dialogs[0]), { id, peer: 44, kind: "group", title: "Клуб", admin: true, avatar: 501 }))
+      chats[id] = []
+      state.active = id
+      window.may = { me: 7, info: true, owner: true, boost: true, group: 44, title: "Клуб", members: 3, stickers: "83", symbols: "93" }
+      bump()
+    }, id)
+    await p.getByLabel("Действия с чатом").click()
+    await pick(p, "Управление группой")
+    await sheet(p).getByRole("button", { name: "Реакции" }).click()
+    await click(p, "Некоторые")
+    assert.equal(await p.getByRole("button", { name: "Сохранить" }).last().isDisabled(), true)
+    await p.locator(".allowed button", { hasText: "🔥" }).click()
+    await p.evaluate(() => (window.refuse = "boosts"))
+    await click(p, "Сохранить")
+    await p.getByText("Не хватает бустов").waitFor()
+    assert.equal(await p.getByRole("button", { name: "Все", exact: true }).last().getAttribute("aria-pressed"), "true")
+    await p.evaluate(() => (window.refuse = undefined))
+    await click(p, "Некоторые")
+    await p.locator(".allowed button", { hasText: "🔥" }).click()
+    await p.locator(".allowed button", { hasText: "👍" }).click()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/allowed.png" })
+    await click(p, "Сохранить")
+    await p.getByText("Сохранено.").waitFor()
+    const { args } = await last(p)
+    assert.deepEqual([args.chat_id, args.available_reactions["@type"], args.available_reactions.reactions.map((r) => r.emoji), args.available_reactions.max_reaction_count], [id, "chatAvailableReactionsSome", ["🔥", "👍"], 11])
+    // What was saved is there when the page is opened again.
+    await sheet(p).getByRole("button", { name: "Реакции" }).click()
+    assert.equal(await p.locator('.allowed button[aria-pressed="true"]').count(), 2)
+    await sheet(p).getByLabel("Назад к управлению").click()
+    await sheet(p).getByRole("button", { name: "Оформление" }).click()
+    await p.locator("dialog .row", { hasText: "Стикеры группы" }).waitFor()
+    // A group has no colour of its own name, and at this level most is still locked.
+    assert.equal(await p.getByLabel("Цвет 1", { exact: true }).count(), 0)
+    assert.equal(await p.getByLabel("Фон 1", { exact: true }).getAttribute("title"), "Откроется с уровня 3")
+    await p.locator("dialog .row", { hasText: "Стикеры группы" }).click()
+    await sheet(p).getByRole("button", { name: "Пёсели" }).click()
+    await p.locator("dialog .row", { hasText: "Стикеры группы" }).getByText("Пёсели").waitFor()
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/style-group.png" })
+    await click(p, "Применить")
+    await p.getByText("Оформление обновлено.").waitFor()
+    assert.deepEqual(await last(p), { kind: "set", name: "setSupergroupStickerSet", args: { supergroup_id: 44, sticker_set_id: "82" } })
+    await sheet(p).getByLabel("Назад к управлению").click()
+    await sheet(p).getByLabel("Сменить фото").click()
+    await pick(p, "Убрать фото")
+    assert.deepEqual(await last(p), { kind: "chatPhoto", chat: id, image: null })
+    await p.keyboard.press("Escape")
+    await p.waitForFunction(() => !document.querySelector("dialog[open]"))
+    // The members find the sets of the group beside their own ones.
+    await p.getByLabel("Эмодзи и стикеры").click()
+    await p.locator('.ribbon button[title="Эмодзи группы"]').waitFor()
+    await click(p, "Стикеры")
+    await p.locator('.pack-row button[title="Стикеры группы"]').waitFor()
   },
   async "a story, its archive and boosts"(p) {
     await p.evaluate(() => {
@@ -2127,6 +2493,9 @@ const scenarios = {
     await card.getByText("Утренняя дорога").click()
     const tracks = card.locator(".songs .song")
     assert.equal(await tracks.count(), 2)
+    // The music plays right here and goes on when the profile is closed.
+    await card.locator(".deck").getByLabel("Играть").click()
+    await card.locator(".deck").getByLabel("Приостановить").click()
     await tracks.first().click({ button: "right" })
     await pick(p, "Убрать из профиля")
     assert.deepEqual(await last(p), { kind: "song", key: "0".repeat(32) + "-voice.ogg", on: false })
@@ -2229,6 +2598,100 @@ const scenarios = {
     await p.evaluate((id) => ((chats[1].find((m) => m.id === id).state = "pending"), bump()), id)
     await bubble(p, id).locator(".meta > .icon").waitFor()
   },
+  async "one chat gives way to another without bare wallpapers"(p) {
+    await p.evaluate(() => {
+      document.documentElement.removeAttribute("data-still")
+      chats[2] = Array.from({ length: 60 }, (_, i) => ({ ...blank, id: 5000 + i, date: 1766000000 + i, text: "Строка " + i, out: i % 3 === 0 }))
+    })
+    // The list of the first chat fades in when movement is turned on.
+    await p.waitForTimeout(500)
+    await p.waitForFunction(() => getComputedStyle(document.querySelector("#timeline > .scroll-area")).opacity === "1")
+    const where = (chosen) => p.evaluate((s) => [...document.querySelectorAll(s)].slice(-1).map((b) => b.getBoundingClientRect()).map((r) => [r.left, r.top, r.width].map(Math.round))[0], chosen)
+    const stood = await where("#timeline .bubble")
+    await p.evaluate(() => {
+      window.covered = new Set()
+      const look = () => {
+        const b = [...document.querySelectorAll("#timeline > .cover .bubble")].at(-1)?.getBoundingClientRect()
+        if (b) window.covered.add([b.left, b.top, b.width].map(Math.round).join())
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    // Every frame of the way has messages in sight, and at the end only those of the new chat.
+    const way = p.evaluate(async () => {
+      const seen = []
+      const inside = (b) => b.top < innerHeight && b.bottom > 60 && b.height > 0
+      for (const from = performance.now(); performance.now() - from < 1200; ) {
+        const areas = [...document.querySelectorAll("#timeline > .scroll-area")]
+        const strong = areas.map((a) => (Number(getComputedStyle(a).opacity) > 0.02 ? [...a.querySelectorAll(".bubble")].filter((b) => inside(b.getBoundingClientRect())).length : 0))
+        seen.push([state.active, Math.max(0, ...strong), document.querySelectorAll(".cover").length])
+        await new Promise(requestAnimationFrame)
+      }
+      return seen
+    })
+    await p.locator(".dialog-row", { hasText: "Иван" }).click()
+    const seen = await way
+    assert.ok(seen.every(([, n]) => n > 0), JSON.stringify(seen.filter(([, n]) => !n).slice(0, 5)))
+    assert.ok(seen.some(([, , c]) => c === 1), "nothing covered the change")
+    // It lies exactly where it was.
+    assert.deepEqual(await p.evaluate(() => [...window.covered]), [stood.join()])
+    assert.equal(await p.locator(".cover").count(), 0)
+    assert.equal(await bubble(p, 5059).isVisible(), true)
+    // The messages of the former chat were over the new one, but they are not read in its name.
+    const read = await p.evaluate(() => window.invoked.filter(([c, o]) => c === "messaging" && o.command.kind === "seen" && o.command.chat === 2).flatMap(([, o]) => o.command.ids))
+    assert.ok(read.length > 0 && read.every((id) => id >= 5000), read.join())
+    // The pointer has made the chat ready before the press.
+    assert.ok(await p.evaluate(() => window.invoked.some(([c, o]) => c === "messaging" && o.command.kind === "warm" && o.command.chat === 2)))
+  },
+  async "a chat from a slow network has outlines until it comes"(p) {
+    await p.evaluate(() => {
+      document.documentElement.removeAttribute("data-still")
+      state.fetching = true
+    })
+    await p.locator(".dialog-row", { hasText: "Иван" }).click()
+    await p.locator(".ghosts").waitFor()
+    await p.locator(".cover").waitFor({ state: "detached" })
+    await p.waitForTimeout(300)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/ghosts.png" })
+    await p.evaluate(() => {
+      chats[2] = [{ ...blank, id: 5000, text: "Пришло", out: false }]
+      state.fetching = false
+      bump()
+    })
+    await bubble(p, 5000).waitFor()
+    assert.equal(await p.locator(".ghosts").count(), 0)
+  },
+  async "the button of a voice tells whether it was heard"(p) {
+    const look = (heard, out) =>
+      p.evaluate(async ([heard, out]) => {
+        const m = chats[1].find((m) => m.attachment?.kind === "voice")
+        m.attachment.heard = heard
+        m.out = out
+        bump()
+        await new Promise((f) => setTimeout(f, 500))
+        const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+        const light = (value) => {
+          c.fillStyle = value
+          c.fillRect(0, 0, 1, 1)
+          return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => ((x /= 255) <= 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0)
+        }
+        const b = getComputedStyle(document.querySelector(".voice .round-button"))
+        const [x, y] = [light(b.backgroundColor), light(b.color)]
+        return [b.backgroundColor, (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)]
+      }, [heard, out])
+    for (const theme of ["telegram", "violet", "black", "light"]) {
+      await p.evaluate((t) => (document.documentElement.dataset.theme = t), theme)
+      for (const out of [false, true]) {
+        const shot = async (name) => process.env.SHOTS && (await p.locator(".bubble:has(.voice)").first().screenshot({ path: `${process.env.SHOTS}/voice-${theme}-${out ? "out" : "in"}-${name}.png` }))
+        const [fresh, a] = await look(false, out)
+        await shot("new")
+        const [heard, b] = await look(true, out)
+        await shot("heard")
+        assert.notEqual(fresh, heard, theme)
+        assert.ok(a > 2.8 && b > 2.8, [theme, out, a, b].join(" "))
+      }
+    }
+  },
   async "a voice keeps its dot until it is heard"(p) {
     const put = (heard) => p.evaluate((heard) => ((chats[1].find((m) => m.attachment?.kind === "voice").attachment.heard = heard), bump()), heard)
     assert.equal(await p.locator(".unheard").count(), 0)
@@ -2265,7 +2728,7 @@ const scenarios = {
     await p.getByTitle(/Сколько до следующего/).click()
     const way = await box.locator(".rating-scale").evaluate(async (e) => {
       const seen = []
-      for (let i = 0; i < 160; i++) {
+      for (const from = performance.now(); performance.now() - from < 2000; ) {
         seen.push([Number(e.style.getPropertyValue("--share")), e.querySelector(".rating-tip b").innerText])
         await new Promise(requestAnimationFrame)
       }
@@ -2300,7 +2763,7 @@ const scenarios = {
   },
   async "a voice message is seen well"(p) {
     const voice = p.locator(".voice").first()
-    const [plate, sign, bar, back] = await voice.evaluate((v) => {
+    const look = () => voice.evaluate((v) => {
       const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
       const rgb = (value, under) => {
         if (under) (c.fillStyle = under), c.fillRect(0, 0, 1, 1)
@@ -2313,8 +2776,20 @@ const scenarios = {
     })
     const light = ([r, g, b]) => [r, g, b].map((x) => ((x /= 255) <= 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0)
     const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+    // Heard: the button is quieter, but its sign and the wave are still seen well.
+    const heard = await look()
+    {
+      const [plate, sign, bar, back] = heard
+      assert.ok(contrast(plate, back) > 1.4 && contrast(sign, plate) > 3 && contrast(sign, back) > 3 && contrast(bar, back) > 3, JSON.stringify(heard))
+    }
+    // Not heard yet: a bright button with a white sign.
+    await p.evaluate(() => (chats[1].forEach((m) => m.attachment?.kind === "voice" && (m.attachment.heard = false)), bump()))
+    await p.waitForFunction(() => !document.querySelector(".voice").dataset.heard)
+    await p.waitForTimeout(300)
+    const [plate, sign, bar, back] = await look()
     assert.deepEqual(sign, [255, 255, 255])
     assert.ok(contrast(plate, back) > 3 && contrast(sign, plate) > 2.8 && contrast(bar, back) > 3, JSON.stringify([plate, bar, back]))
+    assert.ok(contrast(plate, heard[0]) > 1.5, JSON.stringify([plate, heard[0]]))
   },
   async "the folder of the looks: a sample and one part at a time"(p) {
     await p.getByLabel("Меню").click()
@@ -2366,7 +2841,9 @@ const scenarios = {
     const more = await p.getByLabel("Все реакции").boundingBox()
     assert.equal(more.width, more.height)
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/reactions.png" })
-    await bar.locator("button").first().click()
+    // The quick one is the first, the others keep the order of the chat.
+    assert.equal(await bar.locator("button").first().innerText(), "❤️")
+    await bar.locator("button").nth(1).click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "", custom: own, remove: true })
     // Any other custom emoji, where the channel allows it.
     await right(p, bubble(p, 7), { x: 14, y: 12 })
@@ -2375,7 +2852,7 @@ const scenarios = {
     assert.equal(await p.getByText("Премиум-смайлики").count(), 0)
     const pack = p.locator('.reactions-grid [data-pack="91"]')
     await pack.scrollIntoViewIfNeeded()
-    await pack.locator("canvas").first().waitFor()
+    await pack.locator("[data-drawn]").first().waitFor()
     const tile = await pack.locator(".stickers button").first().boundingBox()
     assert.deepEqual([tile.width, tile.height], [38, 38])
     if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/reactions-all.png" })
@@ -2458,6 +2935,280 @@ const scenarios = {
     await pick(p, "Добавить в профиль")
     assert.deepEqual(await last(p), { kind: "song", key: await p.evaluate(() => chats[1].at(-1).attachment.key), on: true })
   },
+  async "what is heard stands under the head of any chat"(p) {
+    await p.evaluate((songs) => (chats[1].push(...songs.map((a, i) => ({ ...blank, id: 61 + i, date: 1766830000 + i, out: false, plain: false, caption: "", text: "Аудио", attachment: a }))), bump()), ["Утро", "Полдень", "Вечер"].map((title) => file("audio", "voice.ogg", { duration: 187, size: 6187000, song: { title, artist: "Никто" } })))
+    const bar = p.locator(".player-bar")
+    assert.equal(await bar.count(), 0)
+    // A voice: who and when, the speed, a stop. Nothing to go through.
+    await bubble(p, 5).getByLabel("Слушать").click()
+    await bar.getByLabel("Приостановить").waitFor()
+    assert.equal(await bar.getByLabel("Следующий трек").count(), 0)
+    await bar.getByLabel("Приостановить").click()
+    await bubble(p, 5).getByLabel("Слушать").waitFor()
+    await bar.getByLabel("Продолжить").click()
+    await bubble(p, 5).getByLabel("Пауза").waitFor()
+    await bar.getByLabel("Скорость 1×").click()
+    await bar.getByLabel("Скорость 1.5×").click()
+    await bar.getByLabel("Скорость 2×").waitFor()
+    assert.equal(await bubble(p, 5).locator(".speed").innerText(), "2×")
+    // Another chat is opened, the voice goes on. Its name leads back.
+    await p.locator(".dialog-row", { hasText: "Иван" }).click()
+    await p.waitForFunction(() => state.active === 2)
+    await bar.getByLabel("Приостановить").waitFor()
+    assert.equal((await p.evaluate(() => window.kept)).length, 1)
+    await bar.getByTitle("Показать в чате").click()
+    await p.waitForFunction(() => state.active === 1)
+    await bar.getByLabel("Закрыть плеер").click()
+    await bar.waitFor({ state: "detached" })
+    await bubble(p, 5).getByLabel("Слушать").waitFor()
+    // Music has a speed of its own and goes from track to track.
+    await bubble(p, 61).getByLabel("Слушать").click()
+    await bar.getByLabel("Скорость 1×").waitFor()
+    assert.equal(await bar.locator("b").innerText(), "Утро")
+    assert.equal(await bar.getByLabel("Предыдущий трек").isDisabled(), true)
+    await bar.getByLabel("Следующий трек").click()
+    await bubble(p, 62).getByLabel("Пауза").waitFor()
+    await p.locator(".dialog-row", { hasText: "Иван" }).click()
+    await p.waitForFunction(() => state.active === 2)
+    await bar.getByLabel("Следующий трек").click()
+    await bar.locator("b", { hasText: "Вечер" }).waitFor()
+    assert.equal(await bar.getByLabel("Следующий трек").isDisabled(), true)
+    // The whole player: what is heard is marked, any other can be chosen.
+    await bar.getByTitle("Открыть плеер").click()
+    const deck = sheet(p).locator(".deck")
+    assert.equal(await deck.locator("h3").innerText(), "Вечер")
+    assert.equal(await deck.locator(".deck-row").count(), 3)
+    assert.match(await deck.locator(".deck-row[aria-current]").innerText(), /Вечер/)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/deck.png" })
+    await deck.locator(".deck-row").first().click()
+    await deck.locator("h3", { hasText: "Утро" }).waitFor()
+    // The way to play stands in the middle, the level of the sound comes over its button.
+    const middle = async (l) => l.boundingBox().then((b) => b.x + b.width / 2)
+    assert.ok(Math.abs((await middle(deck.locator(".deck-play"))) - (await middle(deck.locator(".deck-line")))) < 1)
+    const level = deck.getByLabel("Громкость")
+    assert.equal(await level.isVisible(), false)
+    await deck.getByLabel("Выключить звук").hover()
+    await level.waitFor()
+    await p.waitForTimeout(250)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/deck-loud.png" })
+    // Up is louder. The pointer goes there without losing it.
+    const box = await level.boundingBox()
+    assert.ok(box.height > box.width * 2, JSON.stringify(box))
+    await p.mouse.move(box.x + box.width / 2, box.y + box.height - 20, { steps: 8 })
+    await p.mouse.down()
+    await p.mouse.move(box.x + box.width / 2, box.y + 14, { steps: 8 })
+    await p.mouse.up()
+    const loud = () => p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).music)
+    assert.ok((await loud()) > 0.95, String(await loud()))
+    await level.fill("0.4")
+    await deck.getByLabel("Выключить звук").click()
+    assert.equal(await loud(), 0)
+    await deck.getByLabel("Включить звук").click()
+    assert.equal(await loud(), 0.4)
+    await deck.locator("h3").hover()
+    await p.waitForFunction(() => getComputedStyle(document.querySelector(".deck-level")).visibility === "hidden" || document.activeElement.matches(".deck-loud *"))
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).music), 0.4)
+    await p.keyboard.press("Escape")
+    await deck.waitFor({ state: "detached" })
+    await bar.getByLabel("Закрыть плеер").click()
+    await bar.waitFor({ state: "detached" })
+  },
+  async "the player moves nothing that is being read"(p) {
+    await p.evaluate(() => {
+      for (let i = 0; i < 80; i++) chats[1].push({ ...blank, id: 200 + i, date: 1766830000 + i * 60, out: false, text: "Строка номер " + i })
+      const own = chats[1].find((m) => m.id === 5)
+      chats[1].splice(chats[1].indexOf(own), 1)
+      chats[1].splice(chats[1].findIndex((m) => m.id === 240), 0, { ...own, id: 900, date: 1766830000 + 39.5 * 60 })
+      bump()
+    })
+    const list = p.locator(".history [data-virtuoso-scroller]").first()
+    const box = await list.boundingBox()
+    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    for (let i = 0; i < 40 && !(await bubble(p, 900).count()); i++) {
+      await p.mouse.wheel(0, -200)
+      await p.waitForTimeout(40)
+    }
+    await p.waitForTimeout(400)
+    const voice = bubble(p, 900)
+    await voice.scrollIntoViewIfNeeded()
+    await p.waitForTimeout(200)
+    const place = async () => Math.round((await voice.boundingBox()).y)
+    const before = await place()
+    await voice.getByLabel("Слушать").click()
+    await p.locator(".player-bar").waitFor()
+    await p.waitForTimeout(150)
+    assert.ok(Math.abs((await place()) - before) <= 5, `${before} ${await place()}`)
+    await p.getByLabel("Закрыть плеер").click()
+    await p.locator(".player-bar").waitFor({ state: "detached" })
+    await p.waitForTimeout(150)
+    assert.ok(Math.abs((await place()) - before) <= 2, `${before} ${await place()}`)
+  },
+  async "a sticker that was shown stays when the list goes on"(_, open) {
+    const { page: p, errors } = await open(list(), { settings: { animations: true } })
+    await p.getByRole("button", { name: "Эмодзи и стикеры", exact: true }).click()
+    await p.evaluate(() => {
+      // Every request for a sticker is counted.
+      window.previews = {}
+      const ask = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = (cmd, o, ...more) => {
+        if (cmd === "inspect" && o.request.kind === "preview") window.previews[o.request.file] = (window.previews[o.request.file] ?? 0) + 1
+        return ask(cmd, o, ...more)
+      }
+    })
+    await click(p, "Стикеры")
+    const box = p.locator(".packs .panel-list")
+    await p.waitForFunction(() => document.querySelectorAll(".packs .stickers button[data-drawn]").length > 9)
+    const empty = () => p.evaluate(() => {
+      const list = document.querySelector(".packs .panel-list").getBoundingClientRect()
+      const visible = [...document.querySelectorAll(".packs .stickers button")].filter((b) => {
+        const at = b.getBoundingClientRect()
+        return at.bottom > list.top && at.top < list.bottom
+      })
+      if (!visible.length) throw Error("No visible stickers")
+      return visible.filter((b) => {
+        // toggleAttribute sets an empty string. Moving tiles share their band's canvas.
+        if (b.hasAttribute("data-drawn") && b.parentElement.querySelector(":scope > canvas")) return false
+        const media = b.querySelector("img, video, [data-drawn] > canvas")
+        if (!media || media.hidden) return true
+        if (media instanceof HTMLImageElement) return !media.complete || !media.naturalWidth
+        if (media instanceof HTMLVideoElement) return media.readyState < 2
+        return false
+      }).length
+    })
+    const height = await box.evaluate((l) => l.scrollHeight - l.clientHeight)
+    // Down to the end once, so that everything has been loaded.
+    for (let y = 0; y <= height; y += 60) {
+      await box.evaluate((l, y) => (l.scrollTop = y), y)
+      await p.waitForTimeout(40)
+    }
+    await p.waitForTimeout(500)
+    const asked = await p.evaluate(() => structuredClone(window.previews))
+    assert.ok(Object.values(asked).every((n) => n === 1), JSON.stringify(asked))
+    // Up and down again: nothing is empty, nothing is loaded once more.
+    for (let i = 0; i <= 24; i++) {
+      await box.evaluate((l, y) => (l.scrollTop = y), (height * Math.abs(12 - i)) / 12)
+      await p.waitForTimeout(34)
+      assert.equal(await empty(), 0, "step " + i)
+    }
+    assert.deepEqual(await p.evaluate(() => window.previews), asked)
+    assert.deepEqual(errors, [])
+  },
+  async "GIFs are looked for, watched and sent"(p) {
+    const gif = (width, height, small = true) => ({ file: file("gif", "video.webm", { width, height, duration: 3, ready: false }), small: small ? file("gif", "video.webm", { width: 160, height: 90, ready: false }) : null })
+    const shapes = [[320, 180], [320, 180], [200, 200], [180, 320], [480, 270], [320, 240]]
+    const many = (n) => Array.from({ length: n }, (_, i) => gif(...shapes[i % shapes.length]))
+    await p.evaluate(({ mine, all, cats }) => {
+      window.own = mine
+      window.hunts = []
+      // The first file finishes downloading only after its row has gone far away.
+      const ask = window.__TAURI_INTERNALS__.invoke
+      const delayed = new Promise((resolve) => (window.finishGif = resolve))
+      window.__TAURI_INTERNALS__.invoke = async (cmd, o, ...more) => {
+        const result = await ask(cmd, o, ...more)
+        if (cmd === "inspect" && o.request.kind === "fetch" && o.request.key === mine[0].small.key) {
+          window.waitingGif = true
+          await delayed
+        }
+        return result
+      }
+      window.told = {
+        gifs: () => ({ items: window.own, next: "" }),
+        hunt: (r) => (window.hunts.push(r), r.query === "пусто" ? { items: [], next: "" } : r.query ? { items: cats, next: "" } : r.offset ? { items: all.slice(20), next: "" } : { items: all.slice(0, 20), next: "20" }),
+      }
+    }, { mine: many(4), all: many(40), cats: many(5) })
+    const open = async () => {
+      await p.getByRole("button", { name: "Эмодзи и стикеры", exact: true }).click()
+      await p.locator(".emoji-panel nav button", { hasText: "GIF" }).click()
+    }
+    await open()
+    const box = p.locator(".gifs")
+    await box.locator("h4", { hasText: "Популярные" }).waitFor()
+    assert.deepEqual(await box.locator("h4").allInnerTexts(), ["Сохранённые", "Популярные"])
+    // What is seen moves, what is far below holds no video.
+    await p.waitForFunction(() => [...document.querySelectorAll(".gifs video")].some((v) => !v.paused && v.currentTime > 0))
+    const cells = await box.locator(".gif-cell").count()
+    const count = () => box.locator("video").count()
+    assert.ok((await count()) < cells, `${await count()} of ${cells}`)
+    // A row is as wide as the panel, all its GIFs are of one height.
+    const row = await box.locator(".gif-row").first().evaluate((r) => ({ width: r.offsetWidth, cells: [...r.children].map((c) => [c.offsetWidth, c.offsetHeight]) }))
+    assert.ok(Math.abs(row.cells.reduce((n, [w]) => n + w, 4 * (row.cells.length - 1)) - row.width) <= 2, JSON.stringify(row))
+    assert.equal(new Set(row.cells.map(([, h]) => h)).size, 1)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/gifs.png" })
+    await p.waitForFunction(() => window.waitingGif)
+    await p.evaluate(() => {
+      window.firstGif = document.querySelector(".gifs video")
+    })
+    // The next part comes by itself. What went away has stopped.
+    await box.locator(".panel-list").evaluate((l) => (l.scrollTop = l.scrollHeight))
+    await p.waitForFunction(() => window.hunts.length === 2)
+    await box.locator(".panel-list").evaluate((l) => (l.scrollTop = l.scrollHeight))
+    await p.waitForTimeout(400)
+    const out = await p.evaluate(() => {
+      const list = document.querySelector(".gifs .panel-list").getBoundingClientRect()
+      return [...document.querySelectorAll(".gifs video")].filter((v) => {
+        const b = v.getBoundingClientRect()
+        return (b.bottom < list.top || b.top > list.bottom) && !v.paused
+      }).length
+    })
+    assert.equal(out, 0)
+    assert.deepEqual(await p.evaluate(() => {
+      const v = window.firstGif
+      return [v.isConnected, v.paused, v.hasAttribute("src"), v.readyState]
+    }), [false, true, false, 0])
+    // Return to the same row. Neither the delayed file nor the others are requested twice.
+    await p.evaluate(() => window.finishGif())
+    await box.locator(".panel-list").evaluate((l) => (l.scrollTop = 0))
+    await p.waitForFunction(() => {
+      const v = document.querySelector(".gifs .gif-cell")?.querySelector("video")
+      return v && !v.paused && v.currentTime > 0
+    })
+    const files = await p.evaluate(() => window.invoked
+      .filter(([cmd, o]) => cmd === "inspect" && o.request.kind === "fetch")
+      .map(([, o]) => o.request.key))
+    assert.ok(files.length > 1)
+    assert.equal(new Set(files).size, files.length)
+    // Words lead to other GIFs, nothing found is told.
+    await box.getByPlaceholder("Поиск GIF").fill("пусто")
+    await box.getByText("Ничего не нашлось").waitFor()
+    await box.getByPlaceholder("Поиск GIF").fill("кот")
+    await p.waitForFunction(() => document.querySelectorAll(".gif-cell").length === 5)
+    assert.deepEqual(await p.evaluate(() => window.hunts.at(-1)), { kind: "hunt", chat: 1, query: "кот", offset: "" })
+    await box.locator(".gif-cell").first().click({ button: "right" })
+    await pick(p, "Сохранить GIF")
+    const kept = await last(p)
+    assert.deepEqual([kept.kind, kept.on], ["saveGif", true])
+    await box.locator(".gif-cell").nth(1).click()
+    await box.waitFor({ state: "detached" })
+    const sent = await last(p)
+    assert.deepEqual([sent.kind, sent.chat], ["gif", 1])
+    // The own ones can be taken away. The popular ones are not asked for once more.
+    const asked = await p.evaluate(() => window.hunts.length)
+    await open()
+    await box.locator("h4", { hasText: "Сохранённые" }).waitFor()
+    assert.equal(await p.evaluate(() => window.hunts.length), asked)
+    await box.locator(".gif-cell").first().click({ button: "right" })
+    await pick(p, "Убрать из сохранённых")
+    assert.deepEqual(await last(p), { kind: "saveGif", key: await p.evaluate(() => window.own[0].file.key), on: false })
+  },
+  async "a GIF of a chat is saved, and asked about before it is sent"(_, open) {
+    const { page: p } = await open(list(), { settings: { confirmSticker: true } })
+    await p.locator('[data-mid="9"]').waitFor()
+    await p.evaluate((a) => {
+      chats[1].push({ ...blank, id: 91, date: 1766830000, out: false, plain: false, caption: "", text: "GIF", attachment: a })
+      window.told = { gifs: { items: [{ file: a, small: null }], next: "" }, hunt: () => Promise.reject() }
+      bump()
+    }, file("gif", "video.webm", { width: 320, height: 180, duration: 3 }))
+    await right(p, bubble(p, 91))
+    await pick(p, "Сохранить GIF")
+    assert.equal((await last(p)).kind, "saveGif")
+    await p.getByRole("button", { name: "Эмодзи и стикеры", exact: true }).click()
+    await p.locator(".emoji-panel nav button", { hasText: "GIF" }).click()
+    await p.getByText("Не загрузилось. Повторить").waitFor()
+    await p.locator(".gif-cell").click()
+    await sheet(p).getByText("Отправить GIF?").waitFor()
+    await click(p, "Отправить")
+    assert.equal((await last(p)).kind, "gif")
+  },
   async "a download can be stopped"(p) {
     await p.evaluate(([v, f, a]) => {
       window.offline = true
@@ -2495,7 +3246,7 @@ const scenarios = {
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/set.png" })
     const sent = () => p.evaluate(() => window.calls.filter((c) => c.kind === "sticker"))
     // Held: it grows above everything, the pointer leads to others, nothing is sent.
-    await tiles.nth(1).locator("canvas").waitFor()
+    await set.locator(".stickers button[data-drawn]").nth(8).waitFor()
     const box = await tiles.nth(1).boundingBox()
     const far = await tiles.nth(8).boundingBox()
     await p.mouse.move(box.x + 30, box.y + 30)
@@ -2602,17 +3353,169 @@ const scenarios = {
     await pick(p, "Удалить историю")
     assert.deepEqual(await last(p), { kind: "set", name: "deleteStory", args: { story_poster_chat_id: 7, story_id: 40 } })
   },
+  async "about the program: whose work is inside is told on a page of its own"(p) {
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await click(p, "О программе")
+    assert.doesNotMatch(await sheet(p).innerText(), /Apple|Noto|OFL/)
+    await click(p, "Лицензии")
+    const parts = p.locator(".licenses summary")
+    await parts.first().waitFor()
+    const names = (await parts.allInnerTexts()).join()
+    assert.match(names, /Inter/)
+    assert.match(names, /Dela Gothic One/)
+    assert.match(names, /TDLib/)
+    assert.match(names, /эмодзи|Noto Emoji/)
+    await parts.filter({ hasText: "Inter" }).click()
+    await p.locator(".licenses details[open]").getByText("SIL OPEN FONT LICENSE").first().waitFor()
+    // One step back leads to the page before, not to the start.
+    await p.getByLabel("Назад к настройкам").click()
+    await sheet(p).getByText("Сбросить настройки").waitFor()
+  },
+  async "the star of the stars is turned by the mouse and rests by itself"(p, open) {
+    const { page: q, errors } = await open(list(), { settings: { animations: true } })
+    await q.evaluate(() => {
+      const draw = WebGLRenderingContext.prototype.drawElements
+      window.frames = 0
+      WebGLRenderingContext.prototype.drawElements = function (...a) {
+        window.frames++
+        window.gl = this
+        return draw.apply(this, a)
+      }
+    })
+    await q.getByLabel("Меню").click()
+    await q.getByRole("button", { name: "Звёзды" }).click()
+    const star = q.locator(".star-3d")
+    await star.waitFor()
+    const frames = () => q.evaluate(() => window.frames)
+    // Nothing is drawn as soon as it stands still.
+    const rest = async () => {
+      for (let i = 0; i < 40; i++) {
+        const before = await frames()
+        await q.waitForTimeout(150)
+        if ((await frames()) === before) return
+      }
+      assert.fail("the star does not stop")
+    }
+    await q.mouse.move(5, 5)
+    await rest()
+    const look = async () => (await star.screenshot()).toString("base64")
+    const straight = await look()
+    const { x, y, width, height } = await star.boundingBox()
+    await q.mouse.move(x + width + 160, y + 40)
+    await rest()
+    const aside = await look()
+    assert.notEqual(aside, straight)
+    // Turned by hand it stays where the hand is.
+    await q.mouse.move(x + width / 2, y + height / 2)
+    await q.mouse.down()
+    await q.mouse.move(x + width / 2 + 90, y + height / 2, { steps: 5 })
+    await rest()
+    assert.notEqual(await look(), aside)
+    await q.mouse.up()
+    await rest()
+    if (process.env.SHOTS) await q.screenshot({ path: process.env.SHOTS + "/star.png" })
+    // The memory of the video card is given back together with the window.
+    await q.keyboard.press("Escape")
+    await star.waitFor({ state: "detached" })
+    assert.equal(await q.evaluate(() => window.gl.isContextLost()), true)
+    assert.deepEqual(errors, [])
+  },
+  async "a photo is drawn on before it is sent"(p) {
+    const paste = (name) => p.evaluate(async (name) => {
+      const c = document.createElement("canvas")
+      c.width = 300
+      c.height = 200
+      const g = c.getContext("2d")
+      g.fillStyle = "#2255aa"
+      g.fillRect(0, 0, 300, 150)
+      const blob = await new Promise((f) => c.toBlob(f, "image/png"))
+      const data = new DataTransfer()
+      data.items.add(new File([blob], name, { type: "image/png" }))
+      window.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+    }, name)
+    // The whole photo comes from the disk, the window has only a small copy.
+    await p.evaluate(() => {
+      const c = document.createElement("canvas")
+      c.width = 1200
+      c.height = 800
+      const g = c.getContext("2d")
+      g.fillStyle = "#2255aa"
+      g.fillRect(0, 0, 1200, 600)
+      window.staged = (o) => (window.asked = o, c.toDataURL("image/png"))
+    })
+    await paste("озеро.png")
+    await p.getByLabel("Редактировать озеро.png").click()
+    const canvas = p.locator(".editing .easel canvas")
+    await p.waitForFunction(() => document.querySelector(".easel canvas")?.width === 1200)
+    assert.deepEqual(await p.evaluate(() => window.asked), { chat: 1, token: "t1" })
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/attached-editor.png" })
+    // The canvas and all the buttons are inside of the window.
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll(".editing canvas, .editing button")].every((e) => {
+      const r = e.getBoundingClientRect()
+      return r.top >= document.querySelector(".frame").offsetHeight - 1 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth
+    })))
+    // Escape leaves the photo as it was and does not close the window under the editor.
+    await p.keyboard.press("Escape")
+    await canvas.waitFor({ state: "detached" })
+    assert.equal((await invoked(p, "paste_file")).length, 1)
+    await p.locator(".attached-photo").click()
+    await p.waitForFunction(() => document.querySelector(".easel canvas")?.width === 1200)
+    const box = await canvas.boundingBox()
+    await p.mouse.move(box.x + 60, box.y + 60)
+    await p.mouse.down()
+    await p.mouse.move(box.x + 200, box.y + 60, { steps: 5 })
+    await p.mouse.up()
+    assert.equal(await p.getByRole("button", { name: "Сохранить", exact: true }).count(), 0)
+    await click(p, "Готово")
+    await canvas.waitFor({ state: "detached" })
+    const made = (await invoked(p, "paste_file")).at(-1)
+    assert.deepEqual([made.name, made.data.slice(0, 4)], ["озеро.jpg", "/9j/"])
+    assert.deepEqual(await last(p), { kind: "discard", chat: 1, token: "t1" })
+    await p.waitForFunction(() => document.querySelector(".attached-photo")?.naturalWidth >= 1100)
+    // Drawn, and what was clear is white and not black.
+    const [red, corner] = await p.locator(".attached-photo").evaluate((image) => {
+      const c = document.createElement("canvas")
+      c.width = image.naturalWidth
+      c.height = image.naturalHeight
+      const g = c.getContext("2d")
+      g.drawImage(image, 0, 0)
+      const at = (x, y) => [...g.getImageData(c.width * x, c.height * y, 1, 1).data]
+      const row = Array.from({ length: 200 }, (_, i) => at(0.2, i / 200))
+      return [row.some(([r, g]) => r > 220 && g < 90), at(0.5, 0.95)]
+    })
+    assert.equal(red, true)
+    assert.ok(corner[0] > 245 && corner[2] > 245, corner.join())
+    // With more than one the place in the row stays the same.
+    await paste("лес.png")
+    await p.getByLabel("Редактировать лес.png").waitFor()
+    await p.getByLabel("Редактировать озеро.jpg").click()
+    await p.waitForFunction(() => document.querySelector(".easel canvas")?.width === 1200)
+    await p.getByLabel("Отразить").click()
+    await click(p, "Готово")
+    await canvas.waitFor({ state: "detached" })
+    await click(p, "Отправить")
+    await p.locator(".attached").waitFor({ state: "detached" })
+    const sent = await p.evaluate(() => window.calls.findLast((c) => c.kind === "send"))
+    assert.deepEqual(sent.attachments, ["t4", "t3"])
+  },
   async "the usual emoji turn in their own small window"(p) {
     await click(p, "Эмодзи и стикеры")
     const reel = p.locator(".reel")
     await reel.waitFor()
-    assert.ok((await reel.boundingBox()).width < 80)
+    // Two and a half are seen, and the half melts away.
+    assert.equal((await reel.boundingBox()).width, 95)
+    const melt = () => reel.evaluate((e) => ["left", "right"].map((s) => parseFloat(getComputedStyle(e).getPropertyValue("--melt-" + s))))
+    assert.deepEqual(await melt(), [0, 26])
     const at = (sel) => p.locator(sel).evaluate((e) => e.scrollLeft)
     const { x, y } = await reel.boundingBox()
     await p.mouse.move(x + 20, y + 10)
     await p.mouse.wheel(0, 120)
     await p.waitForFunction(() => document.querySelector(".reel").scrollLeft > 60)
     assert.equal(await at(".ribbon"), 0)
+    assert.deepEqual(await melt(), [26, 26])
+    await reel.evaluate((e) => (e.scrollLeft = 9999))
+    await p.waitForFunction(() => getComputedStyle(document.querySelector(".reel")).getPropertyValue("--melt-right") === "0px")
     // The picture of a pack without one of its own is found in the pack.
     await p.locator('.ribbon button[title="Котики"] canvas').waitFor()
     assert.deepEqual(await p.evaluate(() => window.covers), ["92"])
@@ -2653,7 +3556,7 @@ const scenarios = {
     assert.equal(await moves(canvas), false)
     await cards.first().click()
     let facts = await sheet(p).locator(".traits").innerText()
-    for (const x of ["Владелец", "Тест", "От кого", "Аня", "Подарен", "Цена", "50", "3 из 1"]) assert.ok(facts.includes(x), x + "\n" + facts)
+    for (const x of ["Владелец", "Тест", "От кого", "Аня", "Подарен", "Цена", "50", "3 из 40"]) assert.ok(facts.includes(x), x + "\n" + facts)
     assert.ok((await sheet(p).innerText()).includes("видны только вам"))
     assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 2)
     if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift1.png" })
@@ -3083,7 +3986,7 @@ async function notices() {
   const { browser, page: p, errors } = await start(list(), { viewport: { width: 372, height: 400 } }, "#popups")
   try {
     const come = (...news) => p.evaluate((news) => ((window.news = news), window.dispatchEvent(new Event("popups"))), news)
-    const one = (id, more) => ({ id, chat: 1, title: "Анна", avatar: 501, sender: "", text: "Ты где?", ...more })
+    const one = (id, more) => ({ id: "0:" + id, account: 0, chat: 1, title: "Анна", avatar: 501, sender: "", text: "Ты где?", ...more })
     const height = async () => (await invoked(p, "place_popups")).at(-1).height
     const cards = p.locator(".popup")
     // Nothing yet: no frame of the main window, and the window stays hidden.
@@ -3102,7 +4005,7 @@ async function notices() {
     assert.ok((await cards.nth(2).boundingBox()).height < 90)
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/popups.png" })
     // What was read elsewhere goes away by itself.
-    await come({ gone: [12] })
+    await come({ gone: ["0:12"] })
     await p.waitForFunction(() => document.querySelectorAll(".popup").length === 2)
     // A press opens the chat in the program.
     await cards.first().locator(".popup-main").click()
@@ -3145,7 +4048,7 @@ async function notices() {
 async function viewer() {
   const rows = list()
   rows.push(message(10, "Видео", [], { plain: false, caption: "Ролик", attachment: file("video", "video.webm", { width: 480, height: 300, duration: 4 }) }))
-  const { browser, page: p, errors } = await start(rows, { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32))
+  const { browser, page: p, errors } = await start(rows, { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32) + "&account=0")
   const settled = () => p.waitForTimeout(260)
   try {
     // What the main window leaves for this one: the photo that was pressed and its chat.
@@ -3156,6 +4059,14 @@ async function viewer() {
         localStorage.setItem("rustgram.gallery", JSON.stringify({ chat, shots: more.shots ?? [{ id, file, title: "Лесная тропа", date: Math.floor(Date.now() / 1000) - 7200, caption: more.caption ?? null }] }))
         window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
       }, [id, chat, more])
+    // A failed handover must not leave the old protected photo in view.
+    await show(239, 5, { file: { locked: true } })
+    await p.locator(".stage img").waitFor()
+    await p.evaluate(() => {
+      localStorage.removeItem("rustgram.gallery")
+      window.dispatchEvent(new CustomEvent("view", { detail: "7".repeat(32) }))
+    })
+    await p.locator(".viewer-wait").waitFor()
     const which = () => p.locator(".viewer-who b").innerText()
     const is = (text) => p.waitForFunction((t) => document.querySelector(".viewer-who b")?.innerText === t, text).catch(async () => { throw Error(text + " but " + (await which())) })
     await show(239, 5, { caption: "первый снег в этом году" })
@@ -3341,7 +4252,7 @@ async function viewer() {
   }
 }
 async function drawing() {
-  const { browser, page: p, errors } = await start(list(), { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32))
+  const { browser, page: p, errors } = await start(list(), { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32) + "&account=0")
   try {
     await p.evaluate(() => {
       const file = { ...window.shots[0], ready: true }
@@ -3425,7 +4336,8 @@ async function drawing() {
       return next
     }
     try {
-      await page.locator('[data-mid="9"]').waitFor()
+      // Only startup gets extra time when several fresh browsers compete.
+      await page.locator('[data-mid="9"]').waitFor({ timeout: 12000 })
       await page.waitForTimeout(150)
       await run(page, open)
       assert.deepEqual(errors, [])

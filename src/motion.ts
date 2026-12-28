@@ -36,7 +36,8 @@ function farewell(node: HTMLElement | null, home: Element | null) {
     tops.forEach(([el, top]) => (el.scrollTop = top))
     const end = () => node.remove()
     node.addEventListener("animationend", (e) => e.target === node && end())
-    setTimeout(end, 240)
+    // Longer than --box-out in style.css, only for an animation that does not end.
+    setTimeout(end, 400)
   }
 }
 export function useFarewell(ref: RefObject<HTMLElement | null>) {

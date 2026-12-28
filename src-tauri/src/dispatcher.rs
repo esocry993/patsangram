@@ -1,242 +1,937 @@
+// The only thread that talks to TDLib. It takes the events of all accounts from one receiver
+// and hands each of them to the account it belongs to.
 use crate::{
+    accounts::{folder, furnish, wipe, Answer, Book, Order, Roster, Row, Service, MOST},
+    alerts::{Listener, Origin},
     auth::{self, Action, Step, View},
     messages::{Inbox, Model, Task},
     session::Session,
-    telegram::Client,
+    telegram::Telegram,
 };
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, RwLock,
     },
-    thread,
     time::{Duration, Instant},
 };
 use tokio::sync::{mpsc, watch};
 
-pub struct Service {
-    pub inbox: watch::Receiver<Inbox>,
-    pub commands: mpsc::Sender<Task>,
-    pub view: watch::Receiver<View>,
-    pub tx: mpsc::Sender<Action>,
-    // Packets of the current call, each of them matters and their order too.
-    pub signals: tokio::sync::Mutex<mpsc::UnboundedReceiver<(i64, String)>>,
-    stop: Arc<AtomicBool>,
-    handle: Mutex<Option<thread::JoinHandle<()>>>,
+// One account.
+struct Core {
+    slot: u32,
+    dir: PathBuf,
+    root: PathBuf,
+    publish: watch::Sender<View>,
+    updates: watch::Sender<Inbox>,
+    tasks: mpsc::Receiver<Task>,
+    actions: mpsc::Receiver<Action>,
+    signals: mpsc::UnboundedSender<(i64, String)>,
+    // The client of TDLib, 0 while there is none.
+    client: i32,
+    opened: Option<Instant>,
+    session: Option<Session>,
+    model: Model,
+    view: View,
+    owner: Option<i64>,
+    // Of the snapshot. It only grows, whatever happens to the client.
+    revision: u64,
+    last: Instant,
+    serial: u64,
+    pending: Option<u64>,
+    // The saved session is opened without asking for anything.
+    restore: bool,
+    // Its parameters are sent, and there is no answer yet.
+    entering: bool,
+    // The client is gone.
+    closed: bool,
+    // The user goes back to the number: the client is thrown away and made again, and the
+    // page sees only that it has to wait a little.
+    again: bool,
+    // The account is being logged out by the user, not by Telegram.
+    leaving: bool,
+    // It was entered since this client was made.
+    entered: bool,
+    // The client has shown any step at all.
+    alive: bool,
+    // The same account is here already.
+    twin: Option<i64>,
+    // What to say on the next screen.
+    note: Option<&'static str>,
+    unread: i64,
 }
-
-impl Service {
-    pub fn start(dir: PathBuf, listener: Option<crate::alerts::Listener>) -> Self {
-        let (tx, rx) = mpsc::channel(1);
+impl Core {
+    fn new(slot: u32, root: &std::path::Path) -> (Self, Arc<Service>) {
+        let dir = folder(root, slot);
+        let (tx, actions) = mpsc::channel(1);
         let (publish, view) = watch::channel(View::default());
         let (updates, inbox) = watch::channel(Inbox::default());
         let (commands, tasks) = mpsc::channel(64);
-        let (signal, signals) = mpsc::unbounded_channel();
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
-        let handle = thread::spawn(move || {
-            if let Err(reason) = run(dir, rx, &publish, flag, updates, tasks, listener, signal) {
-                tracing::error!(reason, "Client startup failed");
-                publish.send_modify(|v| {
-                    v.revision += 1;
-                    v.step = Step::Failed;
-                    v.error = Some(reason)
-                });
-            }
-        });
-        Self {
+        let (signals, packets) = mpsc::unbounded_channel();
+        let service = Service {
+            slot,
+            dir: dir.clone(),
+            root: root.to_owned(),
             inbox,
             commands,
             view,
             tx,
-            signals: tokio::sync::Mutex::new(signals),
-            stop,
-            handle: Mutex::new(Some(handle)),
+            signals: tokio::sync::Mutex::new(packets),
+        };
+        let core = Self {
+            slot,
+            dir,
+            root: root.to_owned(),
+            publish,
+            updates,
+            tasks,
+            actions,
+            signals,
+            client: 0,
+            opened: None,
+            session: None,
+            model: Model::default(),
+            view: View::default(),
+            owner: None,
+            revision: 0,
+            last: Instant::now(),
+            serial: 0,
+            pending: None,
+            restore: false,
+            entering: false,
+            closed: false,
+            again: false,
+            leaving: false,
+            entered: false,
+            alive: false,
+            twin: None,
+            note: None,
+            unread: 0,
+        };
+        (core, Arc::new(service))
+    }
+    fn ready(&self) -> bool {
+        self.view.step == Step::Ready
+    }
+    fn show(&mut self) {
+        self.view.revision += 1;
+        self.publish.send_replace(self.view.clone());
+    }
+    fn fail(&mut self, reason: &'static str) {
+        tracing::error!(reason, "An account could not be opened");
+        self.view.step = Step::Failed;
+        self.view.busy = false;
+        self.view.error = Some(reason);
+        self.show()
+    }
+    fn open(&mut self, lib: &Telegram) {
+        self.opened = Some(Instant::now());
+        self.closed = false;
+        self.pending = None;
+        self.owner = None;
+        self.entering = false;
+        self.alive = false;
+        self.model = Model::default();
+        match Session::load(&self.dir) {
+            Ok(session) => {
+                self.restore = session.api_id > 0;
+                self.session = Some(session);
+                self.client = lib.client();
+            }
+            Err(()) => self.fail("storage"),
         }
     }
-    pub fn close(&self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(worker) = self.handle.lock().unwrap().take() {
-            let _ = worker.join();
+    // Everything that is shown belongs to the account that has just been left.
+    fn forget(&mut self) {
+        self.owner = None;
+        self.unread = 0;
+        self.model = Model::default();
+        self.revision += 1;
+        let empty = self.model.snapshot(self.revision);
+        self.updates.send_replace(empty);
+    }
+    fn event(&mut self, event: &Value, lib: Telegram, others: &[i64]) {
+        let client = self.client;
+        let send = |q: Value| lib.send(client, q);
+        if event["@type"] == "updateOption" && event["name"] == "my_id" {
+            self.owner = event["value"]["value"]
+                .as_str()
+                .and_then(|id| id.parse::<i64>().ok())
+                .or_else(|| event["value"]["value"].as_i64())
+                .filter(|id| *id > 0);
+        }
+        if self.ready()
+            && self.model.archive.is_none()
+            && !self.leaving
+            && event["@extra"] == "archive-owner"
+            && event["@type"] == "user"
+        {
+            if let Some(id) = event["id"].as_i64().filter(|id| *id > 0) {
+                self.owner = Some(id);
+                if !self.settle(id, lib, others) {
+                    return;
+                }
+            }
+        }
+        if event["@type"] == "updateNewCallSignalingData" {
+            let _ = self.signals.send((
+                event["call_id"].as_i64().unwrap_or_default(),
+                event["data"].as_str().unwrap_or_default().to_owned(),
+            ));
+        }
+        self.model.event(event, send);
+        if let Some(id) = event["@extra"].as_u64() {
+            if self.pending == Some(id) && event["@type"] == "error" {
+                self.pending = None;
+                self.view.busy = false;
+                self.view.error = Some(auth::error(event));
+                self.view.pause = auth::pause(event);
+                if self.entering {
+                    self.entering = false;
+                    self.again = false;
+                    self.view.step = Step::Setup;
+                }
+                // A logout that has not reached Telegram is asked for again by the user.
+                if self.ready() {
+                    self.leaving = false;
+                }
+                self.show();
+            }
+        }
+        if event["@extra"] == "country" && self.view.step == Step::Phone {
+            if let Some(code) = event["text"].as_str() {
+                self.view.details.country = code.to_owned();
+                self.show();
+            }
+        }
+        match event["@type"].as_str() {
+            Some("updateAuthorizationState") => {
+                self.turn(&event["authorization_state"], lib, others)
+            }
+            Some("updateConnectionState") => {
+                self.view.network = match event["state"]["@type"].as_str() {
+                    Some("connectionStateReady") => "online",
+                    Some("connectionStateWaitingForNetwork") => "offline",
+                    _ => "connecting",
+                };
+                self.show();
+            }
+            _ => {}
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn run(
-    dir: PathBuf,
-    mut rx: mpsc::Receiver<Action>,
-    publish: &watch::Sender<View>,
-    stop: Arc<AtomicBool>,
-    updates: watch::Sender<Inbox>,
-    mut tasks: mpsc::Receiver<Task>,
-    mut listener: Option<crate::alerts::Listener>,
-    signals: mpsc::UnboundedSender<(i64, String)>,
-) -> Result<(), &'static str> {
-    let mut model = Model::default();
-    let mut owner = None;
-    let mut revision = 0;
-    let mut last = Instant::now();
-    let mut session = Session::load(&dir).map_err(|_| "storage")?;
-    let client = Client::open()?;
-    let mut view = View::default();
-    let mut serial = 0u64;
-    let mut pending = None;
-    let mut restore = session.api_id > 0;
-    let mut deadline = None;
-    loop {
-        if stop.load(Ordering::Acquire) && deadline.is_none() {
-            client.send(json!({"@type":"close"}));
-            deadline = Some(Instant::now() + Duration::from_secs(8));
+    // The next step of the entrance or of the way out.
+    fn turn(&mut self, state: &Value, lib: Telegram, others: &[i64]) {
+        let next = auth::state(state["@type"].as_str().unwrap_or_default());
+        self.pending = None;
+        if next != Step::Setup {
+            self.entering = false;
         }
-        if deadline.is_some_and(|end| Instant::now() >= end) {
-            return Ok(());
-        }
-        let mut send = None;
-        if let Some(event) = client.next() {
-            if deadline.is_none() {
-                if view.step == Step::Ready && event["@type"] == "updateNotificationGroup" {
-                    if let Some(l) = listener.as_mut() {
-                        l.event(&event, &model.dialogs, model.active())
-                    }
-                }
-                if event["@type"] == "updateOption" && event["name"] == "my_id" {
-                    owner = event["value"]["value"]
-                        .as_str()
-                        .and_then(|id| id.parse::<i64>().ok())
-                        .or_else(|| event["value"]["value"].as_i64())
-                        .filter(|id| *id > 0);
-                }
-                if view.step == Step::Ready
-                    && model.archive.is_none()
-                    && event["@extra"] == "archive-owner"
-                    && event["@type"] == "user"
-                {
-                    if let Some(id) = event["id"].as_i64().filter(|id| *id > 0) {
-                        client.send(model.dialogs.own(id));
-                        model.dirty = true;
-                        model.archive = Some(crate::archive::Archive::start(dir.clone(), id));
-                    }
-                }
-                if event["@type"] == "updateNewCallSignalingData" {
-                    let _ = signals.send((
-                        event["call_id"].as_i64().unwrap_or_default(),
-                        event["data"].as_str().unwrap_or_default().to_owned(),
-                    ));
-                }
-                model.event(&event, |q| client.send(q));
+        if next == Step::Closed {
+            self.client = 0;
+            self.closed = true;
+            if self.ready() {
+                self.forget()
             }
-            if let Some(id) = event["@extra"].as_u64() {
-                if pending == Some(id) && event["@type"] == "error" {
-                    pending = None;
-                    view.busy = false;
-                    view.error = Some(auth::error(&event));
-                    if view.step == Step::Starting {
-                        view.step = Step::Setup;
-                    }
-                    view.revision += 1;
-                    publish.send_replace(view.clone());
-                }
+            if !self.again {
+                self.view.step = Step::Closing;
+                self.view.busy = false;
+                self.show();
             }
-            match event["@type"].as_str() {
-                Some("updateAuthorizationState") => {
-                    let next = auth::state(
-                        event["authorization_state"]["@type"]
-                            .as_str()
-                            .unwrap_or_default(),
-                    );
-                    if next == Step::Ready && view.step != Step::Ready {
-                        client.send(crate::alerts::subscribe());
-                        if let Some(id) = owner {
-                            client.send(model.dialogs.own(id));
-                            model.archive = Some(crate::archive::Archive::start(dir.clone(), id));
-                        } else {
-                            client.send(json!({"@type":"getMe","@extra":"archive-owner"}));
-                        }
-                        if let Some(q) = model.dialogs.vault() {
-                            client.send(q);
-                        }
-                        if let Some(q) = model.dialogs.page() {
-                            client.send(q)
-                        }
-                        model.dirty = true;
-                    } else if view.step == Step::Ready && next != Step::Ready {
-                        owner = None;
-                        model = Model::default();
-                        revision += 1;
-                        updates.send_replace(model.snapshot(revision));
-                    }
-                    view.step = next;
-                    view.error = None;
-                    view.busy = false;
-                    pending = None;
-                    if next == Step::Setup && restore {
-                        restore = false;
-                        // The saved session opens by itself, the form would only flash.
-                        view.step = Step::Starting;
-                        send = Some(auth::parameters(&session, &dir));
-                    } else {
-                        view.revision += 1;
-                        publish.send_replace(view.clone());
-                    }
-                    if next == Step::Closed {
-                        return Ok(());
-                    }
-                }
-                Some("updateConnectionState") => {
-                    view.network = match event["state"]["@type"].as_str() {
-                        Some("connectionStateReady") => "online",
-                        Some("connectionStateWaitingForNetwork") => "offline",
-                        _ => "connecting",
-                    };
-                    view.revision += 1;
-                    publish.send_replace(view.clone());
-                }
-                _ => {}
+            return;
+        }
+        if next == Step::Setup && self.restore {
+            self.restore = false;
+            // The saved session opens by itself, the form would only flash.
+            if !self.again {
+                self.view.step = Step::Starting;
+            }
+            if let Some(session) = &self.session {
+                let request = auth::parameters(session, &self.dir);
+                self.entering = true;
+                self.ask(request, lib);
+            }
+            return;
+        }
+        self.alive |= next != Step::Setup;
+        if next == Step::Closing && self.again {
+            return;
+        }
+        if next == Step::Ready && !self.ready() {
+            self.view.step = next;
+            // The program was closed before the logout was over.
+            if self.leaving {
+                self.ask(json!({"@type":"logOut"}), lib);
+                return;
+            }
+            if !self.enter(lib, others) {
+                return;
+            }
+        } else if self.ready() && next != Step::Ready {
+            self.forget()
+        }
+        self.again = false;
+        self.view.step = next;
+        self.view.details = auth::details(state);
+        self.view.error = self.note.take();
+        self.view.pause = 0;
+        self.view.busy = false;
+        self.show();
+        if next == Step::Phone {
+            let ask = json!({"@type":"getCountryCode","@extra":"country"});
+            lib.send(self.client, ask);
+        }
+    }
+    fn enter(&mut self, lib: Telegram, others: &[i64]) -> bool {
+        self.entered = true;
+        lib.send(self.client, crate::alerts::subscribe());
+        if let Some(id) = self.owner {
+            if !self.settle(id, lib, others) {
+                return false;
+            }
+        } else {
+            lib.send(
+                self.client,
+                json!({"@type":"getMe","@extra":"archive-owner"}),
+            );
+        }
+        if let Some(q) = self.model.dialogs.vault() {
+            lib.send(self.client, q);
+        }
+        if let Some(q) = self.model.dialogs.page() {
+            lib.send(self.client, q)
+        }
+        self.model.dirty = true;
+        true
+    }
+    // Now it is known whose account it is. Two sessions of one user would write into one
+    // archive, so the second of them ends here.
+    fn settle(&mut self, id: i64, lib: Telegram, others: &[i64]) -> bool {
+        if others.contains(&id) {
+            self.twin = Some(id);
+            self.leaving = true;
+            self.forget();
+            lib.send(self.client, json!({"@type":"logOut"}));
+            return false;
+        }
+        lib.send(self.client, self.model.dialogs.own(id));
+        self.model.dirty = true;
+        self.model.archive = Some(crate::archive::Archive::start(self.root.clone(), id));
+        true
+    }
+    fn ask(&mut self, mut request: Value, lib: Telegram) {
+        self.serial += 1;
+        self.pending = Some(self.serial);
+        request["@extra"] = Value::from(self.serial);
+        self.view.busy = true;
+        self.view.error = None;
+        self.view.pause = 0;
+        self.show();
+        lib.send(self.client, request);
+    }
+    fn act(&mut self, action: Action, lib: Telegram, others: &[i64]) {
+        if matches!(action, Action::Restart) {
+            // Only what is not entered may be thrown away.
+            if self.client != 0 && self.view.step.entering() && self.view.step != Step::Setup {
+                self.again = true;
+                self.view.step = Step::Phone;
+                self.view.details = Default::default();
+                self.view.error = None;
+                self.view.busy = true;
+                self.show();
+                lib.send(self.client, json!({"@type":"destroy"}));
+            }
+            return;
+        }
+        if self.view.busy {
+            return;
+        }
+        let out = matches!(action, Action::Logout);
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        match auth::request(self.view.step, action, session, &self.dir, others) {
+            Ok(request) => {
+                self.leaving |= out;
+                self.entering = request["@type"] == "setTdlibParameters";
+                self.ask(request, lib)
+            }
+            Err(reason) => {
+                self.view.error = Some(reason);
+                self.show();
             }
         }
-        if deadline.is_some() {
-            continue;
-        }
+    }
+    fn tick(&mut self, active: bool, lib: Telegram, others: &[i64]) {
+        let client = self.client;
         for _ in 0..16 {
-            let Ok(task) = tasks.try_recv() else { break };
-            if view.step == Step::Ready {
-                model.command(task, |q| client.send(q))
+            let Ok(task) = self.tasks.try_recv() else {
+                break;
+            };
+            if self.ready() {
+                self.model.command(task, |q| lib.send(client, q))
             } else {
                 let _ = task.1.send(Err("closed"));
             }
         }
-        model.restore();
-        if view.step == Step::Ready && model.dirty && last.elapsed() >= Duration::from_millis(35) {
-            revision += 1;
-            updates.send_replace(model.snapshot(revision));
-            model.published();
-            last = Instant::now();
-            model.dirty = false;
+        self.model.restore();
+        // Nobody looks at the other accounts, only their number of unread messages is counted.
+        let pause = Duration::from_millis(if active { 35 } else { 500 });
+        if self.ready() && self.model.dirty && self.last.elapsed() >= pause {
+            if active {
+                self.revision += 1;
+                self.updates
+                    .send_replace(self.model.snapshot(self.revision));
+            }
+            self.model.published();
+            self.unread = self.model.dialogs.waiting();
+            self.last = Instant::now();
+            self.model.dirty = false;
         }
-        if let Ok(action) = rx.try_recv() {
-            if !view.busy && send.is_none() {
-                match auth::request(view.step, action, &mut session, &dir) {
-                    Ok(request) => send = Some(request),
-                    Err(reason) => {
-                        view.error = Some(reason);
-                        view.revision += 1;
-                        publish.send_replace(view.clone());
+        if let Ok(action) = self.actions.try_recv() {
+            self.act(action, lib, others)
+        }
+    }
+    // The page goes to another account. What it was showing is let go.
+    fn rest(&mut self, lib: Telegram) {
+        let client = self.client;
+        self.model.rest(|q| lib.send(client, q));
+        let mut empty = Inbox::default();
+        // With the same number the page that is leaving does not see the empty one.
+        empty.revision = self.revision;
+        self.updates.send_replace(empty);
+    }
+    // The snapshot is there before the page asks for it.
+    fn wake(&mut self, lib: Telegram) {
+        if !self.ready() {
+            return;
+        }
+        let client = self.client;
+        self.model.wake(|q| lib.send(client, q));
+        self.revision += 1;
+        self.updates
+            .send_replace(self.model.snapshot(self.revision));
+        self.model.published();
+        self.last = Instant::now();
+        self.model.dirty = false;
+    }
+    fn row(&self) -> Row {
+        let me = self
+            .owner
+            .filter(|_| self.ready())
+            .and_then(|id| Some((id, self.model.dialogs.users.get(&id)?)));
+        Row {
+            slot: self.slot,
+            id: me.map_or(0, |(id, _)| id),
+            name: me.map(|(_, u)| u.name.clone()).unwrap_or_default(),
+            photo: me.map_or(0, |(_, u)| u.photo),
+            step: self.view.step,
+            unread: if self.ready() { self.unread } else { 0 },
+        }
+    }
+}
+
+pub struct Desk {
+    root: PathBuf,
+    services: Arc<RwLock<Vec<Arc<Service>>>>,
+    tell: watch::Sender<Roster>,
+    listener: Option<Listener>,
+    cores: Vec<Core>,
+    book: Book,
+    // Where the user was before.
+    back: Option<u32>,
+}
+impl Desk {
+    pub fn new(
+        root: PathBuf,
+        services: Arc<RwLock<Vec<Arc<Service>>>>,
+        tell: watch::Sender<Roster>,
+        listener: Option<Listener>,
+    ) -> Self {
+        let mut book = Book::load(&root);
+        let before = book.leaving.clone();
+        // A logout that was over before its folder could go.
+        book.leaving.retain(|slot| {
+            folder(&root, *slot).join(auth::JOURNAL).is_file() || !wipe(&root, *slot)
+        });
+        if book.leaving != before {
+            let _ = book.save(&root);
+        }
+        let mut desk = Self {
+            root,
+            services,
+            tell,
+            listener,
+            cores: vec![],
+            book,
+            back: None,
+        };
+        let slots = desk.book.slots.clone();
+        for slot in slots.into_iter().chain(desk.book.leaving.clone()) {
+            desk.place(slot);
+        }
+        for core in &mut desk.cores {
+            core.leaving = desk.book.leaving.contains(&core.slot);
+        }
+        desk.report();
+        desk
+    }
+    fn place(&mut self, slot: u32) {
+        let (core, service) = Core::new(slot, &self.root);
+        self.cores.push(core);
+        self.services.write().unwrap().push(service);
+    }
+    fn save(&self) {
+        if self.book.save(&self.root).is_err() {
+            tracing::error!("The list of accounts was not saved")
+        }
+    }
+    fn core(&mut self, slot: u32) -> Option<&mut Core> {
+        self.cores.iter_mut().find(|c| c.slot == slot)
+    }
+    // The users of the other accounts.
+    fn others(&self, slot: u32) -> Vec<i64> {
+        self.cores
+            .iter()
+            .filter(|c| c.slot != slot && c.ready() && !c.leaving)
+            .filter_map(|c| c.owner)
+            .collect()
+    }
+    fn report(&self) {
+        let old = self.tell.borrow().clone();
+        let new = Roster {
+            revision: old.revision,
+            active: self.book.active,
+            list: self
+                .book
+                .slots
+                .iter()
+                .filter_map(|slot| self.cores.iter().find(|c| c.slot == *slot))
+                .map(Core::row)
+                .collect(),
+        };
+        if new != old || old.revision == 0 {
+            self.tell.send_replace(Roster {
+                revision: old.revision + 1,
+                ..new
+            });
+        }
+    }
+    fn activate(&mut self, slot: u32, lib: Telegram) {
+        let old = self.book.active;
+        if old == slot {
+            return;
+        }
+        if let Some(core) = self.core(old) {
+            core.rest(lib)
+        }
+        if let Some(core) = self.core(slot) {
+            if core.opened.is_none() {
+                core.open(&lib)
+            }
+            core.wake(lib)
+        }
+        self.back = Some(old);
+        self.book.active = slot;
+        self.save();
+    }
+    // The account that is shown when the active one goes away.
+    fn next(&self, without: u32) -> Option<u32> {
+        let rest = || self.book.slots.iter().copied().filter(|n| *n != without);
+        let ready = |n: &u32| self.cores.iter().any(|c| c.slot == *n && c.ready());
+        self.back
+            .filter(|n| rest().any(|m| m == *n) && ready(n))
+            .or_else(|| rest().find(ready))
+            .or_else(|| rest().next())
+    }
+    // Out of the list and out of sight. The client is still at work.
+    fn leave(&mut self, slot: u32, lib: Telegram) -> bool {
+        let Some(next) = self.next(slot) else {
+            return false;
+        };
+        if self.book.active == slot {
+            self.activate(next, lib);
+            self.back = None;
+        }
+        self.book.leave(slot);
+        self.save();
+        true
+    }
+    fn order(&mut self, order: Order, lib: Telegram) {
+        let answer = |tx: Answer, result| {
+            let _ = tx.send(result);
+        };
+        let calling = |desk: &Self| {
+            let active = desk.cores.iter().find(|c| c.slot == desk.book.active);
+            active.is_some_and(|c| c.model.calling())
+        };
+        match order {
+            Order::Switch(slot, tx) => {
+                let result = if !self.book.slots.contains(&slot) {
+                    Err("gone")
+                } else if slot != self.book.active && calling(self) {
+                    Err("call")
+                } else {
+                    self.activate(slot, lib);
+                    Ok(slot)
+                };
+                self.report();
+                answer(tx, result)
+            }
+            Order::Add(tx) => {
+                let result = if calling(self) {
+                    Err("call")
+                } else {
+                    self.add(lib)
+                };
+                self.report();
+                answer(tx, result)
+            }
+            Order::Drop(slot, tx) => {
+                let step = self.core(slot).map(|c| c.view.step);
+                let result = match step {
+                    Some(step)
+                        if self.book.slots.contains(&slot)
+                            && (step.entering() || step == Step::Failed) =>
+                    {
+                        if self.leave(slot, lib) {
+                            let core = self.core(slot).unwrap();
+                            core.leaving = true;
+                            if core.client != 0 {
+                                lib.send(core.client, json!({"@type":"destroy"}))
+                            } else {
+                                core.closed = true
+                            }
+                            Ok(self.book.active)
+                        } else {
+                            Err("last")
+                        }
+                    }
+                    _ => Err("busy"),
+                };
+                self.report();
+                answer(tx, result)
+            }
+        }
+    }
+    fn add(&mut self, lib: Telegram) -> Result<u32, &'static str> {
+        // An entrance that was begun and left is continued.
+        let open = |c: &&Core| self.book.slots.contains(&c.slot) && c.view.step == Step::Phone;
+        if let Some(slot) = self.cores.iter().find(open).map(|c| c.slot) {
+            self.activate(slot, lib);
+            return Ok(slot);
+        }
+        if self.book.slots.len() >= MOST {
+            return Err("many");
+        }
+        // The program is known to Telegram already, only the key of the database is its own.
+        let mut known = self.cores.iter().filter_map(|c| c.session.as_ref());
+        let known = known.find(|s| s.api_id > 0).ok_or("closed")?;
+        let mut session = Session::new().map_err(|_| "storage")?;
+        session.api_id = known.api_id;
+        session.api_hash = known.api_hash.clone();
+        let slot = self.book.add();
+        let dir = folder(&self.root, slot);
+        if session.save(&dir).is_err() {
+            self.book.slots.retain(|n| *n != slot);
+            return Err("storage");
+        }
+        furnish(&folder(&self.root, self.book.active), &dir);
+        self.place(slot);
+        self.activate(slot, lib);
+        Ok(slot)
+    }
+    // What has become of the accounts since the last time.
+    fn settle(&mut self, lib: Telegram) {
+        for slot in self.book.slots.clone() {
+            let Some(core) = self.core(slot) else {
+                continue;
+            };
+            if let Some(id) = core.twin.take() {
+                let first = self
+                    .cores
+                    .iter()
+                    .find(|c| c.slot != slot && c.ready() && !c.leaving && c.owner == Some(id));
+                self.back = first.map(|c| c.slot).or(self.back);
+                self.leave(slot, lib);
+            } else if core.leaving && !core.closed && self.book.slots.len() > 1 {
+                self.leave(slot, lib);
+            }
+        }
+        let closed: Vec<u32> = self
+            .cores
+            .iter()
+            .filter(|c| c.closed)
+            .map(|c| c.slot)
+            .collect();
+        for slot in closed {
+            if self.book.leaving.contains(&slot) {
+                self.services.write().unwrap().retain(|s| s.slot != slot);
+                // Its files are let go together with it.
+                self.cores.retain(|c| c.slot != slot);
+                if wipe(&self.root, slot) {
+                    self.book.leaving.retain(|n| *n != slot);
+                }
+                self.save();
+                continue;
+            }
+            let core = self.core(slot).unwrap();
+            if !core.again && !core.leaving {
+                // It closes by itself before anything else: another try would end the same.
+                if !core.alive {
+                    core.closed = false;
+                    core.fail("rejected");
+                    continue;
+                }
+                if core.entered {
+                    core.note = Some("ended");
+                }
+            }
+            core.leaving = false;
+            core.entered = false;
+            // The pictures and files of the user who was here.
+            if slot > 0 {
+                let _ = std::fs::remove_dir_all(core.dir.join("files"));
+            }
+            core.open(&lib)
+        }
+    }
+    pub fn run(&mut self, mut orders: mpsc::Receiver<Order>, stop: Arc<AtomicBool>) {
+        let lib = match Telegram::open() {
+            Ok(lib) => lib,
+            Err(reason) => {
+                self.cores.iter_mut().for_each(|c| c.fail(reason));
+                return self.report();
+            }
+        };
+        let start = Instant::now();
+        let active = self.book.active;
+        if let Some(core) = self.core(active) {
+            core.open(&lib)
+        }
+        let mut waiting = true;
+        let mut deadline = None;
+        loop {
+            if stop.load(Ordering::Acquire) && deadline.is_none() {
+                for core in self.cores.iter().filter(|c| c.client != 0) {
+                    lib.send(core.client, json!({"@type":"close"}))
+                }
+                deadline = Some(Instant::now() + Duration::from_secs(8));
+            }
+            if let Some(end) = deadline {
+                if Instant::now() >= end || self.cores.iter().all(|c| c.client == 0) {
+                    return;
+                }
+            }
+            if let Some(event) = lib.next() {
+                let who = event["@client_id"].as_i64().unwrap_or_default();
+                let at = self.cores.iter().position(|c| i64::from(c.client) == who);
+                match at {
+                    Some(at) if deadline.is_some() => {
+                        if event["authorization_state"]["@type"] == "authorizationStateClosed" {
+                            self.cores[at].client = 0
+                        }
+                    }
+                    Some(at) => self.event(at, &event, lib),
+                    // The last words of a client that is gone.
+                    None => {}
+                }
+            }
+            if deadline.is_some() {
+                continue;
+            }
+            // The account that is seen comes first, the others do not slow the start down.
+            if waiting {
+                let active = self.book.active;
+                let seen = self
+                    .core(active)
+                    .is_none_or(|c| c.view.step != Step::Starting);
+                let time = start.elapsed();
+                if seen && time > Duration::from_millis(1500) || time > Duration::from_secs(6) {
+                    waiting = false;
+                    for core in self.cores.iter_mut().filter(|c| c.opened.is_none()) {
+                        core.open(&lib)
                     }
                 }
             }
+            while let Ok(order) = orders.try_recv() {
+                self.order(order, lib)
+            }
+            for at in 0..self.cores.len() {
+                let slot = self.cores[at].slot;
+                let others = self.others(slot);
+                let active = slot == self.book.active;
+                self.cores[at].tick(active, lib, &others);
+            }
+            self.settle(lib);
+            self.report()
         }
-        if let Some(mut request) = send {
-            serial += 1;
-            pending = Some(serial);
-            request["@extra"] = Value::from(serial);
-            view.busy = true;
-            view.error = None;
-            view.revision += 1;
-            publish.send_replace(view.clone());
-            client.send(request);
+    }
+    fn event(&mut self, at: usize, event: &Value, lib: Telegram) {
+        let slot = self.cores[at].slot;
+        let others = self.others(slot);
+        let core = &mut self.cores[at];
+        core.event(event, lib, &others);
+        if !core.ready() || core.leaving {
+            return;
         }
+        let Some(listener) = &mut self.listener else {
+            return;
+        };
+        let active = slot == self.book.active;
+        let kind = event["@type"].as_str().unwrap_or_default();
+        if !matches!(kind, "updateNotificationGroup" | "updateCall") {
+            return;
+        }
+        let me = core.owner.and_then(|id| core.model.dialogs.users.get(&id));
+        let from = Origin {
+            slot,
+            dir: &core.dir,
+            // With one account there is nothing to tell apart.
+            name: me
+                .filter(|_| self.book.slots.len() > 1)
+                .map(|u| u.name.as_str()),
+        };
+        if kind == "updateNotificationGroup" {
+            let open = if active { core.model.active() } else { 0 };
+            listener.event(from, event, &core.model.dialogs, open)
+        } else if !active {
+            // The window for a call belongs to the account that is shown.
+            listener.call(from, event, &core.model.dialogs)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounts::Hub;
+
+    fn wait(what: &str, mut ready: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(20), "no {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    fn step(hub: &Hub, slot: u32) -> Step {
+        hub.service(slot)
+            .map_or(Step::Closed, |s| s.view.borrow().step)
+    }
+    fn order(hub: &Hub, make: impl FnOnce(Answer) -> Order) -> Result<u32, &'static str> {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(hub.order(make))
+    }
+    // The entrance as Telegram itself leads it, on its test servers and with an invented
+    // number. Nobody is entered: the fixed codes of such numbers are no longer accepted.
+    // TEST_API names the program: "id:hash". The build needs TELEGRAM_TEST_SERVER=1.
+    #[test]
+    #[ignore = "Needs the network and the test servers of Telegram"]
+    fn entrance_on_the_test_servers() {
+        let _turn = crate::telegram::TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert!(auth::TEST_SERVER, "TELEGRAM_TEST_SERVER=1");
+        let program = std::env::var("TEST_API").expect("TEST_API");
+        let (id, hash) = program.split_once(':').unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut session = Session::new().unwrap();
+        session.api_id = id.parse().unwrap();
+        session.api_hash = hash.into();
+        session.save(dir.path()).unwrap();
+        let hub = Hub::start(dir.path().to_owned(), None);
+        let service = hub.service(0).unwrap();
+        let act = |action| service.tx.try_send(action).ok().unwrap();
+        let view = || service.view.borrow().clone();
+        wait("first screen", || view().step == Step::Phone);
+        wait("the country", || view().details.country.len() == 2);
+        act(Action::Phone {
+            value: "+99966".into(),
+        });
+        wait("a refused number", || view().error == Some("phone"));
+        act(Action::Phone {
+            value: "+9996624231".into(),
+        });
+        wait("the code", || view().step == Step::Code && !view().busy);
+        let v = view();
+        assert_eq!((v.details.way, v.details.length), ("sms", 5));
+        act(Action::Code {
+            value: "00000".into(),
+        });
+        wait("a refused code", || view().error == Some("code"));
+        assert_eq!(view().step, Step::Code);
+        act(Action::Restart);
+        wait("the number again", || {
+            view().step == Step::Phone && !view().busy
+        });
+        act(Action::Qr);
+        wait("the link", || view().step == Step::Qr);
+        assert!(view().details.link.starts_with("tg://login?token="));
+        hub.close();
+    }
+    // The real library without a network account: sessions are opened, left and kept apart.
+    // The numbers of the program are made up, so nothing gets further than the first screen.
+    #[test]
+    fn accounts_are_added_switched_and_dropped() {
+        let _turn = crate::telegram::TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let mut first = Session::new().unwrap();
+        first.api_id = 1;
+        first.api_hash = "0".repeat(32);
+        first.save(&root).unwrap();
+        std::fs::write(root.join("sound.wav"), b"x").unwrap();
+
+        let hub = Hub::start(root.clone(), None);
+        wait("first screen", || step(&hub, 0) == Step::Phone);
+        // The first account was not entered, so the entrance itself is used.
+        assert_eq!(order(&hub, Order::Add), Ok(0));
+        assert_eq!(order(&hub, |tx| Order::Drop(0, tx)), Err("last"));
+        assert_eq!(order(&hub, |tx| Order::Switch(5, tx)), Err("gone"));
+
+        // From another way of entering back to the number, with a new client.
+        let service = hub.service(0).unwrap();
+        let before = service.view.borrow().revision;
+        service.tx.try_send(Action::Restart).ok().unwrap();
+        wait("the number again", || {
+            let v = service.view.borrow();
+            v.revision > before && v.step == Step::Phone && !v.busy
+        });
+        hub.close();
+        assert!(!root.join("accounts.json").exists());
+
+        // Two accounts: the second has its own folder, key and look.
+        let mut book = Book::default();
+        assert_eq!(book.add(), 1);
+        book.active = 1;
+        book.save(&root).unwrap();
+        let mut second = Session::new().unwrap();
+        second.api_id = 1;
+        second.api_hash = "0".repeat(32);
+        second.save(&folder(&root, 1)).unwrap();
+        let hub = Hub::start(root.clone(), None);
+        assert_eq!(hub.roster.borrow().active, 1);
+        wait("both", || {
+            step(&hub, 0) == Step::Phone && step(&hub, 1) == Step::Phone
+        });
+        assert!(root.join("accounts/1/td/td.binlog").is_file());
+        assert_eq!(order(&hub, |tx| Order::Switch(0, tx)), Ok(0));
+        assert_eq!(hub.roster.borrow().active, 0);
+        // The entrance is cancelled: back to the other one, and nothing is left of it.
+        assert_eq!(order(&hub, |tx| Order::Drop(1, tx)), Ok(0));
+        wait("the end of the second", || {
+            hub.service(1).is_none() && !root.join("accounts/1").exists()
+        });
+        let roster = hub.roster.borrow().clone();
+        assert_eq!((roster.active, roster.list.len()), (0, 1));
+        hub.close();
+        let book = Book::load(&root);
+        assert_eq!((book.slots, book.leaving, book.next), (vec![0], vec![], 2));
+        assert!(root.join("session.dpapi").is_file() && root.join("sound.wav").is_file());
     }
 }

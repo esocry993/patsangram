@@ -25,6 +25,14 @@ const types = {
 const data = (name) =>
   `data:image/png;base64,${fs.readFileSync(path.join(media, name)).toString("base64")}`
 
+// The commands that belong to one account, as the program itself declares them.
+const bound = (() => {
+  const dir = path.join(root, "src-tauri/src")
+  const all = fs.readdirSync(dir, { recursive: true }).filter((f) => f.endsWith(".rs")).map((f) => fs.readFileSync(path.join(dir, f), "utf8"))
+  const list = all.flatMap((t) => [...t.matchAll(/#\[tauri::command[^\]]*\]\s*(?:pub(?:\(\w+\))? )?(?:async )?fn (\w+)(?:<[^>]*>)?\(([^{]*?)\)\s*(?:->|\{)/g)])
+  return list.filter((m) => /\bMine\b/.test(m[2])).map((m) => m[1])
+})()
+
 exports.fixtures = fixtures
 exports.mini = mini
 exports.start = async (messages, options = {}, hash = "", saved = {}) => {
@@ -40,8 +48,18 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           args: [...(saved.args ?? []), "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
         },
   )
+  // Until start returns, the caller has no browser to close in its finally block.
+  try {
+    return await prepare(browser, messages, options, hash, saved)
+  } catch (error) {
+    await browser.close().catch(() => {})
+    throw new Error("Не удалось запустить страницу. " + error.message, { cause: error })
+  }
+}
+async function prepare(browser, messages, options, hash, saved) {
   const page = await browser.newPage({
     viewport: { width: 1080, height: 740 },
+    locale: "ru-RU",
     ...options,
   })
   page.setDefaultTimeout(4000)
@@ -84,7 +102,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
     })
   })
   await page.addInitScript(
-    ({ messages, fixtures, avatars, saved }) => {
+    ({ messages, fixtures, avatars, saved, bound }) => {
       // The bang of the start would shake everything that is measured.
       if (!saved.bang) sessionStorage.setItem("rustgram.bang", "1")
       // Without movement the checks do not have to wait for it.
@@ -106,7 +124,38 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
       window.calls = []
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
-      const inbox = () => structuredClone({ me: 7, presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: false, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars ?? 120, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
+      const inbox = () => structuredClone({ me: 7, presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars ?? 120, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
+      // Several accounts, see accounts.rs. Everything above is of the first one, the others
+      // have one chat each.
+      const roster = { revision: 1, active: 0, list: [{ slot: 0, id: 7, name: "Тест", photo: 0, step: "ready", unread: 0 }, ...(saved.accounts ?? [])], waiting: [] }
+      window.roster = roster
+      window.muster = () => {
+        roster.revision++
+        roster.waiting.splice(0).forEach((f) => f())
+      }
+      const rostered = () => structuredClone({ revision: roster.revision, active: roster.active, list: roster.list })
+      const views = {}
+      const details = { link: "", phone: "", way: "", next: "", wait: 0, length: 0, clue: "", hint: "", recover: false, mail: "", country: "" }
+      const view = (slot) => (views[slot] ??= { step: (slot ? roster.list.find((a) => a.slot === slot)?.step : window.step) ?? "ready", revision: 1, busy: false, error: null, pause: 0, network: "online", details, waiting: [] })
+      const viewed = ({ waiting, ...rest }) => structuredClone(rest)
+      // The entrance goes on: what Telegram would say next.
+      window.tell = (patch, slot = roster.active) => {
+        const v = view(slot)
+        Object.assign(v, { busy: false, error: null }, patch, { details: { ...details, ...patch.details }, revision: v.revision + 1 })
+        v.waiting.splice(0).forEach((f) => f(viewed(v)))
+        const row = roster.list.find((a) => a.slot === slot)
+        if (row && row.step !== v.step) (row.step = v.step), window.muster()
+      }
+      window.go = (step) => window.tell({ step })
+      window.submitted = []
+      const worlds = {}
+      const world = (slot) => (worlds[slot] ??= { revision: 1, active: 0, waiting: [], dialogs: [dialog(50 + slot, "Чат аккаунта " + slot)] })
+      window.world = world
+      const inboxOf = (slot) => {
+        const w = world(slot)
+        const current = w.dialogs.find((d) => d.id === w.active) ?? null
+        return { ...inbox(), me: 100 + slot, revision: w.revision, dialogs: structuredClone(w.dialogs), active: w.active, current, messages: current ? [{ ...structuredClone(window.blank), id: 1, text: "Письмо аккаунту " + slot }] : [], folders: [], pins: [], call: null }
+      }
       window.bump = () => {
         state.revision++
         state.waiting.splice(0).forEach((f) => f(inbox()))
@@ -163,6 +212,17 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
         getPhoneNumberInfo: { country_calling_code: "7", formatted_phone_number: "900 000 00 00" },
         canPostStory: { "@type": "canPostStoryResultOk", story_count: 3 },
         getChatBoostStatus: { boost_url: "https://t.me/boost/x", applied_slot_ids: [], level: 2, boost_count: 14, current_level_boost_count: 10, next_level_boost_count: 20 },
+        getChatBoostFeatures: {
+          features: Array.from({ length: 10 }, (_, i) => ({ level: i + 1, accent_color_count: 7 + i })),
+          min_background_custom_emoji_boost_level: 4,
+          min_profile_background_custom_emoji_boost_level: 5,
+          min_emoji_status_boost_level: 8,
+          min_chat_theme_background_boost_level: 9,
+          min_custom_background_boost_level: 10,
+          min_custom_emoji_sticker_set_boost_level: 4,
+        },
+        getDisallowedChatEmojiStatuses: { custom_emoji_ids: ["536832417067129200"] },
+        getDefaultChatEmojiStatuses: { custom_emoji_ids: ["77", "81", "82", "83"] },
         getAvailableChatBoostSlots: { slots: [{ slot_id: 5, currently_boosted_chat_id: 0, cooldown_until_date: 0 }] },
       }
       window.replies = [{ id: 1, name: "hello", text: "Привет! Скоро отвечу", count: 1 }, { id: 3, name: "price", text: "Цены на сайте", count: 1 }]
@@ -175,10 +235,49 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
         },
         unregisterCallback: (id) => delete window.callbacks[id],
         convertFileSrc: (p, s) => "http://" + s + ".localhost/" + p,
-        invoke: async (cmd, o) => {
-          if (cmd === "snapshot") return o.after != null ? new Promise((f) => (window.go = (step) => f({ step, network: "online", revision: 2 }))) : { step: window.step ?? "ready", network: "online", revision: 1 }
+        invoke: async (cmd, o, options) => {
+          const named = options?.headers?.account
+          if (bound.includes(cmd) && !/^\d+$/.test(named)) console.error("без аккаунта: " + cmd)
+          const slot = Number(named ?? 0)
+          if (cmd === "roster") {
+            if (o.after === roster.revision) await new Promise((f) => roster.waiting.push(f))
+            return rostered()
+          }
+          if (/^account_/.test(cmd)) {
+            if (window.barred) throw window.barred
+            if (cmd === "account_switch") roster.active = o.slot
+            if (cmd === "account_add") {
+              const slot = Math.max(...roster.list.map((a) => a.slot)) + 1
+              roster.list.push({ slot, id: 0, name: "", photo: 0, step: "phone", unread: 0 })
+              roster.active = slot
+            }
+            if (cmd === "account_drop") {
+              roster.list = roster.list.filter((a) => a.slot !== o.slot)
+              delete views[o.slot]
+              roster.active = roster.list[0].slot
+            }
+            window.muster()
+            return roster.active
+          }
+          if (cmd === "snapshot") {
+            const v = view(slot)
+            return o.after === v.revision ? new Promise((f) => v.waiting.push(f)) : viewed(v)
+          }
+          if (cmd === "submit") {
+            window.submitted.push([slot, structuredClone(o.action)])
+            return
+          }
+          if (slot && cmd === "inbox") return o.after === world(slot).revision ? new Promise((f) => world(slot).waiting.push(() => f(inboxOf(slot)))) : inboxOf(slot)
+          if (slot && cmd === "active_chat") return world(slot).active
+          if (slot && cmd === "messaging") {
+            const w = world(slot)
+            window.calls.push({ ...structuredClone(o.command), account: slot })
+            if (["open", "back"].includes(o.command.kind)) w.active = o.command.chat ?? 0
+            w.revision++
+            return w.waiting.splice(0).forEach((f) => f())
+          }
           if (cmd === "inbox") return o.after === state.revision ? new Promise((f) => state.waiting.push(f)) : inbox()
-          window.invoked.push([cmd, structuredClone(o ?? null)])
+          window.invoked.push([cmd, structuredClone(o ?? null), slot])
           if (cmd === "animation") return fixtures[o.key] ?? Promise.reject()
           if (cmd === "avatar") return avatars[o.id] ?? null
           if (cmd === "alerts") return o.enabled ?? true
@@ -188,6 +287,9 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (["place_popups", "chime", "own_chime", "front", "sample_popup"].includes(cmd)) return
           if (cmd === "wallpaper") return true
           if (cmd === "save_picture") return true
+          if (cmd === "watch") return window.invoked.length
+          if (cmd === "active_chat") return state.active
+          if (cmd === "unveil" || cmd === "picture_shown") return
           if (cmd === "expand_viewer") return (window.wide = !window.wide)
           if (cmd === "dock_viewer") return
           if (cmd === "release") return window.release ?? null
@@ -203,6 +305,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           if (cmd === "update") return window.stuck ? Promise.reject() : new Promise(() => {})
           if (cmd === "signals") return new Promise((f) => (window.signal = f))
           if (cmd === "paste_file") return { token: "t" + (window.pasted = (window.pasted ?? 0) + 1), name: o.name, size: o.data.length, format: o.name.endsWith(".pdf") ? "file" : "photo" }
+          if (cmd === "staged_photo") return window.staged?.(o) ?? null
           if (cmd === "find_messages") return { hits: [{ chat: 1, id: 1, date: now, title: "Тест", text: "Привет, " + o.query.text }], next: "" }
           if (cmd === "archive") {
             const r = o.request
@@ -229,7 +332,18 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (window.told?.[r.kind] !== undefined) return structuredClone(typeof window.told[r.kind] === "function" ? window.told[r.kind](r) : window.told[r.kind])
             if (r.kind === "names") return r.ids.map((id) => ({ id, title: { 31: "Аня", 32: "Пётр" }[id] ?? "Кто-то", username: id === 31 ? "anya" : "", avatar: id === 31 ? 501 : 0 }))
             if (r.kind === "replies") return window.replies
-            if (r.kind === "tools") return { info: false, story: false, stories: false, owner: false, boost: false, poll: false, export: true, protected: false, sign: false, clear: true, revoke: false, group: null, discussion: 0, direct: 0, title: dialogs.find((d) => d.id === r.chat).title, avatar: 501, username: "", about: "", link: "", admins: 0, members: 0, ...window.may }
+            if (r.kind === "tools") return { info: false, story: false, stories: false, owner: false, boost: false, poll: false, export: true, protected: false, sign: false, clear: true, revoke: false, group: null, discussion: 0, direct: 0, reactions: { all: true, emoji: [], custom: [], limit: 11, known: ["👍", "👎", "❤️", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊", "🤡", "🥱", "🥴", "😍", "🐳"] }, stickers: "", symbols: "", title: dialogs.find((d) => d.id === r.chat).title, avatar: 501, username: "", about: "", link: "", admins: 0, members: 0, ...window.may }
+            // How a channel or a group looks, with the colours to choose from, see style in dialogs.rs.
+            if (r.kind === "style") {
+              const d = dialogs.find((x) => x.id === r.chat)
+              const channel = d.kind === "channel"
+              const names = [1, 4, 2, 3, 6, 0, 5].map((tone, id) => ({ id, tone, dark: [], light: [] }))
+              const more = [["#e15052", "#f9ae63"], ["#e0802b", "#fac534"], ["#a05ff3", "#f48fff"], ["#27a910", "#a7dc57"], ["#27acce", "#82e8d6"], ["#3391d4", "#7dd3f0"], ["#dd4371", "#ffbe9f"], ["#247bed", "#f04856", "#ffffff"]].map((c, i) => ({ id: 7 + i, tone: i % 7, dark: c, light: c, level: 5 + i }))
+              const grounds = [["#a34d57", "#8f3b45"], ["#9c6b33", "#8a5a23"], ["#7a59b3", "#6547a0"], ["#4e8a3a", "#3e782b"], ["#3c8596", "#2c7384"], ["#3b75a6", "#2a6393"], ["#a3507c", "#8f3f6a"], ["#6d7c88", "#5a6975"]]
+              const profiles = grounds.map((ground, id) => ({ id, dark: id % 2 ? ground : [ground[0]], light: [], ground, level: 3 + id }))
+              const themes = [["🏠", "#7b9fc4", "#3e6a8f"], ["🐥", "#d9b45a", "#8b6b1f"], ["⛄", "#6fa5d8", "#2f5f96"], ["💎", "#9a6fd8", "#54309a"], ["🌷", "#d87aa0", "#8f2f5c"], ["🎮", "#5a5fd9", "#1f237a"]].map(([name, a, b]) => ({ name, colors: [a, b], angle: 45 }))
+              return { channel, group: 44, title: d.title, avatar: d.avatar, emoji: d.emoji, worn: null, name: { id: 5, sign: "" }, profile: { id: -1, sign: "" }, names: channel ? names.concat(more) : [], profiles, themes, wall: { theme: "", own: false }, sets: true, stickers: "", symbols: "", ...window.look }
+            }
             if (r.kind === "stories") {
               const kept = window.kept ?? 3
               // A long archive comes in parts, every fourth story is a video.
@@ -259,7 +373,8 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "reactions") return window.reactions ?? { any: false, list: ["👍", "❤️", "🔥", "😂", "😮", "😢", "👎", "🎉", "🤔", "🤯", "😱", "🤬", "🥰", "👏", "🤩", "🙏", "👌", "🕊", "🤡", "🥱", "🥴", "😍", "🐳", "💯", "🤣", "⚡️", "🍌", "🏆", "💔"].map((emoji) => ({ emoji, custom: null })) }
             const pack = (from, n, custom) => Array.from({ length: n }, (_, i) => ({ file: from + i, emoji: "🙂", custom: custom ? "53683241706712" + (from + i) : null }))
             if (r.kind === "stickers") return pack(100, window.many ?? 5, r.custom)
-            if (r.kind === "packs") return r.custom ? [{ id: "91", title: "Мои эмодзи", size: 12, cover: 910 }, { id: "92", title: "Котики", size: 20, cover: null }, ...Array.from({ length: window.packs ?? 0 }, (_, i) => ({ id: String(1000 + i), title: "Набор " + i, size: 20, cover: null }))] : [{ id: "81", title: "Мои стикеры", size: 8, cover: 810 }, { id: "82", title: "Пёсели", size: 30, cover: 820 }]
+            if (r.kind === "symbols") return pack(600, 24, true)
+            if (r.kind === "packs") return r.custom ? [{ id: "91", title: "Мои эмодзи", size: 12, cover: 910, plain: true }, { id: "92", title: "Котики", size: 20, cover: null, status: true }, ...Array.from({ length: window.packs ?? 0 }, (_, i) => ({ id: String(1000 + i), title: "Набор " + i, size: 20, cover: null }))] : [{ id: "81", title: "Мои стикеры", size: 8, cover: 810 }, { id: "82", title: "Пёсели", size: 30, cover: 820 }]
             if (r.kind === "pack") return pack(Number(r.id) * 100, { 81: 8, 82: 30, 91: 12, 92: 20 }[r.id] ?? 20, r.id[0] === "9" || r.id.length > 2)
             if (r.kind === "set") return { id: "82", title: "Пёсели", stickers: pack(8200, 30), installed: !!window.installed, custom: false }
             if (r.kind === "cover") return (window.covers = (window.covers ?? []).concat(r.id)), Number(r.id) * 10
@@ -270,6 +385,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "favorites") return []
             if (r.kind === "known") return r.ids.map((id, i) => ({ file: 400 + i, emoji: "🙂", custom: id }))
             if (r.kind === "fetch") return true
+            if (r.kind === "keep") return (window.kept = r.keys), true
             if (r.kind === "line") return window.line
             if (r.kind === "counts") return [23, 4, 12, 31, 8, 2, 0]
             if (r.kind === "photos") return saved.shots.slice(0, 3).map((f, i) => ({ ...f, id: String(i), date: now - 864000 * i }))
@@ -283,7 +399,9 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
               return { total: 40, next: from ? "" : "20", items: r.query ? [] : Array.from({ length: 20 }, (_, i) => i + from).map((i) => ({ name: "Bear-" + i, title: "Мишка", number: 100 + i, stars: 90 + i, sticker: { file: 900 + i, emoji: "🎁" }, model: "Космос", backdrop: "Чёрный", symbol: "Звезда", paint: { center: paints[i % 4][0], edge: paints[i % 4][1], linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } })) }
             }
             if (r.kind === "worth") return { currency: "USD", value: 1250, average: true, first: 1.76e9, stars: 500, last: 1.78e9, price: 990 }
-            if (r.kind === "received") return { items: [{ sticker: { file: 700, emoji: "🎁" }, date: now, from: { id: 2, name: "Аня", avatar: 501 }, text: "С днём рождения", stars: 50, title: null, private: true, refunded: false, facts: { total: 1000, left: 3 }, paint: null }, { sticker: { file: 701, emoji: "🎁" }, date: now, from: null, text: "", stars: 0, title: "Котик #42", private: false, refunded: false,
+            // Only the owner gets the numbers of the gifts, and the hidden ones among them.
+            const kept = (n, hidden) => (r.id === 7 || window.owned ? { id: "g" + n, hidden } : { id: null, hidden: false })
+            if (r.kind === "received") return { items: [{ ...kept(1, true), pinned: false, sticker: { file: 700, emoji: "🎁" }, date: now, from: { id: 2, name: "Аня", avatar: 501 }, text: "С днём рождения", stars: 50, title: null, private: true, refunded: false, facts: { total: 40000, left: 3 }, paint: null }, { ...kept(2, false), pinned: true, sticker: { file: 701, emoji: "🎁" }, date: now, from: null, text: "", stars: 0, title: "Котик #42", private: false, refunded: false,
               facts: { owner: { id: 1, name: "Тест", avatar: 502 }, address: "", name: "Cat-42", issued: 7000, total: 10000, sale: 0, burned: false, first: { from: { id: 2, name: "Иван" }, to: { id: 1, name: "Тест" }, date: 1.765e9, text: "Держи" },
                 traits: [{ label: "Модель", name: "Космос", rare: "1,5%" }, { label: "Фон", name: "Сирень", rare: "2%" }, { label: "Узор", name: "Звезда", rare: "редкий" }] }, paint: { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } }], next: "", total: 2 }
             if (r.kind === "ledger") {
@@ -323,7 +441,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
             if (r.kind === "custom") return fixtures[window.art[r.id] ?? "good"]
             if (r.kind === "sessions")
               return [
-                { id: "1", current: true, app: "Поцанский Телеграм 0.3.0", device: "Desktop", system: "Windows 11", active: now, place: "Zurich" },
+                { id: "1", current: true, app: "Поцанграмм 0.3.0", device: "Desktop", system: "Windows 11", active: now, place: "Zurich" },
                 { id: "22", current: false, app: "Telegram iOS 11", device: "iPhone", system: "iOS 19", active: now - 90000, place: "Zurich" },
               ]
             if (r.kind === "profile") {
@@ -334,7 +452,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
           }
           if (cmd === "messaging") {
             const c = o.command
-            if (c.kind === "seen") return
+            if (c.kind === "seen" || c.kind === "warm") return
             window.calls.push(structuredClone(c))
             if (window.refuse) throw window.refuse
             const list = chats[c.chat]
@@ -366,9 +484,9 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
       }
       window.blank = saved.blank
     },
-    { messages, fixtures: { ...fixtures, ...saved.clips }, avatars: { 501: data("ava1.png"), 502: data("ava2.png"), ...saved.faces }, saved: { ...saved, blank: base, art: data("ava2.png"), mini: mini.photo1, shots: [exports.file("photo", "photo1.jpg", { width: 1280, height: 860 }), exports.file("photo", "photo2.jpg", { width: 900, height: 1200 }), exports.file("photo", "ava1.png", { width: 200, height: 200 })] } },
+    { messages, bound, fixtures: { ...fixtures, ...saved.clips }, avatars: { 501: data("ava1.png"), 502: data("ava2.png"), ...saved.faces }, saved: { ...saved, blank: base, art: data("ava2.png"), mini: mini.photo1, shots: [exports.file("photo", "photo1.jpg", { width: 1280, height: 860 }), exports.file("photo", "photo2.jpg", { width: 900, height: 1200 }), exports.file("photo", "ava1.png", { width: 200, height: 200 })] } },
   )
-  await page.goto("http://localhost/" + hash)
+  await page.goto("http://localhost/" + hash, { timeout: 12000 })
   return { browser, page, errors }
 }
 const base = { plain: true, caption: null, state: "sent", date: Math.floor(Date.now() / 1000) - 3600, sponsor: null, reply: 0, reactions: [], attachment: null, avatar: 0, sender: "Тест", emoji: "", premium: false, views: 0, shares: 0, call: null, gift: null, poll: null, out: true, edited: false, entities: [], from: 1, forward: "", album: "", service: false, deleted: 0 }

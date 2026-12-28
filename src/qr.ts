@@ -1,7 +1,7 @@
-// A small QR code: bytes, the medium level of repair, up to 84 letters (versions 1 to 5).
-const total = [0, 26, 44, 70, 100, 134]
-const repair = [0, 10, 16, 26, 18, 24]
-const parts = [0, 1, 1, 1, 2, 2]
+// A small QR code: bytes, the medium level of repair, up to 106 letters (versions 1 to 6).
+const total = [0, 26, 44, 70, 100, 134, 172]
+const repair = [0, 10, 16, 26, 18, 24, 16]
+const parts = [0, 1, 1, 1, 2, 2, 4]
 const exp = new Uint8Array(512)
 const log = new Uint8Array(256)
 for (let i = 0, x = 1; i < 255; i++) {
@@ -68,7 +68,7 @@ function penalty(m: boolean[][]) {
 }
 export function qr(text: string): boolean[][] {
   const bytes = [...new TextEncoder().encode(text)]
-  const version = [1, 2, 3, 4, 5].find(
+  const version = [1, 2, 3, 4, 5, 6].find(
     (v) => bytes.length + 2 <= total[v] - repair[v] * parts[v],
   )
   if (!version) throw Error("long")

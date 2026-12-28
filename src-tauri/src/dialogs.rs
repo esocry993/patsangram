@@ -226,12 +226,37 @@ impl Paint {
         Self::gift(&gift["backdrop"]["colors"], pattern)
     }
 }
+// The colours of a background and the angle of its gradient.
+pub fn fill(v: &Value) -> (Vec<String>, i64) {
+    match kind(v) {
+        "backgroundFillSolid" => (color(&v["color"]).into_iter().collect(), 0),
+        "backgroundFillGradient" => (
+            [&v["top_color"], &v["bottom_color"]]
+                .into_iter()
+                .filter_map(color)
+                .collect(),
+            num(&v["rotation_angle"]),
+        ),
+        "backgroundFillFreeformGradient" => (
+            list(&v["colors"])
+                .iter()
+                .take(4)
+                .filter_map(color)
+                .collect(),
+            0,
+        ),
+        _ => (vec![], 0),
+    }
+}
 // How a profile is painted: by the gift worn as a status, or by the chosen colour.
 #[derive(Clone, Default, PartialEq)]
 struct Look {
     worn: Option<Paint>,
     accent: Option<i64>,
     pattern: String,
+    // The colour of the name, of the replies and of the links, and the symbol on them.
+    name: i64,
+    sign: String,
 }
 impl Look {
     fn of(v: &Value) -> Self {
@@ -239,6 +264,8 @@ impl Look {
             worn: Self::worn(&v["emoji_status"]),
             accent: v["profile_accent_color_id"].as_i64().filter(|id| *id >= 0),
             pattern: emoji_id(&v["profile_background_custom_emoji_id"]),
+            name: num(&v["accent_color_id"]),
+            sign: emoji_id(&v["background_custom_emoji_id"]),
         }
     }
     fn worn(status: &Value) -> Option<Paint> {
@@ -246,6 +273,45 @@ impl Look {
         (kind(t) == "emojiStatusTypeUpgradedGift")
             .then(|| Paint::gift(&t["backdrop_colors"], &t["symbol_custom_emoji_id"]))?
     }
+}
+// A colour that Telegram offers for a name or for a profile.
+#[derive(Clone, Default)]
+struct Shade {
+    // One of the seven colours that every program has.
+    basic: i64,
+    // As it is shown among the others, on a dark ground and on a light one.
+    dark: Vec<String>,
+    light: Vec<String>,
+    // The profile itself, from top to bottom.
+    ground: Option<[String; 2]>,
+    // The level of boosts that a group and a channel need for it.
+    levels: [i64; 2],
+}
+// All known colours, and those that may be chosen, in the order of Telegram.
+#[derive(Default)]
+struct Shades {
+    known: HashMap<i64, Shade>,
+    offered: Vec<i64>,
+}
+impl Shades {
+    fn parse(v: &Value, shade: impl Fn(&Value) -> Shade) -> Self {
+        let colors = list(&v["colors"]).iter();
+        Self {
+            known: colors.map(|c| (num(&c["id"]), shade(c))).collect(),
+            offered: list(&v["available_accent_color_ids"])
+                .iter()
+                .map(num)
+                .collect(),
+        }
+    }
+}
+fn colors(v: &Value) -> Vec<String> {
+    list(v).iter().filter_map(color).take(3).collect()
+}
+// The colours of names in Telegram are red, orange, violet, green, cyan, blue and pink,
+// the interface keeps them in an order of its own.
+fn tone(basic: i64) -> usize {
+    [1, 4, 2, 3, 6, 0, 5][usize::try_from(basic).unwrap_or(5).min(6)]
 }
 // An upgraded gift worn as a status looks like its model.
 fn status_emoji(v: &Value) -> String {
@@ -381,6 +447,11 @@ pub struct Dialog {
     pub emoji: String,
     #[serde(skip)]
     look: Look,
+    // Only for channels: the colour of the name and the symbol on replies and links.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tone: Option<usize>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    sign: String,
     // The message whose keyboard is shown under the message line.
     #[serde(skip)]
     pub keys: i64,
@@ -402,6 +473,9 @@ pub struct Dialog {
     // What every member of a group may do.
     #[serde(skip)]
     pub permissions: Value,
+    // Which reactions may be put there.
+    #[serde(skip)]
+    reactions: Value,
     // Whether the history can be erased for oneself and for everyone.
     #[serde(skip)]
     pub erase: (bool, bool),
@@ -549,9 +623,12 @@ pub struct Dialogs {
     groups: HashMap<(bool, i64), Group>,
     // Default mute of private chats, groups and channels, and the backgrounds of chat themes.
     scopes: HashMap<&'static str, bool>,
-    themes: HashMap<String, Value>,
-    // Colours of profiles by their number, from top to bottom.
-    accents: HashMap<i64, [String; 2]>,
+    themes: Vec<(String, Value)>,
+    // All reactions that Telegram knows now.
+    faces: Value,
+    // Colours of names and of profiles.
+    names: Shades,
+    accents: Shades,
     online: HashMap<i64, i64>,
     pub loading: bool,
     pub end: bool,
@@ -705,6 +782,21 @@ impl Dialogs {
         self.fill(&mut d);
         Some(d)
     }
+    fn muted(&self, d: &Dialog) -> bool {
+        if d.notify["use_default_mute_for"] != false {
+            self.scopes.get(d.kind).copied().unwrap_or_default()
+        } else {
+            num(&d.notify["mute_for"]) > 0
+        }
+    }
+    // The number beside the account: what is new in the main list and is not muted.
+    pub fn waiting(&self) -> i64 {
+        self.items
+            .values()
+            .filter(|d| d.order > 0 && (d.unread > 0 || d.marked) && !self.muted(d))
+            .map(|d| d.unread.max(1))
+            .sum()
+    }
     fn group(&self, d: &Dialog) -> Option<&Group> {
         self.groups.get(&(d.id < -1_000_000_000_000, d.peer))
     }
@@ -722,11 +814,7 @@ impl Dialogs {
         } else if d.tick == "check" && d.last <= d.read {
             d.tick = "checks";
         }
-        if d.notify["use_default_mute_for"] != false {
-            d.muted = self.scopes.get(d.kind).copied().unwrap_or_default();
-        } else {
-            d.muted = num(&d.notify["mute_for"]) > 0;
-        }
+        d.muted = self.muted(d);
         if d.kind == "group" {
             d.by = match num(&d.from["user_id"]) {
                 0 => self.name(&d.from),
@@ -739,6 +827,10 @@ impl Dialogs {
                 d.member = g.member;
                 d.admin = g.admin;
                 d.verified = g.verified;
+            }
+            if d.kind == "channel" {
+                d.tone = Some(self.tone(d.look.name));
+                d.sign = d.look.sign.clone();
             }
         } else if let Some(u) = self.users.get(&d.peer).filter(|_| !d.saved) {
             d.online = u.presence.kind == "online";
@@ -767,6 +859,15 @@ impl Dialogs {
         let group = self.items.get(&id).and_then(|d| self.group(d));
         group.map(|g| g.rights.clone()).unwrap_or_default()
     }
+    // Appearance belongs to supergroups and channels, not their direct message inbox.
+    pub fn can_style(&self, id: i64) -> bool {
+        let rights = self.rights(id);
+        id < -1_000_000_000_000 && rights.info && !rights.direct
+    }
+    // Whether nothing may be copied from the chat.
+    pub fn secret(&self, id: i64) -> bool {
+        self.items.get(&id).is_some_and(|d| d.protected)
+    }
     // Whether the user may write to the chat.
     pub fn writable(&self, id: i64) -> bool {
         let Some(d) = self.items.get(&id) else {
@@ -783,10 +884,71 @@ impl Dialogs {
     // The background chosen in Telegram for this chat, or the one of its theme.
     pub fn background(&self, id: i64) -> Option<&Value> {
         let d = self.items.get(&id)?;
-        if !d.background["background"].is_null() {
+        let own = &d.background["background"];
+        // A channel may take the background of a theme, then only its name comes.
+        if kind(&own["type"]) == "backgroundTypeChatTheme" {
+            return self.theme(string(&own["type"]["theme_name"]));
+        }
+        if !own.is_null() {
             return Some(&d.background);
         }
-        self.themes.get(&d.theme)
+        self.theme(&d.theme)
+    }
+    pub fn theme(&self, name: &str) -> Option<&Value> {
+        self.themes.iter().find(|(n, _)| n == name).map(|(_, b)| b)
+    }
+    // The reactions of a chat: all, some or none, and those there are to choose from.
+    pub fn reactions(&self, d: &Dialog) -> Value {
+        let some = list(&d.reactions["reactions"]);
+        let part = |field: &str| -> Vec<&Value> {
+            some.iter()
+                .map(|r| &r[field])
+                .filter(|r| r.is_string())
+                .collect()
+        };
+        json!({"all":kind(&d.reactions) == "chatAvailableReactionsAll","emoji":part("emoji"),"custom":part("custom_emoji_id"),
+            "limit":num(&d.reactions["max_reaction_count"]).clamp(1, 11),"known":self.faces})
+    }
+    fn tone(&self, name: i64) -> usize {
+        tone(self.names.known.get(&name).map_or(name, |s| s.basic))
+    }
+    // How a channel or a group looks now, and what else its administrator may choose.
+    pub fn style(&self, id: i64, full: &Value) -> Option<Value> {
+        let d = self.items.get(&id)?;
+        let channel = d.kind == "channel";
+        let level = |s: &Shade| s.levels[usize::from(channel)];
+        let mut names: Vec<Value> = vec![];
+        if channel {
+            // Built-in shades have no entry in "colors", but the list of choices
+            // still determines their availability and position.
+            names.extend(self.names.offered.iter().filter_map(|n| {
+                if (0..=6).contains(n) {
+                    return Some(json!({"id":n,"tone":tone(*n),"dark":[],"light":[]}));
+                }
+                let s = self.names.known.get(n)?;
+                Some(json!({"id":n,"tone":tone(s.basic),"dark":s.dark,"light":s.light,"level":level(s)}))
+            }));
+        }
+        let profiles = self.accents.offered.iter().filter_map(|n| {
+            let s = self.accents.known.get(n)?;
+            Some(json!({"id":n,"dark":s.dark,"light":s.light,"ground":s.ground.as_ref()?,"level":level(s)}))
+        });
+        let themes = self.themes.iter().map(|(name, b)| {
+            let (colors, angle) = fill(&b["background"]["type"]["fill"]);
+            json!({"name":name,"colors":colors,"angle":angle})
+        });
+        let own = &d.background["background"];
+        let set = |v: &Value| emoji_id(v);
+        Some(
+            json!({"channel":channel,"group":d.peer,"title":d.title,"avatar":d.avatar,"emoji":d.emoji,"worn":d.look.worn,
+            "name":{"id":d.look.name,"sign":d.look.sign},
+            "profile":{"id":d.look.accent.unwrap_or(-1),"sign":d.look.pattern},
+            "names":names,"profiles":profiles.collect::<Vec<_>>(),"themes":themes.collect::<Vec<_>>(),
+            // The name of a theme, or a background of its own.
+            "wall":{"theme":string(&own["type"]["theme_name"]),"own":!own.is_null()},
+            "sets":full["can_set_sticker_set"] == true,
+            "stickers":set(&full["sticker_set_id"]),"symbols":set(&full["custom_emoji_sticker_set_id"])}),
+        )
     }
     pub fn name(&self, sender: &Value) -> String {
         if let Some(id) = sender["user_id"].as_i64() {
@@ -884,7 +1046,8 @@ impl Dialogs {
     }
     fn paint(&self, look: &Look) -> Option<Paint> {
         look.worn.clone().or_else(|| {
-            let [top, bottom] = self.accents.get(&look.accent?)?;
+            let shade = self.accents.known.get(&look.accent?)?;
+            let [top, bottom] = shade.ground.as_ref()?;
             Some(Paint {
                 center: top.clone(),
                 edge: bottom.clone(),
@@ -949,6 +1112,9 @@ impl Dialogs {
         let g = self.group(d).cloned().unwrap_or_default();
         Some(
             json!({"kind":d.kind,"id":id,"title":d.title,"emoji":d.emoji,"paint":self.paint(&d.look),"verified":g.verified,"member":g.member,"admin":g.admin,
+            // Only channels receive gifts, for a group Telegram has no list of them.
+            "gifts":if d.kind == "channel" { num(&full["gift_count"]) } else { 0 },
+            "manage":g.rights.info || g.rights.restrict || g.rights.invite,
             "username":g.username,"link":string(&full["invite_link"]["invite_link"]),
             "status":self.status(id),"avatar":d.avatar,"big":d.big,"me":false,
             "about":string(&full["description"]),"members":members}),
@@ -1045,17 +1211,36 @@ impl Dialogs {
                 self.users.insert(id, user);
                 return id == self.focus || id == self.me || shown && self.available(id);
             }
-            "updateProfileAccentColors" => {
-                self.accents = list(&v["colors"])
-                    .iter()
-                    .filter_map(|c| {
-                        let colors = list(&c["dark_theme_colors"]["background_colors"]);
-                        let top = color(colors.first()?)?;
-                        let bottom = colors.get(1).and_then(color).unwrap_or(top.clone());
-                        Some((num(&c["id"]), [top, bottom]))
-                    })
-                    .collect();
+            "updateActiveEmojiReactions" => {
+                self.faces = v["emojis"].clone();
                 return false;
+            }
+            "updateProfileAccentColors" => {
+                self.accents = Shades::parse(v, |c| {
+                    let ground = colors(&c["dark_theme_colors"]["background_colors"]);
+                    let top = ground.first();
+                    Shade {
+                        dark: colors(&c["dark_theme_colors"]["palette_colors"]),
+                        light: colors(&c["light_theme_colors"]["palette_colors"]),
+                        ground: top.map(|t| [t.clone(), ground.get(1).unwrap_or(t).clone()]),
+                        levels: [
+                            num(&c["min_supergroup_chat_boost_level"]),
+                            num(&c["min_channel_chat_boost_level"]),
+                        ],
+                        ..Default::default()
+                    }
+                });
+                return false;
+            }
+            "updateAccentColors" => {
+                self.names = Shades::parse(v, |c| Shade {
+                    basic: num(&c["built_in_accent_color_id"]),
+                    dark: colors(&c["dark_theme_colors"]),
+                    light: colors(&c["light_theme_colors"]),
+                    levels: [0, num(&c["min_channel_chat_boost_level"])],
+                    ..Default::default()
+                });
+                return true;
             }
             "updateUserFullInfo" => {
                 return self.known(num(&v["user_id"]), &v["user_full_info"]);
@@ -1169,6 +1354,7 @@ impl Dialogs {
                     notify: c["notification_settings"].clone(),
                     closed: c["permissions"]["can_send_basic_messages"] == false,
                     permissions: c["permissions"].clone(),
+                    reactions: c["available_reactions"].clone(),
                     erase: (
                         c["can_be_deleted_only_for_self"] == true,
                         c["can_be_deleted_for_all_users"] == true,
@@ -1223,6 +1409,10 @@ impl Dialogs {
             "updateChatPermissions" => {
                 d.permissions = v["permissions"].clone();
                 d.closed = v["permissions"]["can_send_basic_messages"] == false
+            }
+            "updateChatAvailableReactions" => {
+                d.reactions = v["available_reactions"].clone();
+                return false;
             }
             "updateChatBackground" => d.background = v["background"].clone(),
             "updateChatTheme" => d.theme = string(&v["theme"]["name"]).into(),
@@ -1314,6 +1504,74 @@ fn statuses_and_profiles() {
     d.update(&json!({"@type":"updateUser","user":{"id":6,"first_name":"B","type":{"@type":"userTypeBot"}}}));
     d.update(&json!({"@type":"updateUserStatus","user_id":6,"status":{"@type":"userStatusOffline","was_online":1}}));
     assert_eq!(d.users[&6].presence.kind, "bot");
+}
+
+#[test]
+fn a_channel_shows_its_own_colours_and_the_ones_to_choose() {
+    let mut d = Dialogs::default();
+    let id = -1_000_000_000_044i64;
+    d.update(&json!({"@type":"updateAccentColors","available_accent_color_ids":[5,9,8],"colors":[
+        {"id":8,"built_in_accent_color_id":3,"dark_theme_colors":[1,2],"light_theme_colors":[3],"min_channel_chat_boost_level":6},
+        {"id":9,"built_in_accent_color_id":0,"dark_theme_colors":[4],"light_theme_colors":[5],"min_channel_chat_boost_level":7}]}));
+    d.update(&json!({"@type":"updateProfileAccentColors","available_accent_color_ids":[2,1],"colors":[
+        {"id":1,"min_supergroup_chat_boost_level":4,"min_channel_chat_boost_level":5,
+            "dark_theme_colors":{"palette_colors":[16],"background_colors":[17]},"light_theme_colors":{"palette_colors":[18]}},
+        {"id":2,"min_supergroup_chat_boost_level":6,"min_channel_chat_boost_level":7,
+            "dark_theme_colors":{"palette_colors":[19,20],"background_colors":[21,22]},"light_theme_colors":{"palette_colors":[23]}}]}));
+    let theme = |name: &str, color: i64| {
+        json!({"name":name,"dark_settings":{"background":{"type":{"@type":"backgroundTypeFill",
+            "fill":{"@type":"backgroundFillGradient","top_color":color,"bottom_color":1,"rotation_angle":45}}}}})
+    };
+    d.update(
+        &json!({"@type":"updateEmojiChatThemes","chat_themes":[theme("🏠", 7),theme("🐥", 8)]}),
+    );
+    for channel in [true, false] {
+        d.update(&json!({"@type":"updateNewChat","chat":{"id":id,"title":"Канал","accent_color_id":8,"background_custom_emoji_id":"70",
+            "profile_accent_color_id":2,"profile_background_custom_emoji_id":"0","background":{"background":{"type":{"@type":"backgroundTypeChatTheme","theme_name":"🐥"}}},
+            "type":{"@type":"chatTypeSupergroup","supergroup_id":44,"is_channel":channel}}}));
+        let s = d
+            .style(id, &json!({"can_set_sticker_set":true,"sticker_set_id":"0","custom_emoji_sticker_set_id":"5"}))
+            .unwrap();
+        let ids = |v: &Value| list(v).iter().map(|x| num(&x["id"])).collect::<Vec<_>>();
+        assert_eq!(ids(&s["profiles"]), [2, 1]);
+        assert_eq!(s["profiles"][0]["ground"], json!(["#000015", "#000016"]));
+        assert_eq!(s["profiles"][1]["ground"], json!(["#000011", "#000011"]));
+        assert_eq!(s["profiles"][1]["level"], if channel { 5 } else { 4 });
+        assert_eq!(s["profile"], json!({"id":2,"sign":""}));
+        assert_eq!(s["wall"], json!({"theme":"🐥","own":true}));
+        assert_eq!(
+            s["themes"][0],
+            json!({"name":"🏠","colors":["#000007","#000001"],"angle":45})
+        );
+        assert_eq!((&s["stickers"], &s["symbols"]), (&json!(""), &json!("5")));
+        // The background of a theme is drawn although only its name has come.
+        assert_eq!(
+            d.background(id).unwrap()["background"]["type"]["fill"]["top_color"],
+            8
+        );
+        let row = json!(d.dialog(id).unwrap());
+        if channel {
+            assert_eq!(ids(&s["names"]), [5, 9, 8]);
+            assert_eq!(s["names"][1]["level"], 7);
+            // The eighth colour is a kind of green.
+            assert_eq!((&row["tone"], &row["sign"]), (&json!(3), &json!("70")));
+        } else {
+            assert!(list(&s["names"]).is_empty());
+            assert!(row["tone"].is_null() && row["sign"].is_null());
+        }
+        // Only a channel has a list of gifts.
+        let card = d.profile(id, &json!({"gift_count":12})).unwrap();
+        assert_eq!(card["gifts"], if channel { 12 } else { 0 });
+        assert_eq!(card["manage"], false);
+    }
+    d.update(&json!({"@type":"updateChatAccentColors","chat_id":id,"accent_color_id":5,"background_custom_emoji_id":"0","profile_accent_color_id":-1}));
+    let s = d.style(id, &Value::Null).unwrap();
+    assert_eq!(
+        (&s["name"]["id"], &s["profile"]["id"]),
+        (&json!(5), &json!(-1))
+    );
+    d.update(&json!({"@type":"updateChatBackground","chat_id":id,"background":null}));
+    assert!(d.background(id).is_none());
 }
 
 #[test]

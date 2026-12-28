@@ -1,3 +1,4 @@
+import { onLeave } from "./ipc"
 import { RatingSheet, Shield, type Rating } from "./Rating"
 import {
   useEffect,
@@ -55,6 +56,8 @@ export type Card = Person & {
   video?: boolean
   blocked?: boolean
   gifts?: number
+  // Whether the user may change something in this group or channel.
+  manage?: boolean
   note?: string
   link?: string
   member?: boolean
@@ -98,6 +101,10 @@ export type Photo = Attachment & {
 // What was shown before is shown at once, and then replaced with the fresh answer.
 const cards = new Map<number, Card>()
 const totals = new Map<number, number[]>()
+onLeave(() => {
+  cards.clear()
+  totals.clear()
+})
 export const known = (id: number) => cards.get(id)
 export const profile = (id: number) =>
   inspect<Card>({ kind: "profile", id }).then((card) => {
@@ -339,7 +346,7 @@ const names: [Kind, string][] = [
   ["links", "link"],
   ["voice", "mic"],
   ["music", "music"],
-  ["gifs", "play"],
+  ["gifs", "gif"],
 ]
 const titles: Record<Place, string> = {
   main: "",
@@ -366,6 +373,7 @@ export function Profile({
   contact,
   gift,
   wall,
+  manage,
   search,
   archive,
   jump,
@@ -385,6 +393,7 @@ export function Profile({
   contact: () => void
   gift: (title: string) => void
   wall: () => void
+  manage: (kind: string, title: string) => void
   search?: () => void
   archive?: () => void
   jump: (chat: number, message: number) => void
@@ -558,6 +567,14 @@ export function Profile({
             run: contact,
           },
         person && { icon: "photo", label: "Обои чата", run: wall },
+        !!card.manage && {
+          icon: "gear",
+          label:
+            card.kind === "channel"
+              ? "Управление каналом"
+              : "Управление группой",
+          run: () => manage(card.kind, card.title),
+        },
         archive && {
           icon: "trash",
           label: "Удалённые сообщения",
@@ -643,6 +660,7 @@ export function Profile({
             name={card.title}
             avatar={card.avatar}
             person={open}
+            report={report}
           />
         ) : place !== "main" ? (
           <Shared
@@ -744,7 +762,7 @@ export function Profile({
               !!card.gifts ||
               stored > 0) && (
               <div className="part">
-                {!!card.gifts && card.kind === "user" && (
+                {!!card.gifts && (
                   <button className="row" onClick={() => enter("gifts")}>
                     <Icon name="gift" size={24} />
                     <span>Подарки</span>

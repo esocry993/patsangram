@@ -3,6 +3,7 @@ import "./style.css"
 import "./chat.css"
 import "./parts.css"
 import "./glass.css"
+import "./login.css"
 import { App } from "./App"
 import { Frame } from "./Frame"
 import { Popups } from "./Popups"
@@ -12,7 +13,7 @@ import { start } from "./settings"
 
 start()
 native()
-const view = location.hash.match(/^#view=([0-9a-f]{32})$/)
+const view = location.hash.match(/^#view=([0-9a-f]{32})&account=\d+$/)
 // The window of the notifications, see alerts.rs.
 const popups = location.hash === "#popups"
 // The photo window is half transparent, see desktop.rs.

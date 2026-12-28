@@ -1,6 +1,6 @@
 import type { Paint } from "./Backdrop"
 import type { Entity } from "./format"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useEffect, useState } from "react"
 import { group, type Row } from "./rows"
 import type { Presence } from "./when"
@@ -23,6 +23,9 @@ export interface Dialog {
   avatar: number
   id: number
   title: string
+  // Only of channels: the colour of the name and the symbol on replies and links.
+  tone?: number
+  sign?: string
   date: number
   preview: string
   // Who has written it, only in groups.
@@ -121,6 +124,8 @@ export interface Message {
   sponsor: string | null
   from: number
   forward: string
+  // Where it was written. Nothing for a person who hides behind a name.
+  origin?: { chat: number; id: number } | { user: number }
   album: string
   service: boolean
   deleted: number
@@ -319,6 +324,8 @@ type Command =
       kind: "wall"
       chat: number
       image: string | null
+      // The background of a theme instead of a picture, only in channels and big groups.
+      theme?: string
       blur: boolean
       dim: number
       both: boolean
@@ -343,6 +350,8 @@ type Command =
   | { kind: "cancel"; key: string }
   | { kind: "pack"; id: string; on: boolean }
   | { kind: "favorite"; file: number; on: boolean }
+  | { kind: "gif"; chat: number; key: string; answer?: number }
+  | { kind: "saveGif"; key: string; on: boolean }
   | { kind: "more" | "back" | "stowed" }
   // One of the methods listed in manage.rs.
   | { kind: "set"; name: string; args: object }
@@ -358,10 +367,11 @@ type Command =
       keep: boolean
     }
   | { kind: "poll"; chat: number; poll: NewPoll }
-  | { kind: "visit"; chat: number }
+  // Also a chat that is not in the list, at one of its messages.
+  | { kind: "visit"; chat: number; id?: number }
   | { kind: "chat"; user: number }
   | { kind: "terminate"; session: string }
-  | { kind: "open" | "older" | "newer"; chat: number }
+  | { kind: "open" | "older" | "newer" | "warm"; chat: number }
   | {
       kind: "send"
       entities: Entity[]
@@ -428,6 +438,7 @@ export const set = (name: string, args: object) =>
 const reasons: Record<string, string> = {
   limit: "Telegram просит подождать. Попробуйте позже.",
   premium: "Для этого нужен Telegram Premium.",
+  boosts: "Не хватает бустов: нужен уровень выше.",
   privacy: "Не разрешено настройками приватности этого человека.",
   occupied: "Это имя уже занято.",
   name: "Такое имя не подходит.",
@@ -435,6 +446,7 @@ const reasons: Record<string, string> = {
   sold: "Этот подарок уже раскупили.",
   price: "Цена выросла, подарок не куплен. Список обновлён.",
   invalid: "Действие сейчас недоступно.",
+  closed: "Этот канал закрыт, его видят только участники.",
   requested: "Заявка отправлена. Администраторы её рассмотрят.",
 }
 export const explain = (e: unknown) =>
@@ -500,25 +512,30 @@ export function merge(old: View | null, next: Inbox): View {
 export function useInbox() {
   const [data, setData] = useState<View | null>(null)
   const [error, setError] = useState("")
+  const [ticket, setTicket] = useState<number>()
+  const disconnected = () =>
+    setError("Связь с приложением прервана. Перезапустите программу.")
   useEffect(() => {
-    let live = true
-    async function observe() {
-      let after: number | null = null
-      while (live) {
-        const next: Inbox = await invoke("inbox", { after })
-        if (!live) return
-        after = next.revision
-        setData((old) => merge(old, next))
-      }
+    const reader = invoke<number>("watch", { peek: false })
+    reader.then(setTicket).catch(disconnected)
+    return () => {
+      void reader.then((ticket) => invoke("unveil", { ticket })).catch(() => {})
     }
-    observe().catch(() => {
-      if (live)
-        setError("Связь с приложением прервана. Перезапустите программу.")
-    })
+  }, [])
+  // Poll after the previous snapshot is on screen. This also acknowledges when
+  // the last protected chat has been replaced.
+  useEffect(() => {
+    if (ticket === undefined) return
+    let live = true
+    invoke<Inbox>("inbox", { after: data?.revision ?? null, ticket })
+      .then((next) => {
+        if (live) setData((old) => merge(old, next))
+      })
+      .catch(() => live && disconnected())
     return () => {
       live = false
     }
-  }, [])
+  }, [ticket, data?.revision])
   function act(action: Command) {
     setError("")
     command(action).catch(() =>
@@ -567,8 +584,10 @@ export function useReadReceipts(chat: number) {
     )
     const root = document.getElementById("timeline")!
     function visit(node: Node, add: boolean) {
-      if (!(node instanceof HTMLElement)) return
+      // The chat before may lie over this one for a moment: its messages are not seen here.
+      if (!(node instanceof HTMLElement) || node.closest(".cover")) return
       const handle = (el: HTMLElement) => {
+        if (el.closest(".cover")) return
         if (add) observer.observe(el)
         else {
           observer.unobserve(el)

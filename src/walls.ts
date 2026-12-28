@@ -1,4 +1,5 @@
 import drawing from "./assets/doodles.svg?raw"
+import { account } from "./ipc"
 import { source } from "./Media"
 import type { Settings } from "./settings"
 
@@ -61,7 +62,7 @@ export const doodle = (s: Pick<Settings, "wallpaper" | "theme">) =>
 export function wallpaper(s: Pick<Settings, "wallpaper" | "theme">) {
   // A picture of the user is kept in the profile, the number only refreshes it.
   if (s.wallpaper.startsWith("own:"))
-    return `center / cover url("${source("wallpaper")}?${s.wallpaper.slice(4)}")`
+    return `center / cover url("${source("wallpaper" + (account() ? "-" + account() : ""))}?${s.wallpaper.slice(4)}")`
   // By itself the wallpaper follows the theme.
   const own = s.wallpaper in walls ? s.wallpaper : "auto"
   return walls[own === "auto" && s.theme === "light" ? "meadow" : own].css

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { onLeave } from "./ipc"
 import { endOf, nameOf } from "./format"
 import type { Message, Quote } from "./inbox"
 import { quietly } from "./native"
@@ -8,6 +9,10 @@ type Post = Quoted & { id: number }
 // Answered messages that are not loaded. They are asked for together, a screen at a time.
 const found = new Map<string, Quoted | null>()
 const wanted = new Map<number, Map<number, (() => void)[]>>()
+onLeave(() => {
+  found.clear()
+  wanted.clear()
+})
 function ask(chat: number, id: number, done: () => void) {
   if (!wanted.size)
     setTimeout(() => {

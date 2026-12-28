@@ -5,7 +5,7 @@ import type { Album } from "./Stories"
 import { showGallery } from "./gallery"
 import { Icon } from "./icons"
 import { command, explain, set } from "./inbox"
-import { saveAs, source, type Attachment } from "./Media"
+import { saveAs, soundOf, source, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { copyImage, quietly } from "./native"
 import type { Point } from "./Picker"
@@ -277,7 +277,21 @@ export function Shared({
                   </button>
                 ) : (
                   <div key={m.id} className="line voice-line" {...context(m)}>
-                    <Sound item={m} music={kind === "music"} />
+                    {kind === "music" ? (
+                      <Track
+                        sound={soundOf(m.file!, id, m)}
+                        queue={() => shown.map((m) => soundOf(m.file!, id, m))}
+                        bytes={m.file!.size}
+                        stop={() => halt(m.file!.key)}
+                      />
+                    ) : (
+                      <Voice
+                        sound={soundOf(m.file!, id, m)}
+                        waveform={m.file!.waveform}
+                        heard={m.file!.heard !== false}
+                        stop={() => halt(m.file!.key)}
+                      />
+                    )}
                     <small>
                       {kind === "music"
                         ? ""
@@ -412,39 +426,6 @@ export function Shared({
         />
       )}
     </div>
-  )
-}
-
-function Sound({ item, music }: { item: Item; music: boolean }) {
-  const a = item.file!
-  const [ready, setReady] = useState(a.ready)
-  const [busy, setBusy] = useState(false)
-  const about = {
-    id: a.key,
-    src: source(a.key),
-    duration: a.duration,
-    busy: busy ? 30 : undefined,
-    start: ready
-      ? undefined
-      : () => {
-          setBusy(true)
-          fetchFile(a.key)
-            .then(() => setReady(true))
-            .catch(() => {})
-            .finally(() => setBusy(false))
-        },
-    stop: () => halt(a.key),
-  }
-  return music ? (
-    <Track
-      {...about}
-      name={a.name}
-      song={a.song}
-      mini={a.mini}
-      bytes={a.size}
-    />
-  ) : (
-    <Voice {...about} waveform={a.waveform} />
   )
 }
 

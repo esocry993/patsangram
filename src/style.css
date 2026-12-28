@@ -16,6 +16,19 @@
   src: url("@emoji");
   font-display: swap;
 }
+/* Dela Gothic One, as thick as the ink of the lad on the icon. Only for the largest words. */
+@font-face {
+  font-family: "Dela";
+  src: url("./assets/dela/cyrillic.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: "Dela";
+  src: url("./assets/dela/latin.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2122, U+2212;
+}
 /* Inter, the nearest free relative of the font of macOS. A part of it is read from the disk
    only when its letters are met. */
 @font-face {
@@ -129,6 +142,19 @@
     0 0 0 0.5px rgb(255 255 255 / 11%), 0 18px 60px rgb(0 0 0 / 48%),
     0 2px 10px rgb(0 0 0 / 22%);
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Movement as in macOS: a calm start of a window and a long soft stop. Closing starts
+     gently too and is a little shorter, never a jerk. Only opacity and transform move. */
+  --soft: cubic-bezier(0.32, 0.72, 0, 1);
+  --leave: cubic-bezier(0.32, 0, 0.24, 1);
+  --quick: 0.18s;
+  --fade: 0.22s;
+  --swap: 0.2s;
+  --menu-in: 0.22s;
+  --menu-out: 0.16s;
+  --box: 0.3s;
+  --box-out: 0.2s;
+  --page: 0.32s;
+  --photo: 0.28s;
   font-family:
     "Rustgram Emoji", "Inter", "Segoe UI", sans-serif, "Rustgram Keycaps";
   letter-spacing: -0.006em;
@@ -259,50 +285,4 @@ button:disabled {
 }
 :root[data-still] .splash img {
   animation: none !important;
-}
-/* Sign-in */
-.login {
-  background: radial-gradient(ellipse at top, #1d3750, transparent 70%);
-  overflow: auto;
-  height: calc(100dvh - var(--bar));
-}
-.login section {
-  background: var(--side);
-  border-radius: 20px;
-  padding: clamp(22px, 5vw, 38px);
-}
-.login p,
-.login footer,
-.login small {
-  color: var(--dim);
-}
-.login [role="alert"] {
-  color: var(--danger);
-}
-.eyebrow {
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-}
-.login label {
-  font-size: 14px;
-  font-weight: 500;
-}
-.login input,
-.login button {
-  width: 100%;
-  padding: 13px 16px;
-  border-radius: 12px;
-  font-size: 16px;
-}
-.login input {
-  display: block;
-  margin-top: 8px;
-  background: var(--field);
-}
-.login button {
-  background: var(--button);
-  color: #fff;
-  font-weight: 600;
 }

@@ -1,4 +1,4 @@
-use crate::{dialogs::*, dispatcher::Service, messages::Command, session::dpapi};
+use crate::{accounts::Mine, dialogs::*, messages::Command, session::dpapi};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
@@ -281,7 +281,7 @@ impl Archive {
         };
         match kind(v) {
             "updateNewMessage" | "updateMessageSendSucceeded" => record(&v["message"]),
-            "messages" if v["@extra"]["page"].is_number() => {
+            "messages" if v["@extra"]["page"].is_number() || v["@extra"]["warm"].is_number() => {
                 for m in list(&v["messages"]) {
                     record(m)
                 }
@@ -923,10 +923,7 @@ fn entries(rows: Vec<sqlx::sqlite::SqliteRow>) -> DbResult<Vec<Entry>> {
         .collect()
 }
 #[tauri::command]
-pub async fn archive(
-    service: tauri::State<'_, Service>,
-    request: Request,
-) -> Result<Page, &'static str> {
+pub async fn archive(service: Mine, request: Request) -> Result<Page, &'static str> {
     let (answer, result) = oneshot::channel();
     let (tx, rx) = oneshot::channel();
     service

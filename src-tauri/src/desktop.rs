@@ -1,3 +1,7 @@
+use crate::{
+    accounts::{Hub, Mine, Service},
+    guard,
+};
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -10,11 +14,22 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
         .first()
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
-    WebviewWindowBuilder::from_config(app, &config)?
+    let window = WebviewWindowBuilder::from_config(app, &config)?
         .title(NAME)
         .enable_clipboard_access()
         .build()?;
+    dress(&window);
     Ok(())
+}
+
+fn dress(window: &WebviewWindow) {
+    #[cfg(windows)]
+    crate::icon::dress(
+        &window.as_ref().window(),
+        window.scale_factor().unwrap_or(1.0),
+    );
+    #[cfg(not(windows))]
+    let _ = window;
 }
 
 // "Rustgram.exe --exit" ends the program that is running, as its own menu would.
@@ -107,12 +122,18 @@ fn wide(s: &str) -> Vec<u16> {
 }
 // Shows a photo or a video of the open chat in its own window.
 #[tauri::command]
-pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Result<(), ()> {
+pub async fn viewer(
+    app: AppHandle,
+    service: Mine,
+    key: String,
+    full: bool,
+    secret: bool,
+) -> Result<(), ()> {
     if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(());
     }
     if let Some(w) = app.get_webview_window("viewer") {
-        let _ = w.set_content_protected(secret);
+        guard::picture(&w, &key, secret)?;
         let _ = undock(&w);
         w.eval(format!(
             "window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
@@ -125,7 +146,8 @@ pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Re
     let window = WebviewWindowBuilder::new(
         &app,
         "viewer",
-        WebviewUrl::App(format!("index.html#view={key}").into()),
+        // The window asks for more of the same account, whichever is shown in the main one.
+        WebviewUrl::App(format!("index.html#view={key}&account={}", service.slot).into()),
     )
     // Only the taskbar shows it: the window has no frame, everything is drawn by the page.
     .title(NAME)
@@ -159,8 +181,11 @@ pub async fn viewer(app: AppHandle, key: String, full: bool, secret: bool) -> Re
     // What its author does not let others save is not seen on screenshots either.
     .content_protected(secret)
     .build()
-    .map(|_| ())
     .map_err(|_| ())
+    .and_then(|w| {
+        dress(&w);
+        guard::picture(&w, &key, secret)
+    })
 }
 // Returns whether the window takes the whole screen now.
 #[tauri::command]
@@ -277,7 +302,7 @@ pub async fn summon(app: AppHandle) -> Result<(), ()> {
     w.set_focus().map_err(|_| ())
 }
 
-// "Поцанграм", or the name in local/name.txt, see build.rs.
+// "Поцанграмм", or the name in local/name.txt, see build.rs.
 pub const NAME: &str = env!("APP_NAME");
 
 pub fn show(app: &AppHandle) {
@@ -315,8 +340,12 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
                 show(tray.app_handle())
             }
         });
-    if let Some(image) = app.default_window_icon() {
-        icon = icon.icon(image.clone());
+    #[cfg(windows)]
+    let sharp = crate::icon::tray(app);
+    #[cfg(not(windows))]
+    let sharp = None;
+    if let Some(image) = sharp.or_else(|| app.default_window_icon().cloned()) {
+        icon = icon.icon(image);
     }
     icon.build(app).map(|_| ())
 }
@@ -350,8 +379,8 @@ pub fn thrift(window: &tauri::Window, event: &tauri::WindowEvent) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         let calling = main
-            .try_state::<crate::dispatcher::Service>()
-            .is_none_or(|s| s.inbox.borrow().calling());
+            .try_state::<Hub>()
+            .is_none_or(|h| h.all().iter().any(|s| s.inbox.borrow().calling()));
         if TURN.load(Ordering::Relaxed) == turn
             && !calling
             && unseen(&main)
@@ -385,15 +414,13 @@ fn memory(window: &WebviewWindow, low: bool) {
 #[cfg(not(windows))]
 fn memory(_: &WebviewWindow, _: bool) {}
 
-fn wallpaper_file(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_local_data_dir().ok()?.join("wallpaper"))
-}
-pub fn wallpaper_path(app: &AppHandle) -> Option<PathBuf> {
-    wallpaper_file(app).filter(|p| p.is_file())
+pub fn wallpaper_path(account: &Service) -> Option<PathBuf> {
+    Some(account.dir.join("wallpaper")).filter(|p| p.is_file())
 }
 // The picture is copied to the profile, Telegram never receives it.
 #[tauri::command]
-pub async fn wallpaper(app: AppHandle) -> Result<bool, ()> {
+pub async fn wallpaper(service: Mine) -> Result<bool, ()> {
+    let target = service.dir.join("wallpaper");
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Картинка", &["jpg", "jpeg", "png", "webp"])
@@ -401,7 +428,6 @@ pub async fn wallpaper(app: AppHandle) -> Result<bool, ()> {
         else {
             return Ok(false);
         };
-        let target = wallpaper_file(&app).ok_or(())?;
         copy_picture(&path, &target)?;
         Ok(true)
     })

@@ -8,7 +8,9 @@ import {
   type RefObject,
 } from "react"
 import { Virtuoso } from "react-virtuoso"
-import type { Dialog, View } from "./inbox"
+import { useAccounts } from "./roster"
+import { account, onLeave } from "./ipc"
+import { command, type Dialog, type View } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { more as moreOf, Tabs } from "./Folders"
@@ -22,6 +24,7 @@ import { change, clean, settings } from "./settings"
 
 // Tiny pictures come with the messages, so they are at hand at once.
 const shots = new Map<string, string>()
+onLeave(() => shots.clear())
 export function Shot({ chat }: { chat: { id: number; thumb: number } }) {
   const key = chat.id + "/" + chat.thumb
   const [, seen] = useState("")
@@ -70,6 +73,7 @@ type Calls = {
   open: (id: number) => void
   menu: (id: number, at: Point) => void
   peek: (id: number) => void
+  warm: (id: number) => void
 }
 // The height of a row in chat.css.
 const ROW = 72
@@ -120,6 +124,7 @@ const DialogRow = memo(function DialogRow({
       onPointerDown={(e) => {
         used.current = false
         if (e.button !== 0) return
+        if (!selected) calls.warm(chat.id)
         setHeld(true)
         hold.current = {
           x: e.clientX,
@@ -139,8 +144,11 @@ const DialogRow = memo(function DialogRow({
       onPointerUp={release}
       onPointerCancel={release}
       onPointerEnter={() => {
-        if (chat.emoji)
-          rest.current = window.setTimeout(() => setHover(true), REST)
+        // A chat under a resting pointer is likely to be opened: its end is read beforehand.
+        rest.current = window.setTimeout(() => {
+          if (!selected) calls.warm(chat.id)
+          if (chat.emoji) setHover(true)
+        }, REST)
       }}
       onPointerLeave={() => {
         clearTimeout(rest.current)
@@ -323,6 +331,7 @@ export function Sidebar({
   network,
   open,
   menu,
+  opened,
   story,
   context,
   peek,
@@ -337,6 +346,8 @@ export function Sidebar({
   network: string
   open: (id: number) => void
   menu: () => void
+  // The menu hangs under its button now.
+  opened: boolean
   story: () => void
   // The folder is that of the list where the chat was pressed.
   context: (chat: number, at: Point, folder: number) => void
@@ -377,6 +388,10 @@ export function Sidebar({
     [all, put, text, inside, chats],
   )
   const found = useFound(text, list)
+  // Something new has come to an account that is not shown.
+  const elsewhere = useAccounts().list.some(
+    (a) => a.unread > 0 && a.slot !== account(),
+  )
   // The rows get functions that never change, the newest ones stand behind them.
   const now = useRef({ open, menu: context, peek, tab })
   now.current = { open, menu: context, peek, tab }
@@ -385,6 +400,7 @@ export function Sidebar({
       open: (id) => now.current.open(id),
       menu: (id, at) => now.current.menu(id, at, now.current.tab),
       peek: (id) => now.current.peek(id),
+      warm: (id) => void command({ kind: "warm", chat: id }).catch(() => {}),
     }),
     [],
   )
@@ -435,8 +451,16 @@ export function Sidebar({
   return (
     <aside ref={side} style={{ width }}>
       <header>
-        <button className="flat" aria-label="Меню" onClick={menu}>
+        <button
+          className="flat"
+          aria-label="Меню"
+          aria-expanded={opened}
+          onClick={menu}
+        >
           <Icon name="menu" size={24} />
+          {elsewhere && (
+            <i className="dot" aria-label="Новое в другом аккаунте" />
+          )}
         </button>
         <span className="seeker">
           <input

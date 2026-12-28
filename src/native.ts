@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, onLeave } from "./ipc"
 
 // Many small requests at once would overflow the queue of the native side.
 const waiting: (() => void)[] = []
@@ -13,6 +13,10 @@ export async function limited<T>(run: () => Promise<T>): Promise<T> {
     waiting.shift()?.()
   }
 }
+onLeave(() => {
+  running = 0
+  waiting.length = 0
+})
 export const inspect = <T>(request: object) => invoke<T>("inspect", { request })
 export const quietly = <T>(request: object) =>
   limited(() => inspect<T>(request))

@@ -1,6 +1,6 @@
 use crate::{
+    accounts::{Mine, Service},
     dialogs::{kind, num, string},
-    dispatcher::Service,
     messages::Command,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -120,6 +120,23 @@ impl Upload {
     pub fn of_file(path: &str) -> Self {
         Self::prepare(path.into(), Format::File).unwrap()
     }
+    // Keep the checked file open: the path can be replaced before the worker reads it.
+    pub fn photo(&self) -> Option<StagedPhoto> {
+        if !matches!(self.info.format, Format::Photo) {
+            return None;
+        }
+        let file = fs::File::open(&self.path).ok()?;
+        let meta = file.metadata().ok()?;
+        if !meta.is_file() || meta.len() != self.info.size || meta.modified().ok()? != self.modified
+        {
+            return None;
+        }
+        Some(StagedPhoto {
+            file,
+            size: self.info.size,
+            modified: self.modified,
+        })
+    }
     // Raw: a photo or a video as a file, without compression.
     pub fn content(&self, raw: bool) -> Option<Value> {
         let meta = fs::metadata(&self.path).ok()?;
@@ -148,7 +165,7 @@ async fn enqueue(service: &Service, cmd: Command) -> Result<(), &'static str> {
 }
 #[tauri::command]
 pub async fn choose_file(
-    service: tauri::State<'_, Service>,
+    service: Mine,
     chat: i64,
     format: Format,
 ) -> Result<Vec<Selection>, &'static str> {
@@ -193,10 +210,36 @@ pub async fn choose_file(
     Ok(all)
 }
 
+// A chosen photo in its full size, to draw on it before it is sent. The window has only a
+// small copy, and knows nothing about the path.
+#[tauri::command]
+pub async fn staged_photo(
+    service: Mine,
+    chat: i64,
+    token: String,
+) -> Result<Option<String>, &'static str> {
+    let (answer, rx) = oneshot::channel();
+    enqueue(
+        &service,
+        Command::Staged {
+            chat,
+            token,
+            answer,
+        },
+    )
+    .await?;
+    let Some(photo) = rx.await.map_err(|_| "closed")? else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || photo.read())
+        .await
+        .map_err(|_| "file")
+}
+
 // A file from the clipboard or dropped on the window.
 #[tauri::command]
 pub async fn paste_file(
-    service: tauri::State<'_, Service>,
+    service: Mine,
     chat: i64,
     name: String,
     data: String,
@@ -253,6 +296,28 @@ pub fn round(path: &Path, length: u32) -> bool {
 }
 
 pub type AvatarReply = oneshot::Sender<Option<String>>;
+pub type PhotoReply = oneshot::Sender<Option<StagedPhoto>>;
+pub struct StagedPhoto {
+    file: fs::File,
+    size: u64,
+    modified: std::time::SystemTime,
+}
+impl StagedPhoto {
+    fn read(mut self) -> Option<String> {
+        use std::io::Read;
+        let mut bytes = Vec::with_capacity(self.size as usize);
+        (&mut self.file)
+            .take(self.size + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() as u64 != self.size
+            || self.file.metadata().ok()?.modified().ok()? != self.modified
+        {
+            return None;
+        }
+        image_bytes(&bytes)
+    }
+}
 #[derive(Default)]
 pub struct Media {
     recent: std::collections::VecDeque<(i64, SelectedFile)>,
@@ -333,10 +398,10 @@ pub(crate) fn image(path: &Path, root: &Path) -> Option<String> {
     }
     image_data(p)
 }
-pub fn sticker_image(path: &Path, root: &Path) -> Option<String> {
+pub fn sticker_image(path: &Path, dir: &Path, base: &Path) -> Option<String> {
     let p = path.canonicalize().ok()?;
-    let root = root.canonicalize().ok()?;
-    let saved = p.starts_with(root.join("saved"));
+    let root = dir.canonicalize().ok()?;
+    let saved = p.starts_with(base.canonicalize().ok()?.join("saved"));
     if !(saved
         || ["td", "files"].iter().any(|base| {
             [
@@ -365,7 +430,9 @@ pub fn sticker_image(path: &Path, root: &Path) -> Option<String> {
     image_data(p)
 }
 fn image_data(p: PathBuf) -> Option<String> {
-    let bytes = fs::read(p).ok()?;
+    image_bytes(&fs::read(p).ok()?)
+}
+fn image_bytes(bytes: &[u8]) -> Option<String> {
     let mime = if bytes.starts_with(&[255, 216, 255]) {
         "jpeg"
     } else if bytes.starts_with(b"\x89PNG") {
@@ -381,19 +448,14 @@ fn image_data(p: PathBuf) -> Option<String> {
     ))
 }
 #[tauri::command]
-pub async fn avatar(
-    app: tauri::AppHandle,
-    service: tauri::State<'_, Service>,
-    id: i64,
-) -> Result<Option<String>, &'static str> {
-    use tauri::Manager;
+pub async fn avatar(service: Mine, id: i64) -> Result<Option<String>, &'static str> {
     let (answer, rx) = oneshot::channel();
     enqueue(&service, Command::Avatar { id, answer }).await?;
     let Some(path) = rx.await.map_err(|_| "closed")? else {
         return Ok(None);
     };
-    let root = app.path().app_local_data_dir().map_err(|_| "file")?;
-    tauri::async_runtime::spawn_blocking(move || image(Path::new(&path), &root))
+    let dir = service.dir.clone();
+    tauri::async_runtime::spawn_blocking(move || image(Path::new(&path), &dir))
         .await
         .map_err(|_| "file")
 }
@@ -409,8 +471,18 @@ fn photo_and_video_metadata() {
     assert_eq!(photo.media["photo"]["width"], 1);
     assert_eq!(photo.media["photo"]["photo"]["@type"], "inputFileLocal");
     assert!(image(&png, &path).is_none());
+    let opened = photo.photo().unwrap();
+    let moved = path.join("moved.png");
+    fs::rename(&png, &moved).unwrap();
+    fs::write(&png, b"\x89PNGother").unwrap();
+    assert_eq!(opened.read(), image_data(moved.clone()));
+    fs::remove_file(moved).unwrap();
+    assert!(photo.photo().is_none());
+    let file = Upload::prepare(png.clone(), Format::File).unwrap();
+    assert!(file.photo().is_none());
     fs::write(&png, b"changed").unwrap();
     assert!(photo.content(false).is_none());
+    assert!(photo.photo().is_none());
     let video = path.join("sample.mp4");
     {
         let cfg = mp4::Mp4Config {
@@ -437,6 +509,56 @@ fn photo_and_video_metadata() {
     fs::remove_file(video).unwrap();
     fs::remove_dir(path).unwrap();
 }
+#[test]
+fn staged_photo_requires_the_draft_and_its_open_chat() {
+    let mut model = crate::messages::Model::default();
+    model.event(
+        &json!({"@type":"updateNewChat","chat":{"id":1,"title":"Test",
+        "type":{"@type":"chatTypePrivate","user_id":1},"has_protected_content":false,
+        "positions":[{"list":{"@type":"chatListMain"},"order":"5"}]}}),
+        |_| {},
+    );
+    let run = |model: &mut crate::messages::Model, cmd| {
+        model.command((cmd, oneshot::channel().0), |_| {});
+    };
+    let staged = |model: &mut crate::messages::Model, chat, token: &str| {
+        let (answer, mut rx) = oneshot::channel();
+        run(
+            model,
+            Command::Staged {
+                chat,
+                token: token.into(),
+                answer,
+            },
+        );
+        rx.try_recv().unwrap()
+    };
+    run(&mut model, Command::Open { chat: 1 });
+    let photo = pasted("test.png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=").unwrap();
+    let token = photo.info.token.clone();
+    run(
+        &mut model,
+        Command::Stage {
+            chat: 1,
+            upload: photo,
+        },
+    );
+    assert!(staged(&mut model, 1, &token).unwrap().read().is_some());
+    assert!(staged(&mut model, 2, &token).is_none());
+    assert!(staged(&mut model, 1, "other.png").is_none());
+    run(&mut model, Command::Back);
+    assert!(staged(&mut model, 1, &token).is_none());
+    run(&mut model, Command::Open { chat: 1 });
+    run(
+        &mut model,
+        Command::Discard {
+            chat: 1,
+            token: Some(token.clone()),
+        },
+    );
+    assert!(staged(&mut model, 1, &token).is_none());
+}
+
 #[test]
 fn nested_media_inputs() {
     let icon = PathBuf::from("icons/icon.ico");

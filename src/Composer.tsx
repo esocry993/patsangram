@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import {
   Attached,
   lighten,
@@ -24,6 +24,7 @@ import { sameStyles, type Draft } from "./format"
 import { Editor, type EditorHandle } from "./RichText"
 import { EmojiPanel } from "./EmojiPanel"
 import { Icon } from "./icons"
+import type { Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 import { base64, quietly } from "./native"
@@ -33,6 +34,7 @@ import { change as setSettings, useSettings } from "./settings"
 import { Suggest } from "./Suggest"
 export type { Upload } from "./Attach"
 
+type Special = { kind: "sticker"; file: number } | { kind: "gif"; key: string }
 // Everything unfinished in one chat. It survives switching to another chat.
 export type Work = {
   draft: Draft
@@ -126,7 +128,8 @@ export function Composer({
   const [panel, setPanel] = useState(false)
   const [recording, setRecording] = useState<{ held?: Point }>()
   const [over, setOver] = useState(false)
-  const [sticker, setSticker] = useState<number>()
+  // A sticker or a GIF that waits for a word of the user.
+  const [asked, setAsked] = useState<Special>()
   // The keyboard that was folded by hand.
   const [folded, setFolded] = useState(0)
   const { files = [], editing, manner = {} } = work
@@ -255,16 +258,22 @@ export function Composer({
       editor.current?.focus()
     }
   }
-  async function extra(data: Recording | { kind: "sticker"; file: number }) {
+  async function extra(data: Recording | Special) {
     setIssue("")
     await command({ ...data, chat: chat.id, answer: work.answer })
     patch({ answer: undefined, quote: undefined })
     sent()
   }
-  const sendSticker = (id: number) =>
-    void extra({ kind: "sticker", file: id }).catch(() =>
-      setIssue("Не удалось отправить стикер. Проверьте права в чате."),
+  const sendSpecial = (what: Special) => {
+    setAsked(undefined)
+    setPanel(false)
+    void extra(what).catch(() =>
+      setIssue(
+        `Не удалось отправить ${what.kind === "gif" ? "GIF" : "стикер"}. Проверьте права в чате.`,
+      ),
     )
+  }
+  const offer = s.confirmSticker ? setAsked : sendSpecial
   async function choose(format: Format) {
     setPicking(true)
     setIssue("")
@@ -297,6 +306,29 @@ export function Composer({
       editing: undefined,
       files: [...(old.files ?? []), ...light],
     }))
+  }
+  // A photo that was drawn on is a new file of the program, the chosen one is not touched.
+  async function edit(file: Upload, picture: Blob) {
+    const data = await base64(picture)
+    const made = await invoke<Upload>("paste_file", {
+      chat: chat.id,
+      name: file.name.replace(/\.\w+$/, "") + ".jpg",
+      data,
+    })
+    const drop = (token: string) =>
+      command({ kind: "discard", chat: chat.id, token }).catch(() => {})
+    // Telegram takes no photo that is a thin strip.
+    if (made.format !== "photo") {
+      void drop(made.token)
+      throw Error("photo")
+    }
+    made.preview = "data:image/jpeg;base64," + data
+    const light = await lighten(made, files.length > 1)
+    change((old) => ({
+      ...old,
+      files: old.files?.map((f) => (f.token === file.token ? light : f)),
+    }))
+    void drop(file.token)
   }
   // Pictures from the clipboard or files dropped on the chat.
   async function take(all: File[]) {
@@ -454,6 +486,7 @@ export function Composer({
           busy={busy}
           close={() => discard()}
           remove={discard}
+          edit={edit}
           add={() =>
             void choose(
               files.every((f) => f.format === "file") ? "file" : "photo",
@@ -641,11 +674,9 @@ export function Composer({
         <EmojiPanel
           close={() => setPanel(false)}
           insert={(emoji, id) => editor.current?.insert(emoji, id)}
-          sticker={(id) => {
-            if (s.confirmSticker) return setSticker(id)
-            setPanel(false)
-            sendSticker(id)
-          }}
+          chat={chat.id}
+          sticker={(file) => offer({ kind: "sticker", file })}
+          gif={(file: Attachment) => offer({ kind: "gif", key: file.key })}
         />
       )}
       {menu && (
@@ -659,23 +690,16 @@ export function Composer({
       {waiting && (
         <Waiting chat={chat} report={report} close={() => setWaiting(false)} />
       )}
-      {sticker !== undefined && (
+      {asked && (
         <Sheet
-          title="Отправить стикер?"
+          title={asked.kind === "gif" ? "Отправить GIF?" : "Отправить стикер?"}
           busy={false}
           kind="light"
-          close={() => setSticker(undefined)}
+          close={() => setAsked(undefined)}
         >
           <div className="buttons">
-            <button onClick={() => setSticker(undefined)}>Отмена</button>
-            <button
-              className="primary"
-              onClick={() => {
-                setSticker(undefined)
-                setPanel(false)
-                sendSticker(sticker)
-              }}
-            >
+            <button onClick={() => setAsked(undefined)}>Отмена</button>
+            <button className="primary" onClick={() => sendSpecial(asked)}>
               Отправить
             </button>
           </div>

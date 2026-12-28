@@ -14,8 +14,10 @@ CLAUDE.local.md
 .claude/
 AGENTS.md
 HANDOFF.md
+DESIGN.md
+docs/internal/
+WINDOWS_RELEASE_REPORT.md
 ROADMAP.md
-КОНТЕКСТ.md
 Claude outputs/
 
 # Личное: сессия Telegram, сохранённые сообщения, медиа, кэш, ключи и журналы.

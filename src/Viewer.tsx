@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { Forward } from "./Actions"
 import { gallery, type Shot } from "./gallery"
 import type { Upload } from "./Composer"
@@ -229,6 +229,8 @@ export function Viewer({ first }: { first: string }) {
       setError("")
       setMode("look")
       setCame("")
+      last.current = undefined
+      setFound([])
       setAlbum(album)
       setAt(place(album.shots, next))
       setStart(next)
@@ -236,6 +238,11 @@ export function Viewer({ first }: { first: string }) {
     window.addEventListener("view", show)
     return () => window.removeEventListener("view", show)
   }, [])
+  // A missing or stale handover must never uncover the previous photo.
+  useEffect(() => {
+    if (file?.key === start && !file.locked)
+      void invoke("picture_shown", { key: start }).catch(() => {})
+  }, [album, start, file?.key, file?.locked])
   const frame = useRef<HTMLElement>(null)
   // The picture ends where the caption begins, however long it is.
   const foot = useRef<HTMLElement>(null)
@@ -384,8 +391,13 @@ export function Viewer({ first }: { first: string }) {
       {mode === "edit" ? (
         <PhotoEditor
           src={src}
-          target={target?.title}
-          send={hand}
+          ready={
+            target && {
+              label: "Отправить",
+              title: `В чат «${target.title}»`,
+              run: hand,
+            }
+          }
           save={keep}
           close={() => setMode("look")}
         />

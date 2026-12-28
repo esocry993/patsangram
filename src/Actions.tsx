@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { Sheet, type Point } from "./Picker"
 import { Rows } from "./Menu"
 import { Icon } from "./icons"
@@ -254,6 +254,15 @@ export function Actions({
               run: () =>
                 void command({ kind: "song", key: file.key, on: true })
                   .then(() => report("Трек теперь в вашем профиле."))
+                  .catch((e) => report(explain(e))),
+            },
+          !!saved &&
+            file.kind === "gif" && {
+              icon: "gif",
+              label: "Сохранить GIF",
+              run: () =>
+                void command({ kind: "saveGif", key: file.key, on: true })
+                  .then(() => report("GIF теперь среди ваших."))
                   .catch((e) => report(explain(e))),
             },
           !!saved && {

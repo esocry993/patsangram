@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react"
+import { Appearance } from "./Appearance"
 import { Avatar } from "./Avatar"
 import { Icon } from "./icons"
 import { command, explain, set } from "./inbox"
 import { Events, Invites, Members, Permissions } from "./Members"
+import { Menu } from "./Menu"
 import { get, inspect, quietly } from "./native"
-import { Switch } from "./Options"
+import { Group, Slider, Switch } from "./Options"
 import { choosePicture, Crop, storyPicture } from "./PicturePick"
-import { Sheet } from "./Picker"
+import { Sheet, type Point } from "./Picker"
 import { Shared } from "./Shared"
+import { CustomEmoji } from "./StickerArt"
 import { plural } from "./when"
 
 // What the user may do with a chat, see manage.rs.
@@ -38,6 +41,17 @@ export type Tools = {
   group: number | null
   discussion: number
   direct: number
+  // Which reactions may be put, and all that there are.
+  reactions: {
+    all: boolean
+    emoji: string[]
+    custom: string[]
+    limit: number
+    known: string[] | null
+  }
+  // The sets that a group gives to its members.
+  stickers: string
+  symbols: string
   title: string
   avatar: number
   username: string
@@ -53,8 +67,11 @@ type Props = {
   report: (text: string) => void
   close: () => void
 }
-type Page = "members" | "permissions" | "links" | "events"
+type Page =
+  "look" | "reactions" | "members" | "permissions" | "links" | "events"
 const pages: Record<Page, string> = {
+  look: "Оформление",
+  reactions: "Реакции",
   members: "Участники",
   permissions: "Разрешения",
   links: "Приглашения",
@@ -74,6 +91,7 @@ export function Manage({
   const [sign, setSign] = useState(false)
   const [closed, setClosed] = useState(false)
   const [source, setSource] = useState("")
+  const [menu, setMenu] = useState<Point>()
   const [taken, setTaken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -158,6 +176,7 @@ export function Manage({
         />
       </Sheet>
     )
+  const choose = () => void choosePicture().then((src) => src && setSource(src))
   const name_ = (p: Page) =>
     p === "members" && channel ? "Подписчики" : pages[p]
   if (page && data)
@@ -167,7 +186,11 @@ export function Manage({
         title={name_(page)}
         busy={false}
         close={close}
-        kind="light manage inner"
+        // What is chosen but not sent yet is not lost with a press outside.
+        kind={
+          (page === "look" || page === "reactions" ? "" : "light ") +
+          "manage inner"
+        }
       >
         <button
           className="flat step-back"
@@ -176,7 +199,19 @@ export function Manage({
         >
           <Icon name="back" />
         </button>
-        {page === "members" ? (
+        {page === "look" ? (
+          <Appearance chat={chat} report={report} />
+        ) : page === "reactions" ? (
+          <Allowed
+            chat={chat}
+            now={data.reactions}
+            done={(reactions) => {
+              setData({ ...data, reactions })
+              setPage(undefined)
+              report("Сохранено.")
+            }}
+          />
+        ) : page === "members" ? (
           <Members chat={chat} may={data} report={report} person={person} />
         ) : page === "permissions" ? (
           <Permissions chat={chat} may={data} report={report} />
@@ -209,6 +244,8 @@ export function Manage({
           {!channel && data.restrict && way("permissions", "lock")}
           {data.invite && way("links", "link")}
           {data.group && way("events", "history")}
+          {data.info && !!data.group && way("look", "palette")}
+          {data.info && way("reactions", "heart")}
         </div>
       )}
       {data?.info && (
@@ -224,9 +261,11 @@ export function Manage({
               type="button"
               aria-label="Сменить фото"
               title="Сменить фото"
-              onClick={() =>
-                void choosePicture().then((src) => src && setSource(src))
-              }
+              onClick={(e) => {
+                const box = e.currentTarget.getBoundingClientRect()
+                if (data.avatar) setMenu({ x: box.left, y: box.bottom + 6 })
+                else choose()
+              }}
             >
               <Avatar
                 chat={{ id: chat.id, title: data.title, avatar: data.avatar }}
@@ -297,7 +336,175 @@ export function Manage({
         </form>
       )}
       {!data && error && <p role="alert">{error}</p>}
+      {menu && (
+        <Menu
+          title="Фото"
+          at={menu}
+          close={() => setMenu(undefined)}
+          items={[
+            { icon: "photo", label: "Выбрать фото", run: choose },
+            {
+              icon: "trash",
+              label: "Убрать фото",
+              danger: true,
+              run: () =>
+                void command({ kind: "chatPhoto", chat: chat.id, image: null })
+                  .then(() => setTimeout(load, 600))
+                  .catch((e) => setError(explain(e))),
+            },
+          ]}
+        />
+      )}
     </Sheet>
+  )
+}
+
+// Which reactions may be put under the messages.
+function Allowed({
+  chat,
+  now,
+  done,
+}: {
+  chat: Props["chat"]
+  now: Tools["reactions"]
+  done: (next: Tools["reactions"]) => void
+}) {
+  const [next, setNext] = useState(now)
+  const original = now.all
+    ? "all"
+    : now.emoji.length + now.custom.length
+      ? "some"
+      : "none"
+  const [mode, setMode] = useState<"all" | "some" | "none">(original)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  // Explicit emoji reactions must still be active when the list is sent.
+  const known = now.known ?? now.emoji
+  const active = next.emoji.filter((emoji) => known.includes(emoji))
+  const chosen = new Set(active)
+  const empty = mode === "some" && !chosen.size && !next.custom.length
+  async function save() {
+    const max_reaction_count = next.limit
+    setBusy(true)
+    setError("")
+    try {
+      await set("setChatAvailableReactions", {
+        chat_id: chat.id,
+        available_reactions:
+          mode === "all"
+            ? { "@type": "chatAvailableReactionsAll", max_reaction_count }
+            : {
+                "@type": "chatAvailableReactionsSome",
+                max_reaction_count,
+                reactions:
+                  mode === "none"
+                    ? []
+                    : [
+                        ...active.map((emoji) => ({
+                          "@type": "reactionTypeEmoji",
+                          emoji,
+                        })),
+                        ...next.custom.map((custom_emoji_id) => ({
+                          "@type": "reactionTypeCustomEmoji",
+                          custom_emoji_id,
+                        })),
+                      ],
+              },
+      })
+      const some = mode === "some"
+      done({
+        ...next,
+        all: mode === "all",
+        emoji: some ? active : [],
+        custom: some ? next.custom : [],
+      })
+    } catch (e) {
+      setNext(now)
+      setMode(original)
+      setError(explain(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <div className="look-tabs">
+        {(
+          [
+            ["all", "Все"],
+            ["some", "Некоторые"],
+            ["none", "Выключены"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={mode === key}
+            onClick={() => setMode(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {mode === "some" && (
+        <div className="allowed" role="group" aria-label="Разрешённые реакции">
+          {known.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              aria-pressed={chosen.has(emoji)}
+              onClick={() =>
+                setNext({
+                  ...next,
+                  emoji: chosen.has(emoji)
+                    ? next.emoji.filter((x) => x !== emoji)
+                    : [...next.emoji, emoji],
+                })
+              }
+            >
+              {emoji}
+            </button>
+          ))}
+          {next.custom.map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed
+              title="Убрать"
+              onClick={() =>
+                setNext({
+                  ...next,
+                  custom: next.custom.filter((x) => x !== id),
+                })
+              }
+            >
+              <CustomEmoji id={id} alt="" still />
+            </button>
+          ))}
+        </div>
+      )}
+      {mode !== "none" && (
+        <Group>
+          <Slider
+            label="Разных под сообщением"
+            value={next.limit}
+            min={1}
+            max={11}
+            unit=""
+            set={(limit) => setNext({ ...next, limit })}
+          />
+        </Group>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <div className="buttons">
+        <button
+          className="primary"
+          disabled={busy || empty}
+          onClick={() => void save()}
+        >
+          Сохранить
+        </button>
+      </div>
+    </>
   )
 }
 

@@ -1,4 +1,5 @@
-import { useEffect, useRef, type CSSProperties } from "react"
+import { useEffect, useRef, useState, type CSSProperties } from "react"
+import { onLeave } from "./ipc"
 import { customSource, firstFrame } from "./StickerArt"
 import { useNear } from "./Stickers"
 
@@ -14,6 +15,7 @@ export type Paint = {
 }
 const SIDE = 96
 const symbols = new Map<string, Promise<HTMLCanvasElement>>()
+onLeave(() => symbols.clear())
 function symbol(id: string) {
   let found = symbols.get(id)
   if (!found) {
@@ -23,6 +25,62 @@ function symbol(id: string) {
     symbols.set(id, found)
   }
   return found
+}
+// The colours of names, in the order of the classes tone0 to tone6.
+export const tones = [
+  "#6fb1f0",
+  "#f0957a",
+  "#b39cf2",
+  "#86cf86",
+  "#f0b569",
+  "#ef8fb3",
+  "#67cbd0",
+]
+// The symbol of a channel in the corner of its replies and links: where, how large and how
+// visible. One small picture is drawn once for all of them.
+const spots = [
+  [108, 4, 20, 0.36],
+  [84, 0, 15, 0.26],
+  [112, 32, 15, 0.26],
+  [88, 26, 17, 0.28],
+  [66, 14, 14, 0.2],
+  [68, 40, 12, 0.16],
+  [46, 2, 12, 0.13],
+  [48, 30, 12, 0.12],
+  [28, 16, 11, 0.08],
+]
+const signs = new Map<string, string>()
+export function useSign(id: string | undefined, tone: number) {
+  const [, drawn] = useState("")
+  const key = id ? id + "/" + tone : ""
+  useEffect(() => {
+    if (!key || signs.has(key)) return
+    let live = true
+    symbol(id!)
+      .then((shape) => {
+        const canvas = document.createElement("canvas")
+        canvas.width = 264
+        canvas.height = 116
+        const g = canvas.getContext("2d")!
+        g.scale(2, 2)
+        for (const [x, y, side, alpha] of spots) {
+          g.globalAlpha = alpha
+          g.drawImage(shape, x, y, side, side)
+        }
+        g.globalAlpha = 1
+        g.globalCompositeOperation = "source-in"
+        g.fillStyle = tones[tone]
+        g.fillRect(0, 0, 132, 58)
+        if (signs.size >= 60) signs.delete(signs.keys().next().value!)
+        signs.set(key, canvas.toDataURL())
+        if (live) drawn(key)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [key])
+  return signs.get(key)
 }
 // Rings around the picture: how far, how many, how large, how visible, the first angle.
 const rings = [

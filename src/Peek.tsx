@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { invoke } from "./ipc"
 import type { Dialog, Message } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
@@ -12,7 +13,6 @@ import { day, daysAgo } from "./when"
 
 type Page = { messages: Message[]; next: number }
 const nothing = () => {}
-
 // A look into a chat without opening it: nothing in it becomes read.
 export function Peek({
   chat,
@@ -28,11 +28,15 @@ export function Peek({
   const [next, setNext] = useState(0)
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading")
   const box = useRef<HTMLDivElement>(null)
+  const reader = useRef<Promise<number>>(undefined)
   // How far the bottom was before older messages were put above.
   const below = useRef(0)
   function load(from: number) {
     setState("loading")
-    quietly<Page>({ kind: "peek", chat: chat.id, from })
+    reader.current!
+      .then((ticket) =>
+        quietly<Page>({ kind: "peek", chat: chat.id, from, ticket }),
+      )
       .then((page) => {
         const el = box.current
         if (!el) return
@@ -46,7 +50,14 @@ export function Peek({
       })
       .catch(() => setState("failed"))
   }
-  useEffect(() => load(0), [])
+  useEffect(() => {
+    const watch = invoke<number>("watch", { peek: true })
+    reader.current = watch
+    load(0)
+    return () => {
+      void watch.then((ticket) => invoke("unveil", { ticket })).catch(() => {})
+    }
+  }, [])
   useLayoutEffect(() => {
     const el = box.current
     if (el && rows) el.scrollTop = el.scrollHeight - below.current

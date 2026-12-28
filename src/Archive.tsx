@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useEffect, useRef, useState } from "react"
 import type { Dialog } from "./inbox"
 import { Icon } from "./icons"

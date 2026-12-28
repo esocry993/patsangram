@@ -1,6 +1,8 @@
-import { useEffect, useState, useRef } from "react"
+import { useEffect, useLayoutEffect, useState, useRef } from "react"
+import { AccountList, short } from "./AccountList"
+import { arrived, folded, keepFolded, useAccounts } from "./roster"
 import { command, explain, useInbox, type Message } from "./inbox"
-import { Avatar } from "./Avatar"
+import { Avatar, Face } from "./Avatar"
 import { Blast } from "./Blast"
 import { Archive } from "./Archive"
 import { Backdrop } from "./Backdrop"
@@ -8,6 +10,8 @@ import { Contacts } from "./Contacts"
 import { Badge } from "./Badge"
 import { CallView } from "./CallView"
 import { ChatMenu } from "./ChatMenu"
+import { tones, useSign } from "./Backdrop"
+import { Manage } from "./Channel"
 import { WallSheet } from "./ChatWall"
 import { blank, Composer, Silent, type Work } from "./Composer"
 import { Contact } from "./Contact"
@@ -19,8 +23,10 @@ import { Icon } from "./icons"
 import { MessageSearch } from "./MessageSearch"
 import { Peek } from "./Peek"
 import { Pinned } from "./Pinned"
+import { PlayerBar } from "./PlayerBar"
 import { known, Profile, profile } from "./Profile"
 import { Sheet, type Point } from "./Picker"
+import { account } from "./ipc"
 import { quietly } from "./native"
 import { SettingsView, type Section } from "./SettingsView"
 import { StarsHome } from "./Ledger"
@@ -58,16 +64,31 @@ type Window =
   | { kind: "contact"; user: number }
   | { kind: "gift"; user: number; title: string }
   | { kind: "wall"; chat: number; title: string }
+  | { kind: "manage"; chat: number; of: string; title: string; back: Window }
   | { kind: "contacts" }
   | { kind: "stars" }
   | { kind: "archive"; here: boolean }
   | { kind: "new"; channel: boolean }
   | { kind: "search"; text: string; here: boolean }
 
+// What was being written and what was chosen to be sent waits for the account to come back.
+const works = new Map<number, Record<number, Work>>()
+
 export function Messenger({ network, logout, authError }: Props) {
   const { data, error, act } = useInbox()
   const s = useSettings()
-  const [work, setWork] = useState<Record<number, Work>>({})
+  const [work, setWork] = useState(() => works.get(account()) ?? {})
+  const writing = useRef(work)
+  writing.current = work
+  useEffect(() => {
+    const slot = account()
+    return () => void works.set(slot, writing.current)
+  }, [])
+  // The other account may step back now, see roster.ts.
+  const there = !!data
+  useLayoutEffect(() => {
+    if (there) arrived()
+  }, [there])
   const [window_, show] = useState<Window>()
   const [notice, setNotice] = useState("")
   const [seek, setSeek] = useState<{ id: number; time: number }>()
@@ -76,6 +97,9 @@ export function Messenger({ network, logout, authError }: Props) {
   const [picks, setPicks] = useState<Set<number>>()
   useEffect(() => setPicks(undefined), [chat])
   const selected = data?.current ?? undefined
+  // A channel has a colour of its own.
+  const tone = selected?.kind === "channel" ? selected.tone : undefined
+  const sign = useSign(selected?.sign, tone ?? 0)
   const change = (id: number) => (patch: (old: Work) => Work) =>
     setWork((old) => ({ ...old, [id]: patch(old[id] ?? blank) }))
   const open = (id: number) => {
@@ -155,6 +179,7 @@ export function Messenger({ network, logout, authError }: Props) {
         network={network}
         open={open}
         menu={() => show({ kind: "menu" })}
+        opened={window_?.kind === "menu"}
         story={() => show({ kind: "story" })}
         context={(id, at, folder) => show({ kind: "chat", id, at, folder })}
         folders={(id) =>
@@ -173,7 +198,17 @@ export function Messenger({ network, logout, authError }: Props) {
         report={setNotice}
       />
       {data && selected ? (
-        <div className="conversation">
+        <div
+          className={"conversation" + (tone === undefined ? "" : " tinted")}
+          style={
+            tone === undefined
+              ? undefined
+              : ({
+                  "--tone": tones[tone],
+                  "--sign": sign && `url("${sign}")`,
+                } as React.CSSProperties)
+          }
+        >
           <Walls own={wall} />
           <Walls own={wall} edge />
           <header className="chat-head">
@@ -244,6 +279,7 @@ export function Messenger({ network, logout, authError }: Props) {
               </button>
             </span>
           </header>
+          <PlayerBar jump={jump} />
           {data.pins.length > 0 && (
             <Pinned
               // Not the same key as the text field below: React would keep every old bar.
@@ -320,6 +356,7 @@ export function Messenger({ network, logout, authError }: Props) {
       ) : (
         <div className="empty">
           <Walls />
+          <PlayerBar jump={jump} />
           <span className="pill">Выберите, кому хотели бы написать</span>
         </div>
       )}
@@ -438,6 +475,18 @@ export function Messenger({ network, logout, authError }: Props) {
           close={close}
         />
       )}
+      {window_?.kind === "manage" && (
+        <Manage
+          chat={{
+            id: window_.chat,
+            kind: window_.of,
+            title: window_.title,
+          }}
+          person={(id) => show({ kind: "profile", id })}
+          report={setNotice}
+          close={() => show(window_.back)}
+        />
+      )}
       {window_?.kind === "profile" && (
         <Profile
           id={window_.id}
@@ -454,6 +503,9 @@ export function Messenger({ network, logout, authError }: Props) {
               title:
                 data?.dialogs.find((d) => d.id === window_.id)?.title ?? "чат",
             })
+          }
+          manage={(of, title) =>
+            show({ kind: "manage", chat: window_.id, of, title, back: window_ })
           }
           search={
             window_.id === chat
@@ -563,6 +615,16 @@ function Drawer({
   close: () => void
 }) {
   const [card, setCard] = useState(known(me))
+  const { list } = useAccounts()
+  // One account needs no list, only a way to add another. With several the last choice stays.
+  const several = list.length > 1
+  const [unfolded, unfold] = useState(several && !folded())
+  const others = list.filter((a) => a.slot !== account())
+  const news = others.reduce((n, a) => n + a.unread, 0)
+  function turn() {
+    unfold(!unfolded)
+    if (several) keepFolded(unfolded)
+  }
   useEffect(() => {
     profile(me)
       .then(setCard)
@@ -593,7 +655,10 @@ function Drawer({
     <Sheet title="Меню" busy={false} close={close} kind="light drawer">
       <button
         className={"drawer-head" + (card?.paint ? " painted" : "")}
-        onClick={() => go({ kind: "profile", id: me })}
+        aria-label="Аккаунты"
+        aria-expanded={unfolded}
+        aria-controls="accounts"
+        onClick={turn}
       >
         {card?.paint && (
           <Backdrop paint={card.paint} unit={42} middle={59} left={56} whole />
@@ -605,7 +670,7 @@ function Drawer({
             avatar: card?.avatar ?? 0,
           }}
         />
-        <span>
+        <span className="drawer-who">
           <b dir="auto" className="with-badge">
             <span>{card?.title}</span>
             {card && <Badge who={card} size={19} />}
@@ -618,7 +683,28 @@ function Drawer({
                 : ""}
           </small>
         </span>
+        <span className="drawer-turn" data-open={unfolded || undefined}>
+          {others.slice(0, 3).map((a) => (
+            <Face
+              key={a.slot}
+              slot={a.slot}
+              id={a.id}
+              title={a.name}
+              photo={a.photo}
+            />
+          ))}
+          {news > 0 && <em className="count">{short(news)}</em>}
+          <Icon name="chevron" size={20} />
+        </span>
       </button>
+      <div
+        id="accounts"
+        className="fold"
+        data-open={unfolded || undefined}
+        inert={!unfolded}
+      >
+        <AccountList close={close} />
+      </div>
       <nav>
         {rows.map(([icon, label, run]) => (
           <button className="row" key={label} onClick={run}>

@@ -16,6 +16,9 @@ const GET: &[&str] = &[
     "getBusinessChatLinks",
     "getTimeZones",
     "getChatBoostStatus",
+    "getChatBoostFeatures",
+    "getDefaultChatEmojiStatuses",
+    "getDisallowedChatEmojiStatuses",
     "getAvailableChatBoostSlots",
     "getChatBoostLink",
     "canPostStory",
@@ -81,6 +84,13 @@ const SET: &[&str] = &[
     "toggleSupergroupIsAllHistoryAvailable",
     "setChatMessageAutoDeleteTime",
     "setChatAvailableReactions",
+    "toggleGiftIsSaved",
+    // How a channel or a group looks. A background goes through Command::Wall, it holds a file.
+    "setChatAccentColor",
+    "setChatProfileAccentColor",
+    "setChatEmojiStatus",
+    "setSupergroupStickerSet",
+    "setSupergroupCustomEmojiStickerSet",
 ];
 fn named(list: &[&str], name: &str, mut args: Value) -> Option<Value> {
     if !list.contains(&name) || !args.is_object() {
@@ -190,6 +200,29 @@ impl Model {
                 if chat.is_number() && !none && !self.dialogs.items.contains_key(&num(chat)) {
                     return None;
                 }
+                // The generic setter must enforce the same checks as Style and Wall.
+                match name.as_str() {
+                    "setChatAccentColor" | "setChatProfileAccentColor" | "setChatEmojiStatus" => {
+                        let id = chat.as_i64()?;
+                        if !self.dialogs.can_style(id)
+                            || name == "setChatAccentColor"
+                                && self.dialogs.items.get(&id)?.kind != "channel"
+                        {
+                            return None;
+                        }
+                    }
+                    "setSupergroupStickerSet" | "setSupergroupCustomEmojiStickerSet" => {
+                        let group = args["supergroup_id"].as_i64()?;
+                        if group <= 0
+                            || !self.dialogs.items.iter().any(|(&id, d)| {
+                                d.peer == group && d.kind == "group" && self.dialogs.can_style(id)
+                            })
+                        {
+                            return None;
+                        }
+                    }
+                    _ => {}
+                }
                 named(SET, &name, args)?
             }
             Command::ChatPhoto { chat, image } if self.dialogs.rights(chat).info => {
@@ -238,6 +271,7 @@ impl Model {
         let r = self.dialogs.rights(chat);
         let big = chat < -1_000_000_000_000;
         // A direct chat of a channel leads back to the channel, which is of no use here.
+        let given = |set: &Value| string(set).trim_start_matches('0').to_owned();
         let direct = if d.channel {
             num(&full["direct_messages_chat_id"])
         } else {
@@ -249,6 +283,9 @@ impl Model {
             "group":big.then_some(d.peer),"poll":self.dialogs.writable(chat) && !r.direct && (d.kind != "user" || d.saved || self.dialogs.status(chat).kind == "bot"),
             "discussion":num(&full["linked_chat_id"]),"direct":direct,"export":!d.protected && d.ttl == 0,
             "stats":full["can_get_statistics"] == true,"protected":d.protected,"sign":r.sign,"clear":d.erase.0 || d.erase.1,"revoke":d.erase.1,
+            "reactions":self.dialogs.reactions(d),
+            // The sets that a group gives to its members.
+            "stickers":given(&full["sticker_set_id"]),"symbols":given(&full["custom_emoji_sticker_set_id"]),
             "title":d.title,"avatar":d.avatar,"username":r.username,"about":string(&full["description"]),
             "link":string(&full["invite_link"]["invite_link"]),"admins":num(&full["administrator_count"]),
             "members":num(&full["member_count"])}),
@@ -429,9 +466,112 @@ fn tools_follow_the_rights_in_a_channel() {
     for name in ["info", "story", "stories", "owner", "poll"] {
         assert_eq!(seen[name], false, "{name}");
     }
+    m.dialogs
+        .update(&json!({"@type":"updateActiveEmojiReactions","emojis":["👍","🔥"]}));
+    m.dialogs.update(&json!({"@type":"updateChatAvailableReactions","chat_id":chat,"available_reactions":{"@type":"chatAvailableReactionsSome","max_reaction_count":3,
+        "reactions":[{"@type":"reactionTypeEmoji","emoji":"🔥"},{"@type":"reactionTypeCustomEmoji","custom_emoji_id":"5"}]}}));
+    let full = json!({"sticker_set_id":"0","custom_emoji_sticker_set_id":"70"});
+    let seen = m.toolbox(chat, &full).unwrap();
+    assert_eq!(
+        seen["reactions"],
+        json!({"all":false,"emoji":["🔥"],"custom":["5"],"limit":3,"known":["👍","🔥"]})
+    );
+    assert_eq!(
+        (&seen["stickers"], &seen["symbols"]),
+        (&json!(""), &json!("70"))
+    );
     // A subscriber cannot change anything even by asking directly.
     let photo = Command::ChatPhoto { chat, image: None };
     assert!(m.manage(photo).is_none());
+}
+#[test]
+fn only_an_administrator_changes_how_a_channel_looks() {
+    let mut m = Model::default();
+    let chat = -1_000_000_000_044i64;
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":chat,"title":"Канал",
+        "type":{"@type":"chatTypeSupergroup","supergroup_id":44,"is_channel":true},"positions":[]}}));
+    m.dialogs.update(
+        &json!({"@type":"updateNewChat","chat":{"id":-7,"title":"Группа",
+        "type":{"@type":"chatTypeBasicGroup","basic_group_id":7},"positions":[]}}),
+    );
+    m.dialogs.update(&json!({"@type":"updateBasicGroup","basic_group":{"id":7,"status":{"@type":"chatMemberStatusCreator","is_member":true}}}));
+    m.dialogs.update(&json!({"@type":"updateEmojiChatThemes","chat_themes":[{"name":"🐥","dark_settings":{"background":{"type":{"@type":"backgroundTypeFill"}}}}]}));
+    let status = |s: &str| json!({"@type":"updateSupergroup","supergroup":{"id":44,"is_channel":true,"status":{"@type":s,"is_member":true}}});
+    let wall = |chat: i64, theme: Option<&str>| {
+        let wall = json!({"kind":"wall","chat":chat,"image":null,"theme":theme,"blur":false,"dim":0,"both":false});
+        serde_json::from_value::<Command>(wall).unwrap()
+    };
+    let style = |m: &mut Model, chat| m.people_query(Inspect::Style { chat }).is_some();
+    m.dialogs.update(&status("chatMemberStatusMember"));
+    assert!(m.request(wall(chat, Some("🐥"))).is_none() && !style(&mut m, chat));
+    let change = |name: &str, args| Command::Set {
+        name: name.into(),
+        args,
+    };
+    let profile = || {
+        change(
+            "setChatProfileAccentColor",
+            json!({"chat_id":chat,"profile_accent_color_id":-1}),
+        )
+    };
+    assert!(m.manage(profile()).is_none());
+    m.dialogs.update(&status("chatMemberStatusCreator"));
+    assert!(m.manage(profile()).is_some());
+    assert!(m
+        .manage(change(
+            "setSupergroupStickerSet",
+            json!({"supergroup_id":44,"sticker_set_id":"7"})
+        ))
+        .is_none());
+    assert!(style(&mut m, chat));
+    let q = m.request(wall(chat, Some("🐥"))).unwrap();
+    assert_eq!(q["type"]["theme_name"], "🐥");
+    assert_eq!(
+        (&q["only_for_self"], &q["background"]),
+        (&json!(false), &Value::Null)
+    );
+    // Only a theme that Telegram has told about.
+    assert!(m.request(wall(chat, Some("🏠"))).is_none());
+    assert_eq!(
+        m.request(wall(chat, None)).unwrap()["@type"],
+        "deleteChatBackground"
+    );
+    // A small group has neither colours nor a background.
+    assert!(m.request(wall(-7, None)).is_none() && !style(&mut m, -7));
+    let group = -1_000_000_000_045i64;
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":group,"title":"Клуб",
+        "type":{"@type":"chatTypeSupergroup","supergroup_id":45,"is_channel":false},"positions":[]}}));
+    m.dialogs.update(
+        &json!({"@type":"updateSupergroup","supergroup":{"id":45,"is_channel":false,
+        "status":{"@type":"chatMemberStatusAdministrator","rights":{"can_change_info":true}}}}),
+    );
+    assert!(m
+        .manage(change(
+            "setChatAccentColor",
+            json!({"chat_id":group,"accent_color_id":2})
+        ))
+        .is_none());
+    assert!(m
+        .manage(change(
+            "setSupergroupStickerSet",
+            json!({"supergroup_id":45,"sticker_set_id":"7"})
+        ))
+        .is_some());
+    assert!(m
+        .manage(change(
+            "setSupergroupCustomEmojiStickerSet",
+            json!({"supergroup_id":45,"custom_emoji_sticker_set_id":"8"})
+        ))
+        .is_some());
+    // A file never goes through the list of methods.
+    assert!(m
+        .manage(Command::Set {
+            name: "setChatBackground".into(),
+            args: json!({"chat_id":chat}),
+        })
+        .is_none());
+    let refused = json!({"@type":"error","code":400,"message":"BOOSTS_REQUIRED"});
+    assert_eq!(people::reason(&refused), "boosts");
 }
 #[test]
 fn own_stories_and_public_shares() {
@@ -531,7 +671,7 @@ fn the_page_is_understood() {
     assert!(command(json!({"kind":"press","chat":1,"row":0,"column":0})));
     assert!(command(json!({"kind":"unkey","chat":1})));
     assert!(command(json!({"kind":"song","key":"0","on":true})));
-    assert!(inspect(json!({"kind":"peek","chat":1,"from":0})));
+    assert!(inspect(json!({"kind":"peek","chat":1,"from":0,"ticket":1})));
     assert!(inspect(json!({"kind":"fetch","key":"0"})));
 }
 

@@ -1,10 +1,14 @@
-use crate::{dialogs::*, dispatcher::Service};
+use crate::{
+    accounts::{Hub, Service},
+    dialogs::*,
+};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use tauri::{
     http::{Request, Response},
@@ -161,6 +165,14 @@ impl Attachment {
     pub fn is_song(&self) -> bool {
         self.song.is_some() && !self.lost
     }
+    pub fn is_gif(&self) -> bool {
+        self.kind == "gif" && !self.lost && !self.locked
+    }
+    // The same GIF, to be sent once more.
+    pub fn as_animation(&self) -> Value {
+        json!({"@type":"inputAnimation","animation":{"@type":"inputFileId","id":self.file},"thumbnail":null,
+            "added_sticker_file_ids":[],"duration":self.duration,"width":self.width,"height":self.height})
+    }
     // The same track, to be put into the own profile.
     pub fn as_audio(&self) -> Option<Value> {
         let s = self.song.as_ref()?;
@@ -311,7 +323,8 @@ impl Attachment {
             );
         }
     }
-    fn source(&self, root: &Path) -> Option<PathBuf> {
+    // `dir` belongs to the account, `base` holds the copies of deleted messages of them all.
+    fn source(&self, dir: &Path, base: &Path) -> Option<PathBuf> {
         if !self.ready {
             return None;
         }
@@ -319,8 +332,8 @@ impl Attachment {
         if self.selected.as_ref().is_some_and(|s| s.matches(&path)) {
             return Some(path);
         }
-        let root = root.canonicalize().ok()?;
-        let valid = path.starts_with(root.join("saved"))
+        let root = dir.canonicalize().ok()?;
+        let valid = path.starts_with(base.canonicalize().ok()?.join("saved"))
             || ["files", "td"].iter().any(|base| {
                 [
                     "stickers",
@@ -348,22 +361,26 @@ impl Attachment {
     }
 }
 
+// A key is random and long, so it belongs to one file of one account.
+fn owned(app: &tauri::AppHandle, key: &str) -> Option<(Attachment, PathBuf, Arc<Service>)> {
+    app.state::<Hub>().all().into_iter().find_map(|s| {
+        let media = s.inbox.borrow().resource(key)?;
+        let path = media.source(&s.dir, &s.root)?;
+        Some((media, path, s))
+    })
+}
 pub fn resolve(app: &tauri::AppHandle, key: &str) -> Option<(Attachment, PathBuf)> {
-    let state = app.state::<Service>();
-    let media = state.inbox.borrow().resource(key)?;
-    let path = media.source(&app.path().app_local_data_dir().ok()?)?;
-    Some((media, path))
+    owned(app, key).map(|(media, path, _)| (media, path))
 }
 
 #[tauri::command]
 pub async fn animation(app: tauri::AppHandle, key: String) -> Result<String, ()> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (a, path) = resolve(&app, &key).ok_or(())?;
+        let (a, path, s) = owned(&app, &key).ok_or(())?;
         if !matches!(a.kind, "tgs" | "pattern") {
             return Err(());
         }
-        crate::media::sticker_image(&path, &app.path().app_local_data_dir().map_err(|_| ())?)
-            .ok_or(())
+        crate::media::sticker_image(&path, &s.dir, &s.root).ok_or(())
     })
     .await
     .map_err(|_| ())?
@@ -520,8 +537,15 @@ pub fn stream(
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let key = request.uri().path().trim_start_matches('/');
-        let response = if key == "wallpaper" {
-            crate::desktop::wallpaper_path(&app).and_then(|p| serve(&p, "photo", &request))
+        // "wallpaper" of the first account, "wallpaper-2" of another one.
+        let wall = key.strip_prefix("wallpaper").map(|rest| match rest {
+            "" => Some(0),
+            n => n.strip_prefix('-').and_then(|n| n.parse().ok()),
+        });
+        let response = if let Some(slot) = wall {
+            slot.and_then(|slot| app.state::<Hub>().service(slot))
+                .and_then(|s| crate::desktop::wallpaper_path(&s))
+                .and_then(|p| serve(&p, "photo", &request))
         } else {
             resolve(&app, key).and_then(|(a, path)| serve(&path, a.kind, &request))
         };
@@ -568,13 +592,17 @@ mod tests {
             &json!({"id":1,"local":{"is_downloading_completed":true,"path":photo}}),
             true,
         );
-        let path = a.source(root.path()).unwrap();
+        // Another account does not get to the files of this one.
+        let other = root.path().join("accounts/1");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(a.source(&other, root.path()).is_none());
+        let path = a.source(root.path(), root.path()).unwrap();
         let result = serve(&path, "photo", &Request::new(vec![])).unwrap();
         assert_eq!(result.headers()["content-type"], "image/png");
         assert_eq!(result.body(), &bytes);
         a.path = root.path().join("private");
         std::fs::write(&a.path, &bytes).unwrap();
-        assert!(a.source(root.path()).is_none())
+        assert!(a.source(root.path(), root.path()).is_none())
     }
     #[test]
     fn media_details_reach_the_interface() {
@@ -616,7 +644,7 @@ mod tests {
         let path = dir.join("0a");
         std::fs::write(&path, b"OggS and the rest").unwrap();
         let a = Attachment::saved(&voice, Some(path)).unwrap();
-        let source = a.source(root.path()).unwrap();
+        let source = a.source(root.path(), root.path()).unwrap();
         let answer = serve(&source, a.kind, &Request::new(vec![])).unwrap();
         assert_eq!(answer.headers()["content-type"], "audio/ogg");
         let id3 = root.path().join("song");

@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod accounts;
 mod alerts;
 mod archive;
 mod auth;
@@ -8,6 +9,9 @@ mod dialogs;
 mod dispatcher;
 mod downloads;
 mod export;
+mod guard;
+#[cfg(windows)]
+mod icon;
 mod media;
 mod messages;
 mod pay;
@@ -17,14 +21,11 @@ mod session;
 mod telegram;
 mod update;
 mod web;
-use dispatcher::Service;
+use accounts::{Hub, Mine};
 use tauri::Manager;
 
 #[tauri::command]
-async fn snapshot(
-    service: tauri::State<'_, Service>,
-    after: Option<u64>,
-) -> Result<auth::View, ()> {
+async fn snapshot(service: Mine, after: Option<u64>) -> Result<auth::View, ()> {
     let mut receiver = service.view.clone();
     let result = receiver
         .wait_for(|v| Some(v.revision) != after)
@@ -36,23 +37,30 @@ async fn snapshot(
 
 #[tauri::command]
 async fn inbox(
-    service: tauri::State<'_, Service>,
+    window: tauri::WebviewWindow,
+    service: Mine,
     after: Option<u64>,
+    ticket: u64,
 ) -> Result<messages::Inbox, ()> {
+    guard::received(&window, ticket, after);
     let mut receiver = service.inbox.clone();
     let result = receiver
         .wait_for(|v| Some(v.revision) != after)
         .await
         .map_err(|_| ())?
         .clone();
+    guard::snapshot(&window, ticket, result.revision, result.secret)?;
     Ok(result)
 }
 
+// NewChat only needs the target for its photo. It is not another inbox reader.
 #[tauri::command]
-async fn messaging(
-    service: tauri::State<'_, Service>,
-    command: messages::Command,
-) -> Result<(), &'static str> {
+fn active_chat(service: Mine) -> i64 {
+    service.inbox.borrow().active
+}
+
+#[tauri::command]
+async fn messaging(service: Mine, command: messages::Command) -> Result<(), &'static str> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     service
         .commands
@@ -63,7 +71,7 @@ async fn messaging(
 
 // Waits for the packets of the other side of a call.
 #[tauri::command]
-async fn signals(service: tauri::State<'_, Service>) -> Result<Vec<(i64, String)>, ()> {
+async fn signals(service: Mine) -> Result<Vec<(i64, String)>, ()> {
     let mut receiver = service.signals.lock().await;
     let mut packets = vec![receiver.recv().await.ok_or(())?];
     while let Ok(next) = receiver.try_recv() {
@@ -73,7 +81,7 @@ async fn signals(service: tauri::State<'_, Service>) -> Result<Vec<(i64, String)
 }
 
 #[tauri::command]
-fn submit(service: tauri::State<'_, Service>, action: auth::Action) -> Result<(), ()> {
+fn submit(service: Mine, action: auth::Action) -> Result<(), ()> {
     service.tx.try_send(action).map_err(|_| ())
 }
 
@@ -93,17 +101,25 @@ fn main() {
             desktop::main_window(app.handle())?;
             let dir = app.path().app_local_data_dir()?;
             desktop::listen_for_exit(app.handle().clone());
-            let listener = alerts::setup(app.handle(), dir.clone());
-            app.manage(Service::start(dir, Some(listener)));
+            let listener = alerts::setup(app.handle());
+            app.manage(Hub::start(dir, Some(listener)));
             app.manage(export::Exports::default());
             // Without the icon there is no way back to a hidden window.
             app.manage(Tray(desktop::tray(app.handle()).is_ok()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            accounts::roster,
+            accounts::account_switch,
+            accounts::account_add,
+            accounts::account_drop,
             snapshot,
             submit,
             inbox,
+            active_chat,
+            guard::watch,
+            guard::picture_shown,
+            guard::unveil,
             messaging,
             messages::actions::inspect,
             search::find_messages,
@@ -123,6 +139,7 @@ fn main() {
             media::choose_file,
             media::avatar,
             media::paste_file,
+            media::staged_photo,
             signals,
             pay::card_token,
             pay::pay_page,
@@ -144,6 +161,8 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             desktop::thrift(window, event);
+            #[cfg(windows)]
+            icon::follow(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && window.state::<Tray>().0 {
                     api.prevent_close();
@@ -152,6 +171,9 @@ fn main() {
                     let _ = window.show();
                     let _ = window.hide();
                 }
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                guard::forget(window.label())
             }
             // The photo window must not keep the application running.
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
@@ -162,7 +184,7 @@ fn main() {
         .expect("Tauri startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                app.state::<Service>().close()
+                app.state::<Hub>().close()
             }
         });
 }

@@ -6,7 +6,9 @@ import {
   useSyncExternalStore,
   type PointerEvent,
 } from "react"
+import { onLeave } from "./ipc"
 import { still } from "./motion"
+import { lift, portrait } from "./reel"
 import { StickerArt } from "./StickerArt"
 import { load, type Sticker } from "./Stickers"
 
@@ -19,6 +21,7 @@ function hold(next?: Held) {
   held = next
   listeners.forEach((f) => f())
 }
+onLeave(() => hold())
 const watch = (f: () => void) => {
   listeners.add(f)
   return () => void listeners.delete(f)
@@ -73,6 +76,11 @@ export function useHold(sticker: Sticker, press: () => void) {
   }
 }
 
+// The tile is empty while its sticker is in the air.
+function raise(tile: HTMLElement, on: boolean) {
+  tile.toggleAttribute("data-lifted", on)
+  lift(tile, on)
+}
 const LONG = 260
 const curve = "cubic-bezier(0.2, 1.15, 0.35, 1)"
 // Lies above everything, also above open windows.
@@ -96,14 +104,14 @@ export function ZoomLayer() {
     if (!shown || !layer.current) return
     const { tile } = shown
     const rest = () => {
-      tile.removeAttribute("data-lifted")
+      raise(tile, false)
       setShown((s) => (s === shown ? undefined : s))
     }
     if (still() || !tile.isConnected) return rest()
     layer.current.dataset.leaving = ""
     const way = art.current!.animate(
       [{ transform: "none" }, { transform: place(tile) }],
-      { duration: 190, easing: "cubic-bezier(0.4, 0, 0.3, 1)" },
+      { duration: 240, easing: "cubic-bezier(0.32, 0, 0.24, 1)" },
     )
     way.onfinish = way.oncancel = rest
     return () => way.cancel()
@@ -121,7 +129,24 @@ export function ZoomLayer() {
     >("img, video, canvas")
     const g = ghost.current!.getContext("2d")!
     g.clearRect(0, 0, 320, 320)
-    if (picture) {
+    const drawn = portrait(tile)
+    if (drawn) {
+      const [x, y, w, h] = drawn.area
+      const k = 320 / Math.max(tile.clientWidth, 1) / (devicePixelRatio || 1)
+      try {
+        g.drawImage(
+          drawn.canvas,
+          x,
+          y,
+          w,
+          h,
+          (320 - w * k) / 2,
+          (320 - h * k) / 2,
+          w * k,
+          h * k,
+        )
+      } catch {}
+    } else if (picture) {
       const { width, height } = picture.getBoundingClientRect()
       const box = tile.getBoundingClientRect()
       const k = 320 / Math.max(box.width, 1)
@@ -141,19 +166,19 @@ export function ZoomLayer() {
     load(sticker.file)
       .then((s) => live && setSrc(s))
       .catch(() => {})
-    tile.dataset.lifted = ""
+    raise(tile, true)
     layer.current!.showPopover?.()
     if (!still())
       art.current!.animate(
         first.current
           ? [{ transform: place(tile) }, { transform: "none" }]
           : [{ transform: "scale(0.86)" }, { transform: "none" }],
-        { duration: first.current ? LONG : 150, easing: curve },
+        { duration: first.current ? LONG : 200, easing: curve },
       )
     first.current = false
     return () => {
       live = false
-      tile.removeAttribute("data-lifted")
+      raise(tile, false)
     }
   }, [shown])
   if (!shown) return null

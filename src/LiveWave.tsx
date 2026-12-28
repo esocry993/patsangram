@@ -102,7 +102,17 @@ export function Recorded({
       <button
         type="button"
         aria-label={mine && now.playing ? "Пауза" : "Слушать"}
-        onClick={() => toggle(id, src)}
+        onClick={() =>
+          toggle({
+            id,
+            key: "",
+            src,
+            duration,
+            ready: true,
+            title: "",
+            note: "",
+          })
+        }
       >
         <Icon name={mine && now.playing ? "pause" : "play"} size={20} />
       </button>

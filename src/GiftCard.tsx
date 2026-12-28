@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { onLeave } from "./ipc"
 import { Avatar } from "./Avatar"
 import { Backdrop, type Paint } from "./Backdrop"
 import { price } from "./card"
@@ -28,6 +29,7 @@ export type Facts = {
 // that all of its lines are there at once.
 const counted = new Map<string, Worth>()
 const asked = new Map<string, Promise<Worth>>()
+onLeave(() => asked.clear())
 export function count(name: string | undefined) {
   if (!name) return Promise.reject()
   let work = asked.get(name)
@@ -194,6 +196,7 @@ export function GiftCard({
   text,
   refunded,
   facts,
+  place: shown,
   pressed: from_,
   person,
   close,
@@ -210,6 +213,8 @@ export function GiftCard({
   text: string
   refunded?: boolean
   facts: Facts
+  // Of an own gift: whether the others see it, and how to change that.
+  place?: { hidden: boolean; channel: boolean; toggle: () => void }
   pressed: Pressed
   person: (id: number) => void
   close: () => void
@@ -360,6 +365,20 @@ export function GiftCard({
           </p>
         )}
         {refunded && <p className="gift-first">Подарок возвращён.</p>}
+        {shown && (
+          <p className="gift-first">
+            {shown.hidden
+              ? shown.channel
+                ? "Подарок скрыт, его видят только администраторы. "
+                : "Подарок скрыт, его видите только вы. "
+              : shown.channel
+                ? "Подарок виден всем на странице канала. "
+                : "Подарок виден всем в вашем профиле. "}
+            <button className="link" onClick={shown.toggle}>
+              {shown.hidden ? "Показать" : "Скрыть"}
+            </button>
+          </p>
+        )}
       </div>
     </Sheet>
   )

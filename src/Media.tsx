@@ -9,14 +9,15 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
-import { convertFileSrc, invoke } from "@tauri-apps/api/core"
+import { convertFileSrc } from "@tauri-apps/api/core"
+import { invoke, onLeave } from "./ipc"
 import { Animation } from "./StickerArt"
 import { command, type Message } from "./inbox"
 import { showGallery } from "./gallery"
 import { Icon } from "./icons"
 import { inspect } from "./native"
-import { Ring, Track, Voice } from "./player"
-import { length, size } from "./when"
+import { Ring, Track, Voice, type Sound } from "./player"
+import { length, moment, size } from "./when"
 
 export interface Attachment {
   key: string
@@ -70,6 +71,43 @@ export const view = (chat: number, m: Message, file: Attachment) =>
     chat,
   )
 
+// A voice or a track for the player. The message tells who speaks and when.
+export function soundOf(
+  a: Attachment,
+  chat = 0,
+  m?: { id: number; out: boolean; sender: string; date: number },
+): Sound {
+  const music = a.kind === "audio"
+  return {
+    // The key of a file is another one every time its chat is opened.
+    id: chat && m ? chat + "/" + m.id : a.key,
+    key: a.key,
+    duration: a.duration,
+    ready: a.ready,
+    kind: music ? "music" : "voice",
+    title: music
+      ? a.song?.title || a.name.replace(/\.\w+$/, "")
+      : m
+        ? m.out
+          ? "Вы"
+          : m.sender
+        : "Голосовое сообщение",
+    note: music ? (a.song?.artist ?? "") : m?.date ? moment(m.date) : "",
+    chat: chat || undefined,
+    message: m?.id,
+    cover: a.song?.cover,
+    mini: a.mini,
+  }
+}
+// What is loaded of the open chat, for the player: who speaks, and which tracks are near.
+let around = { chat: 0, messages: [] as Message[] }
+const tracks = (chat: number) =>
+  around.chat === chat
+    ? around.messages
+        .filter((m) => m.attachment?.kind === "audio" && !m.attachment.lost)
+        .map((m) => soundOf(m.attachment!, chat, m))
+    : []
+
 // Files that are saved or opened as soon as they arrive.
 const waiting = new Map<string, "save" | "view">()
 export async function saveAs(key: string) {
@@ -96,6 +134,7 @@ export function arrived(
   messages: Message[],
   problem: (text: string) => void,
 ) {
+  around = { chat, messages }
   if (!waiting.size) return
   for (const m of messages) {
     const a = m.attachment
@@ -117,6 +156,11 @@ export function arrived(
 // The last photos stay open: a row that comes back while scrolling gets the same
 // picture, and the browser does not unpack another copy of it every time.
 const recent = new Map<string, HTMLImageElement>()
+onLeave(() => {
+  around = { chat: 0, messages: [] }
+  waiting.clear()
+  recent.clear()
+})
 export function Photo({ src, broken }: { src: string; broken?: () => void }) {
   useEffect(() => {
     let image = recent.get(src)
@@ -232,6 +276,19 @@ export function Media({
       load()
   }, [a.key])
   const busy = a.progress ?? undefined
+  const sounding = () =>
+    soundOf(
+      a,
+      chat,
+      (!aside && around.chat === chat
+        ? around.messages.find((m) => m.id === id)
+        : undefined) ?? {
+        id,
+        out: false,
+        sender: "Голосовое сообщение",
+        date: 0,
+      },
+    )
   // A single emoji stays readable while its animation loads or cannot be played.
   if (fallback && (!a.ready || broken)) return <>{fallback}</>
   if (a.lost)
@@ -248,12 +305,11 @@ export function Media({
   if (a.kind === "audio")
     return (
       <Track
-        id={a.key}
-        src={src}
-        duration={a.duration}
-        name={a.name}
-        song={a.song}
-        mini={a.mini}
+        sound={sounding()}
+        queue={() => {
+          const all = aside ? [] : tracks(chat)
+          return all.some((s) => s.message === id) ? all : [sounding()]
+        }}
         bytes={a.size}
         busy={busy}
         start={a.ready ? undefined : load}
@@ -263,9 +319,7 @@ export function Media({
   if (a.kind === "voice")
     return (
       <Voice
-        id={a.key}
-        src={src}
-        duration={a.duration}
+        sound={sounding()}
         waveform={a.waveform}
         heard={a.heard !== false}
         busy={busy}

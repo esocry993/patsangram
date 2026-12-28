@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { onLeave } from "./ipc"
 import { command, explain, type Button, type Keyboard } from "./inbox"
 import type { Dialog, Message } from "./inbox"
 import { Icon } from "./icons"
@@ -190,6 +191,7 @@ type Commands = {
   button: string
 }
 const known = new Map<number, Commands>()
+onLeave(() => known.clear())
 // "Меню" beside the message line: everything that the bot understands.
 export function BotMenu({
   chat,

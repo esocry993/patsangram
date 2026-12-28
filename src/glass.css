@@ -24,6 +24,7 @@
     .chat-head > .person,
     .head-side:last-child,
     .pinned,
+    .player-bar,
     .composer .line-pill,
     .composer .round:not(.line-pill *, .send),
     .composer > p,
@@ -41,22 +42,25 @@
 [data-glass] .read-only:is(button):hover {
   background: color-mix(in srgb, var(--text) 14%, var(--glass));
 }
-[data-glass] :is(.chat-head, .pinned, .composer, .read-only) {
+[data-glass] :is(.chat-head, .pinned, .player-bar, .composer, .read-only) {
   color: #fff;
 }
 [data-glass][data-theme="light"]
-  :is(.chat-head, .pinned, .composer, .read-only) {
+  :is(.chat-head, .pinned, .player-bar, .composer, .read-only) {
   color: var(--text);
 }
 [data-glass]:not([data-theme="light"])
-  :is(.chat-head, .pinned, .composer, .read-only)
+  :is(.chat-head, .pinned, .player-bar, .composer, .read-only)
   :is(.flat, small:not(.online)) {
   color: rgb(255 255 255 / 86%);
 }
 [data-glass][data-theme="light"]
-  :is(.chat-head, .pinned, .composer, .read-only)
+  :is(.chat-head, .pinned, .player-bar, .composer, .read-only)
   small:not(.online) {
   color: rgb(20 30 40 / 66%);
+}
+[data-glass][data-theme="light"] .day {
+  color: rgb(20 30 40 / 78%);
 }
 [data-glass]:not([data-theme="light"]) .composer .context-line small {
   color: rgb(255 255 255 / 62%);
@@ -67,6 +71,11 @@
 }
 [data-glass][data-theme="light"] .composer textarea::placeholder {
   color: rgb(20 30 40 / 60%);
+}
+/* The player: what is behind the window shines through its cover. */
+[data-glass] .sheet[data-deck] {
+  background: color-mix(in srgb, var(--sheet) 56%, transparent);
+  backdrop-filter: blur(34px) saturate(170%);
 }
 /* Menus are read, so their glass is thicker. */
 [data-glass] :is(.context.sheet, .emoji-panel) {

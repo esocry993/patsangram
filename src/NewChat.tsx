@@ -1,9 +1,9 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { useEffect, useState } from "react"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { Icon } from "./icons"
-import { command, explain, type Inbox } from "./inbox"
+import { command, explain } from "./inbox"
 import { quietly } from "./native"
 import { Sheet } from "./Picker"
 import { choosePicture, Crop } from "./PicturePick"
@@ -140,7 +140,7 @@ export function NewChat({
     if (!photo) return
     // The new chat is open by now, its picture goes there.
     try {
-      const { active } = await invoke<Inbox>("inbox", { after: null })
+      const active = await invoke<number>("active_chat")
       await command({ kind: "chatPhoto", chat: active, image: photo })
     } catch {
       report("Чат создан, но фото поставить не удалось.")

@@ -1,7 +1,6 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::io::Write;
-use tauri::Manager;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -65,6 +64,7 @@ pub enum Inspect {
     },
     // A part of the history that is only looked at: nothing is marked as read.
     Peek {
+        ticket: u64,
         chat: i64,
         from: i64,
     },
@@ -117,6 +117,11 @@ pub enum Inspect {
     Tools {
         chat: i64,
     },
+    // The colours, the symbols and the background of a channel or a group.
+    Style {
+        chat: i64,
+    },
+    Symbols,
     Names {
         ids: Vec<i64>,
     },
@@ -193,6 +198,13 @@ pub enum Inspect {
     },
     Recent,
     Favorites,
+    // The saved GIFs, and those that are looked for. See gifs.rs.
+    Gifs,
+    Hunt {
+        chat: i64,
+        query: String,
+        offset: String,
+    },
     Known {
         ids: Vec<String>,
     },
@@ -207,6 +219,10 @@ pub enum Inspect {
     },
     Username {
         name: String,
+    },
+    // The files of a voice or of a list of tracks stay at hand when another chat is opened.
+    Keep {
+        keys: Vec<String>,
     },
     // Load a file of the shelf.
     Fetch {
@@ -270,6 +286,7 @@ pub(super) enum Step {
     Unseen,
     Plain,
     Tools(i64),
+    Style(i64),
     Replies,
     // Where the page of an album has begun, for the others nothing.
     Stories(Option<i64>),
@@ -297,6 +314,10 @@ pub(super) enum Step {
     Forwards,
     Posts,
     Stickers,
+    Gifs,
+    // First comes the name of the bot, then the bot.
+    Hunter(gifs::Hunt),
+    Found,
     Then(Value, Box<Step>),
     // What stands before the photos of a person: the one that the user has set for him.
     Portrait(i64),
@@ -309,7 +330,8 @@ pub(super) enum Step {
     People,
     Packs,
     Gifts,
-    Received,
+    // Whether the gifts belong to the user or to a channel where the user posts.
+    Received(bool),
     Worth,
     Username,
     Shelf(String),
@@ -322,16 +344,24 @@ pub(super) enum Step {
 impl Step {
     // The answer makes sense only while the same chat is open.
     pub(super) fn bound(&self) -> bool {
-        matches!(self, Step::Message | Step::Read)
+        matches!(
+            self,
+            Step::Message | Step::Read | Step::Hunter(_) | Step::Found
+        )
     }
 }
 
 #[tauri::command]
 pub async fn inspect(
     app: tauri::AppHandle,
-    service: tauri::State<'_, crate::dispatcher::Service>,
+    window: tauri::WebviewWindow,
+    service: crate::accounts::Mine,
     request: Inspect,
 ) -> Result<Value, ()> {
+    let peek = match &request {
+        Inspect::Peek { ticket, .. } => Some(*ticket),
+        _ => None,
+    };
     let preview = matches!(
         request,
         Inspect::Preview { .. } | Inspect::Custom { .. } | Inspect::Art { .. }
@@ -348,10 +378,14 @@ pub async fn inspect(
         .map_err(|_| ())?;
     rx.await.map_err(|_| ())?.map_err(|_| ())?;
     let value = result.await.map_err(|_| ())?.ok_or(())?;
+    if value["secret"] == true && peek.is_some_and(|ticket| !crate::guard::preview(&window, ticket))
+    {
+        return Err(());
+    }
     if !preview {
         return Ok(value);
     }
-    let root = app.path().app_local_data_dir().map_err(|_| ())?;
+    let (root, base) = (service.dir.clone(), service.root.clone());
     tauri::async_runtime::spawn_blocking(move || {
         if !value["tags"].is_null() {
             // A complete file is found by its key, a beginning lies among the files of TDLib.
@@ -367,7 +401,7 @@ pub async fn inspect(
         let p = std::path::Path::new(string(&value["path"]));
         // Some emoji are only a shape and take the colour of the text.
         let mark = if value["tint"] == true { "tint:" } else { "" };
-        crate::media::sticker_image(p, &root)
+        crate::media::sticker_image(p, &root, &base)
             .map(|data| Value::String(mark.to_owned() + &data))
             .ok_or(())
     })
@@ -525,7 +559,9 @@ impl Model {
             Inspect::Thumb { chat } => {
                 Query::Ready(self.dialogs.items.get(&chat)?.mini.as_str().into())
             }
-            Inspect::Peek { chat, from } if from >= 0 && self.dialogs.items.contains_key(&chat) => {
+            Inspect::Peek { chat, from, .. }
+                if from >= 0 && self.dialogs.items.contains_key(&chat) =>
+            {
                 pins::history(chat, from, vec![])
             }
             Inspect::Waiting { chat } if self.dialogs.items.contains_key(&chat) => Query::Ask(
@@ -563,6 +599,7 @@ impl Model {
             | Inspect::Ledger { .. }
             | Inspect::Checkout { .. }
             | Inspect::Pay { .. }) => return self.stars_query(request),
+            request @ (Inspect::Gifs | Inspect::Hunt { .. }) => return self.gif_query(request),
             request @ (Inspect::Members { .. } | Inspect::Events { .. }) => {
                 return self.crowd_query(request)
             }
@@ -654,6 +691,7 @@ impl Model {
             | Step::Posts
             | Step::Forwards) => self.managed(step, v),
             step @ (Step::Crowd(..) | Step::Events) => self.crowd_result(step, v),
+            step @ (Step::Gifs | Step::Hunter(_) | Step::Found) => self.gif_result(step, v),
             step @ (Step::Follow
             | Step::Behind(_)
             | Step::Invite(_)
@@ -773,6 +811,7 @@ impl Model {
                 let s = self.stickers.get(&file)?;
                 json!({"@type":"inputMessageSticker","sticker":{"@type":"inputSticker","sticker":{"@type":"inputFileId","id":file},"width":s["width"],"height":s["height"]},"emoji":s["emoji"]})
             }
+            Command::Gif { key, .. } => self.gif_content(&key)?,
             Command::Voice {
                 audio,
                 duration,

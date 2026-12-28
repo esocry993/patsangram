@@ -19,6 +19,8 @@ npm run desktop                           # собрать и запустить
 
 `cargo test live_history -- --ignored` открывает настоящий профиль. Запускайте его только на своём аккаунте и при закрытой программе.
 
+Вход можно проверить на [тестовых серверах Telegram](https://core.telegram.org/api/auth#test-accounts) с выдуманным номером: `TELEGRAM_TEST_SERVER=1 TEST_API=<id>:<hash> cargo test entrance_on_the_test -- --ignored`. Программа, собранная с `TELEGRAM_TEST_SERVER=1`, тоже ходит только туда. Дайте ей другой `identifier` через `TAURI_CONFIG`, чтобы она не открыла ваш обычный профиль.
+
 ## Своя сборка
 
 Папка `local` не попадает в Git и меняет только вашу сборку:

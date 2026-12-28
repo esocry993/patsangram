@@ -1,8 +1,8 @@
 import { version } from "../package.json"
 import { useEffect, useState, type ReactNode } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { Sheet } from "./Picker"
-import { NAME, OWN_EMOJI } from "./brand"
+import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { change, defaults, useSettings, type Settings } from "./settings"
 import { Account } from "./Account"
@@ -12,6 +12,7 @@ import { quietly } from "./native"
 import { Backdrop } from "./Backdrop"
 import { Business } from "./Business"
 import { Folders } from "./Folders"
+import { Licenses } from "./Licenses"
 import { Look } from "./Look"
 import { Group, Switch, Text } from "./Options"
 import { Premium } from "./Premium"
@@ -34,32 +35,39 @@ const sections: [Section, string][][] = [
     ["kept", "trash"],
   ],
 ]
-// The left button twice: an answer or a reaction.
-function DoubleClick({ s, premium }: { s: Settings; premium: boolean }) {
+// The reaction that is always at hand, and the left button pressed twice.
+function QuickReaction({ s, premium }: { s: Settings; premium: boolean }) {
   const [open, setOpen] = useState(false)
   const now = quick(s)
   return (
-    <Group title="Двойной щелчок по сообщению">
-      <label className="option">
-        <span>Что делает</span>
-        <select
-          aria-label="Двойной щелчок"
-          value={s.double}
-          onChange={(e) =>
-            change({ double: e.target.value as Settings["double"] })
-          }
-        >
-          <option value="reply">Отвечает</option>
-          <option value="react">Ставит реакцию</option>
-        </select>
-      </label>
-      {s.double === "react" && (
-        <button className="option quick-choice" onClick={() => setOpen(true)}>
-          <span>Быстрая реакция</span>
-          <i>
-            <Face of={{ ...now, emoji: s.quick }} />
-          </i>
-        </button>
+    <Group title="Быстрая реакция">
+      <Switch
+        label="Первой в меню сообщения"
+        on={s.quickOn}
+        set={(quickOn) => change({ quickOn })}
+      />
+      {s.quickOn && (
+        <>
+          <button className="option quick-choice" onClick={() => setOpen(true)}>
+            <span>Реакция</span>
+            <i>
+              <Face of={{ ...now, emoji: s.quick }} />
+            </i>
+          </button>
+          <label className="option">
+            <span>Двойной щелчок</span>
+            <select
+              aria-label="Двойной щелчок"
+              value={s.double}
+              onChange={(e) =>
+                change({ double: e.target.value as Settings["double"] })
+              }
+            >
+              <option value="reply">Отвечает</option>
+              <option value="react">Ставит реакцию</option>
+            </select>
+          </label>
+        </>
       )}
       {open && (
         <Sheet
@@ -93,6 +101,7 @@ const titles: Record<Section, string> = {
   premium: "Telegram Premium",
   business: "Telegram Бизнес",
   about: "О программе",
+  licenses: "Лицензии",
 }
 export type Section =
   | "account"
@@ -106,6 +115,7 @@ export type Section =
   | "premium"
   | "business"
   | "about"
+  | "licenses"
 
 export function SettingsView({
   me,
@@ -182,7 +192,9 @@ export function SettingsView({
           />
         </Group>
 
-        <DoubleClick s={s} premium={card?.premium === true} />
+        {s.reactions && (
+          <QuickReaction s={s} premium={card?.premium === true} />
+        )}
         <Group title="Отправка">
           <Switch
             label="Отправлять по Ctrl+Enter"
@@ -191,7 +203,7 @@ export function SettingsView({
             set={set("ctrlEnter")}
           />
           <Switch
-            label="Спрашивать перед отправкой стикера"
+            label="Спрашивать перед отправкой стикера и GIF"
             on={s.confirmSticker}
             set={set("confirmSticker")}
           />
@@ -229,18 +241,28 @@ export function SettingsView({
           </p>
           <button
             className="wide"
-            onClick={() => change({ ...defaults, recent: s.recent })}
+            onClick={() =>
+              change({
+                ...defaults,
+                recent: s.recent,
+                recentCustom: s.recentCustom,
+                used: s.used,
+              })
+            }
           >
             Сбросить настройки
           </button>
         </Group>
-        <p className="note">
-          {OWN_EMOJI
-            ? "Рисунки эмодзи принадлежат Apple и взяты из набора emoji-datasource-apple."
-            : "Рисунки эмодзи: Noto Color Emoji, Google, лицензия SIL OFL 1.1."}
-        </p>
+        <div className="part">
+          <button className="row" onClick={() => go("licenses")}>
+            <Icon name="file" size={24} />
+            <span>Лицензии</span>
+            <Icon name="right" size={17} />
+          </button>
+        </div>
       </>
     ),
+    licenses: <Licenses />,
   }
   return (
     <Sheet
@@ -259,7 +281,10 @@ export function SettingsView({
         <button
           className="flat step-back"
           aria-label="Назад к настройкам"
-          onClick={() => go()}
+          onClick={() => {
+            go(at === "licenses" ? "about" : undefined)
+            setCame(" page-back")
+          }}
         >
           <Icon name="back" />
         </button>

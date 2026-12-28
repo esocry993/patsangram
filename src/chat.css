@@ -94,6 +94,10 @@ aside > header .flat {
   width: 36px;
   height: 36px;
 }
+aside > header .flat[aria-expanded="true"] {
+  background: var(--press);
+  color: var(--text);
+}
 aside input,
 .sheet input:not([type="checkbox"], [type="range"]),
 .panel-search {
@@ -156,6 +160,62 @@ input[type="search"]::-webkit-search-cancel-button {
 .find-more:hover {
   background: var(--hover);
 }
+/* A strip that is moved sideways melts away at the side where it goes on. Its own scrolling
+   drives this, and a strip that fits has no scrolling and so no melting. */
+@property --melt-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --melt-right {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes melt-left {
+  from {
+    --melt-left: 0px;
+  }
+  to {
+    --melt-left: 26px;
+  }
+}
+@keyframes melt-right {
+  from {
+    --melt-right: 26px;
+  }
+  to {
+    --melt-right: 0px;
+  }
+}
+:is(
+  .folders,
+  .ribbon,
+  .reel,
+  .pack-row,
+  .packs .categories,
+  .reactions-line,
+  .walls-line,
+  .strip,
+  .albums,
+  .suggest.faces
+) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--melt-left),
+    #000 calc(100% - var(--melt-right)),
+    transparent
+  );
+  /* The time means nothing here, but without one the build writes a zero. */
+  animation:
+    melt-left 1s linear both,
+    melt-right 1s linear both;
+  animation-timeline: scroll(self inline);
+  animation-range:
+    0 26px,
+    calc(100% - 26px) 100%;
+}
 /* Folders: a quiet row of names, the line under the open one slides to the next. */
 .folders {
   position: relative;
@@ -212,8 +272,8 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 :root:not([data-still]) .folders > i {
   transition:
-    translate 0.26s var(--ease),
-    width 0.26s var(--ease);
+    translate var(--box) var(--soft),
+    width var(--box) var(--soft);
 }
 .part .folder-row.folder-row {
   gap: 0;
@@ -534,9 +594,14 @@ input[type="search"]::-webkit-search-cancel-button {
 .empty {
   justify-content: center;
 }
-.wall {
+.wall,
+.wall-layer {
   position: absolute;
   inset: 0;
+}
+/* The background of the next chat comes over the old one, see Wallpaper.tsx. */
+:root:not([data-still]) .wall-layer.coming {
+  animation: fade var(--swap) var(--soft);
 }
 .doodles {
   opacity: 0.085;
@@ -560,13 +625,15 @@ input[type="search"]::-webkit-search-cancel-button {
   pointer-events: auto;
 }
 .chat-head,
-.pinned {
+.pinned,
+.player-bar {
   position: relative;
   z-index: 1;
 }
 .chat-head > .person,
 .head-side:last-child,
-.pinned {
+.pinned,
+.player-bar {
   background: var(--side);
   box-shadow: var(--lift);
 }
@@ -660,8 +727,40 @@ input[type="search"]::-webkit-search-cancel-button {
   display: flex;
   flex-direction: column;
 }
-.scroll-area > div:not(.pill) {
+.scroll-area > div:not(.pill, .ghosts) {
   flex: 1;
+}
+/* The list of the chat that was just left, over the next one until that is drawn. */
+.history > .scroll-area.cover {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  pointer-events: none;
+}
+.scroll-area.cover,
+.scroll-area.cover * {
+  animation: none !important;
+}
+.scroll-area.cover.gone {
+  opacity: 0;
+  transition: opacity var(--swap) var(--soft);
+}
+/* Quiet outlines of messages while a chat comes from the network. */
+.ghosts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: auto;
+  padding: 0 clamp(10px, 2vw, 22px) calc(var(--low, 0px) + 10px);
+}
+.ghosts > i {
+  max-width: 420px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--in) 55%, transparent);
+}
+.ghosts > i.out {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--out) 45%, transparent);
 }
 .empty-chat {
   margin: auto;
@@ -886,8 +985,19 @@ input[type="search"]::-webkit-search-cancel-button {
   font-size: 13px;
 }
 .forwarded {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--accent);
   font-size: 0.9em;
+  text-align: left;
+}
+.forwarded:disabled {
+  opacity: 1;
+}
+.forwarded:hover:enabled b {
+  text-decoration: underline;
 }
 .quoted,
 .context-line {
@@ -1290,11 +1400,51 @@ input[type="search"]::-webkit-search-cancel-button {
 .voice-body {
   min-width: 0;
 }
+/* The button is full of colour until the message is heard. Then only its sign has the
+   colour, on a lighter ground that still stands out from the message. */
+.voice {
+  --rest: color-mix(in srgb, var(--text) 42%, transparent);
+  --past: var(--accent);
+}
+.out .voice {
+  --rest: color-mix(in srgb, var(--text) 46%, transparent);
+  --past: #fff;
+}
+[data-theme="light"] .out .voice {
+  --past: #3f9a3d;
+}
+.voice .round-button {
+  transition: background-color var(--fade);
+}
+.voice[data-heard] .round-button {
+  background: color-mix(in srgb, var(--accent) 30%, var(--in));
+  color: color-mix(in srgb, var(--accent) 72%, #fff);
+}
+.out .voice .round-button {
+  background: #fff;
+  color: var(--out);
+}
+.out .voice[data-heard] .round-button {
+  background: color-mix(in srgb, #fff 26%, var(--out));
+  color: #fff;
+}
+[data-theme="light"] .voice[data-heard] .round-button {
+  background: color-mix(in srgb, var(--accent) 20%, #fff);
+  color: var(--accent);
+}
+[data-theme="light"] .out .voice .round-button {
+  background: #46a043;
+  color: #fff;
+}
+[data-theme="light"] .out .voice[data-heard] .round-button {
+  background: #a9d99a;
+  color: #2f7d2d;
+}
 .wave {
   display: flex;
   align-items: center;
   gap: 2px;
-  height: 22px;
+  height: 25px;
   cursor: pointer;
   touch-action: none;
 }
@@ -1302,24 +1452,20 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: none;
   width: 2.5px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--text) 42%, transparent);
+  background: var(--rest);
 }
 .wave i.past {
-  background: var(--accent);
+  background: var(--past);
 }
-.out .wave i {
-  background: color-mix(in srgb, var(--text) 46%, transparent);
-}
-.out .wave i.past {
-  background: #fff;
-}
-[data-theme="light"] .out .wave i.past {
-  background: #3f9a3d;
+.wave i.now {
+  background-image: linear-gradient(var(--past), var(--past));
+  background-repeat: no-repeat;
 }
 .voice small {
   display: block;
-  margin-top: 2px;
+  margin-top: 1px;
   color: color-mix(in srgb, var(--text) 72%, transparent);
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
 .out :is(.voice, .document) small {
@@ -1840,10 +1986,11 @@ input[type="search"]::-webkit-search-cancel-button {
 .ribbon button:hover {
   background: rgb(128 140 152 / 18%);
 }
+/* Two and a half of them are seen: the half tells that there are more. */
 .reel {
   display: flex;
   flex: none;
-  width: 76px;
+  width: 95px;
   overflow-x: auto;
   border-radius: 11px;
   background: var(--press);
@@ -1853,7 +2000,7 @@ input[type="search"]::-webkit-search-cancel-button {
 .ribbon .reel button {
   width: 38px;
   border-radius: 11px;
-  scroll-snap-align: start;
+  scroll-snap-align: center;
 }
 .ribbon button[aria-current="true"] {
   background: rgb(128 140 152 / 26%);
@@ -1922,6 +2069,22 @@ input[type="search"]::-webkit-search-cancel-button {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
+}
+/* Some rows with one canvas over them, see Stickers.tsx. */
+.band {
+  position: relative;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: inherit;
+}
+.stickers .band > canvas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.stickers button[data-drawn] > i {
+  visibility: hidden;
 }
 .stickers button {
   aspect-ratio: 1;
@@ -2065,6 +2228,389 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--accent);
   font-size: 13.5px;
   font-weight: 600;
+}
+
+/* What is heard now, in the same place. */
+.player-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 48px;
+  margin: 4px 10px 0;
+  padding: 0 10px 0 7px;
+  border-radius: 24px;
+}
+.player-bar .flat {
+  width: 34px;
+  height: 34px;
+}
+.player-bar .flat:disabled {
+  opacity: 0.35;
+}
+.player-play {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--play);
+  color: #fff;
+}
+.player-play img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.player-play[data-cover]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 34%);
+}
+.player-play > span {
+  position: relative;
+  z-index: 1;
+}
+.player-name {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  padding: 5px 10px 6px;
+  text-align: left;
+}
+.player-name > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.player-name b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.player-name small:empty {
+  display: none;
+}
+.player-time {
+  flex: none;
+  margin-right: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.player-bar .player-speed {
+  width: auto;
+  min-width: 38px;
+  padding: 0 6px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.player-bar .player-speed[data-fast] {
+  color: var(--accent);
+}
+/* The line of the time at the lower edge. It is thin, but easy to press. */
+.player-line {
+  position: absolute;
+  right: 22px;
+  bottom: 0;
+  left: 22px;
+  height: 9px;
+  cursor: pointer;
+  touch-action: none;
+}
+.player-line::before,
+.player-line i {
+  content: "";
+  position: absolute;
+  inset: auto 0 1px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgb(128 140 152 / 30%);
+}
+.player-line i {
+  background: var(--accent);
+  transform-origin: 0 50%;
+}
+.player-line:is(:hover, :focus-visible)::before,
+.player-line:is(:hover, :focus-visible) i {
+  height: 4px;
+}
+/* No chat is open: the bar stands alone at the top. */
+.empty > .player-bar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+/* The whole player, in a window of its own and in the music of a profile */
+.sheet.box.player-sheet {
+  width: min(380px, calc(100vw - 24px));
+  height: min(700px, calc(92vh - var(--bar)));
+  background: var(--sheet);
+}
+/* A deck of a single track needs no list under it. */
+.sheet.box.player-sheet:not(:has(.deck-row)) {
+  height: auto;
+}
+/* The colours of the cover behind everything. */
+.sheet[data-deck]::before {
+  content: "";
+  position: absolute;
+  inset: -60px;
+  z-index: -1;
+  background: var(
+      --art,
+      radial-gradient(circle at 30% 10%, var(--button), transparent 60%)
+    )
+    center / cover;
+  filter: blur(42px) saturate(1.5);
+  opacity: 0.5;
+  pointer-events: none;
+}
+[data-theme="light"] .sheet[data-deck]::before {
+  opacity: 0.34;
+}
+.deck {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.deck > section {
+  display: grid;
+  justify-items: center;
+  padding: 6px 12px 14px;
+  text-align: center;
+}
+.deck-art {
+  display: grid;
+  place-items: center;
+  width: min(220px, 34vh);
+  aspect-ratio: 1;
+  margin: 4px 0 20px;
+  overflow: hidden;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  box-shadow: 0 14px 38px rgb(0 0 0 / 34%);
+  color: color-mix(in srgb, var(--text) 62%, transparent);
+  scale: 0.93;
+}
+.deck-art[data-playing] {
+  scale: 1;
+}
+.deck-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.deck h3,
+.deck section > p {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deck h3 {
+  font-size: 18px;
+  font-weight: 650;
+}
+.deck section > p {
+  color: color-mix(in srgb, var(--text) 66%, transparent);
+}
+.deck-line {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  margin-top: 12px;
+  cursor: pointer;
+  touch-action: none;
+}
+.deck-line::before,
+.deck-line i {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+.deck-line i {
+  background: var(--text);
+}
+.deck-line i::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.deck-line:is(:hover, :focus-visible) i::after {
+  opacity: 1;
+}
+.deck-time {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.sheet .deck-time small,
+.sheet .deck-row :is(small, time) {
+  color: color-mix(in srgb, var(--text) 62%, transparent);
+}
+.deck-keys {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto 1fr;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 4px;
+}
+.deck-keys > .flat:disabled {
+  opacity: 0.32;
+}
+.deck-speed {
+  justify-self: start;
+  width: auto;
+  min-width: 42px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-weight: 650;
+}
+.deck-play {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  background: var(--text);
+  color: var(--sheet);
+  transition: scale 0.14s;
+}
+.deck-play:active {
+  scale: 0.94;
+}
+.deck-loud {
+  position: relative;
+  justify-self: end;
+}
+/* The level stands over its button. The empty edge below it belongs to it too, so that
+   the pointer does not lose it on the way. */
+.deck-level {
+  position: absolute;
+  z-index: 1;
+  bottom: 100%;
+  left: 50%;
+  padding-bottom: 6px;
+  translate: -50% 6px;
+  opacity: 0;
+  visibility: hidden;
+}
+.deck-loud:is(:hover, :has(:focus-visible, input:active)) > .deck-level {
+  translate: -50% 0;
+  opacity: 1;
+  visibility: visible;
+}
+.deck-loud input[type="range"] {
+  display: block;
+  appearance: none;
+  box-sizing: border-box;
+  width: 40px;
+  min-width: 0;
+  height: 132px;
+  margin: 0;
+  padding: 13px 0;
+  border-radius: 14px;
+  background:
+    linear-gradient(
+        to top,
+        var(--text) calc(var(--at) * 0.877 + 6px),
+        color-mix(in srgb, var(--text) 20%, transparent) 0
+      )
+      center / 4px 106px no-repeat,
+    var(--menu, var(--sheet));
+  box-shadow: 0 6px 22px rgb(0 0 0 / 34%);
+  writing-mode: vertical-lr;
+  direction: rtl;
+  cursor: pointer;
+}
+.deck-loud input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.deck .songs > p {
+  padding: 14px;
+  color: var(--dim);
+  text-align: center;
+}
+.song.deck-row {
+  width: 100%;
+  padding: 6px 12px;
+  border-radius: 12px;
+  text-align: left;
+}
+.deck-row:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.deck-row > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.deck-row > span > :is(b, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deck-row b {
+  font-weight: 600;
+}
+.deck-row[aria-current] b {
+  color: var(--accent);
+}
+.deck-row time {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.deck-mini {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: color-mix(in srgb, var(--text) 62%, transparent);
+}
+.deck-mini img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.deck-mini > i {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 40%);
+  color: #fff;
 }
 
 /* A look into a chat without opening it */
@@ -2620,6 +3166,45 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 12px;
   object-fit: contain;
 }
+/* A photo is pressed to draw on it. The brush tells so when the cursor is there. */
+.attached-edit {
+  position: relative;
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  cursor: pointer;
+}
+.attached-edit > .icon {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  box-sizing: content-box;
+  padding: 7px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 52%);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.attached-edit:is(:hover, :focus-visible) > .icon {
+  opacity: 1;
+}
+.editing {
+  position: fixed;
+  inset: var(--bar) 0 0;
+  width: 100vw;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+}
+.editing::backdrop {
+  background: none;
+}
 .attached-file {
   display: flex;
   align-items: center;
@@ -2908,7 +3493,7 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 13px;
   box-shadow: var(--lift-high);
 }
-.context.sheet::backdrop {
+:is(.context, .drawer).sheet::backdrop {
   background: none;
 }
 .context > .sheet-body {
@@ -2995,7 +3580,7 @@ div.read-line:hover {
   flex: none;
   gap: 1px 0;
 }
-/* One line that is turned by the wheel, five of them are seen. */
+/* One line that is turned by the wheel, five and a half of them are seen. */
 .reactions-line {
   display: flex;
   grid-column: span 5;
@@ -3004,11 +3589,16 @@ div.read-line:hover {
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
-.reactions[data-open] .reactions-line {
-  overflow: hidden;
-}
 .reactions-line button {
   flex: none;
+  margin-inline: calc((100% / 5.5 - 38px) / 2);
+}
+/* Opened, it is the first row of the grid below. */
+.reactions[data-open] .reactions-line {
+  overflow: hidden;
+  mask-image: none;
+}
+.reactions[data-open] .reactions-line button {
   margin-inline: calc((20% - 38px) / 2);
 }
 /* The rows grow from nothing to their own height. */
@@ -3127,6 +3717,31 @@ div.read-line:hover {
 }
 .quick-sheet .reactions-grid {
   max-height: min(420px, 60vh);
+}
+/* Whose work is inside, and on which terms */
+.licenses summary {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: var(--small);
+  cursor: pointer;
+  list-style: none;
+}
+.licenses summary:hover {
+  background: var(--press);
+}
+.licenses summary > span {
+  flex: 1;
+  min-width: 0;
+}
+.licenses p {
+  padding: 4px 12px 12px;
+  color: var(--dim);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-line;
 }
 .people {
   display: flex;
@@ -3263,7 +3878,7 @@ div.read-line:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: opacity 0.15s;
+  transition: opacity var(--quick);
 }
 .sheet.settings.covered > header strong {
   opacity: 1;
@@ -3425,14 +4040,14 @@ div.read-line:hover {
   user-select: text;
 }
 
-/* Main menu slides from the left */
+/* Main menu: a panel of its own under its button. The head of the list of chats and the
+   bar of the window stay free. */
 .sheet.box.drawer {
-  inset: calc(var(--bar) + 2px) auto 8px 8px;
+  --under: calc(var(--bar) + 55px);
+  inset: var(--under) auto auto 12px;
   width: 300px;
-  height: auto;
-  max-height: none;
+  max-height: calc(100dvh - var(--under) - 8px);
   margin: 0;
-  background: var(--side);
 }
 .drawer > header {
   display: none;
@@ -3485,7 +4100,7 @@ div.read-line:hover {
   height: 62px;
   font-size: 23px;
 }
-.drawer-head > span:last-child {
+.drawer-who {
   display: grid;
   gap: 4px;
   min-width: 0;
@@ -4247,7 +4862,7 @@ mark {
 }
 .easel canvas {
   max-width: calc(100vw - 44px);
-  max-height: calc(100vh - 150px);
+  max-height: calc(100vh - 150px - var(--bar, 0px));
   cursor: crosshair;
   touch-action: none;
 }
@@ -4746,12 +5361,13 @@ mark {
 .pack-row button:hover {
   background: rgb(128 140 152 / 18%);
 }
-.cover {
+/* Of a set of stickers. The former chat over the next one has the same class. */
+span.cover {
   display: block;
   width: 28px;
   height: 28px;
 }
-.cover :is(img, video, canvas) {
+span.cover :is(img, video, canvas) {
   display: block;
   width: 100%;
   height: 100%;
@@ -4768,6 +5384,36 @@ mark {
   flex: 1 0 28px;
   width: auto;
   font-size: 18px;
+}
+/* GIFs in rows of one height */
+.gif-row {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.gif-row > * {
+  flex: 0 1 0;
+}
+.gif-cell {
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 9px;
+  background: var(--press) center / cover;
+}
+.gif-cell > :is(video, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.gif-cell:hover > :is(video, img) {
+  filter: brightness(1.12);
+}
+.gifs .panel-search {
+  flex: none;
+}
+.gifs .panel-list > section:first-child > .gif-row:first-child {
+  margin-top: 6px;
 }
 .packs .panel-list section {
   content-visibility: visible;
@@ -5473,8 +6119,21 @@ mark {
   width: 104px;
   height: 104px;
 }
+/* Larger than its place, so that no tip is cut off while it turns. */
+.star-3d {
+  width: 168px;
+  height: 168px;
+  margin: -32px;
+  border-radius: 50%;
+  cursor: grab;
+  touch-action: none;
+}
+.star-3d:active {
+  cursor: grabbing;
+}
 .stars-hero > i > svg:not(.icon) {
   position: absolute;
+  pointer-events: none;
   fill: #f7a81b;
   opacity: 0.75;
   transform: translate(var(--x), var(--y));
@@ -5726,6 +6385,66 @@ mark {
   color: var(--dim);
   font-size: 10.5px;
   font-style: normal;
+}
+/* How many of them there are, across the corner */
+.only-so-many {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 0;
+  width: 66px;
+  height: 66px;
+  overflow: hidden;
+  border-top-right-radius: inherit;
+  pointer-events: none;
+}
+.only-so-many > i {
+  position: absolute;
+  top: 14px;
+  right: -25px;
+  width: 98px;
+  background: #62b2f1;
+  color: #0b1f33;
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  white-space: nowrap;
+  rotate: 45deg;
+}
+.only-so-many[data-gone] > i {
+  background: #ee8a80;
+  color: #35100c;
+}
+.gifts > button > .avatar {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+/* Only the owner sees it. */
+.gift-veil {
+  position: absolute;
+  top: 39px;
+  left: calc(50% - 17px);
+  display: grid;
+  place-items: center;
+  place-self: start;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 46%);
+  color: #fff;
+  pointer-events: none;
+}
+[data-hidden] > .gift-art {
+  opacity: 0.72;
+}
+.gift-left {
+  color: var(--dim);
 }
 .gifts small {
   max-width: 100%;
@@ -6203,9 +6922,24 @@ mark {
     margin-right: 8px;
   }
   .messenger.opened aside,
-  .messenger:not(.opened) .empty,
+  .messenger:not(.opened) .empty:not(:has(.player-bar)),
   .grip {
     display: none;
+  }
+  /* Only the list of chats is here. The player goes on at its lower edge. */
+  .messenger:not(.opened) .empty {
+    position: fixed;
+    z-index: 2;
+    right: 8px;
+    bottom: 58px;
+    left: 8px;
+    height: 0;
+  }
+  .messenger:not(.opened) .empty > :not(.player-bar) {
+    display: none;
+  }
+  .messenger:not(.opened):has(.player-bar) aside {
+    padding-bottom: 58px;
   }
   .call,
   .call.seen {
@@ -6216,24 +6950,25 @@ mark {
     border-radius: 0;
   }
 }
-/* Movement: only opacity and transform, everything is short and happens once. */
+/* Movement: only opacity and transform, everything happens once. Times and curves are
+   in style.css next to --ease. */
 :root:not([data-still]) {
   .sheet.box[open]:not(.drawer) {
-    animation: open-box 0.2s var(--ease);
+    animation: open-box var(--box) var(--soft);
   }
   /* It grows out of the pressed gift, see GiftCard.tsx. */
   .sheet.box.grown[open] {
     animation: none;
   }
   /* The sparks fly out of the star once and stay. */
-  .stars-hero > i > .star-icon {
+  .stars-hero > i > :is(.star-icon, .star-3d) {
     animation: star-in 0.5s cubic-bezier(0.2, 1.4, 0.4, 1);
   }
   .stars-hero > i > svg:not(.icon) {
     animation: spark 0.7s cubic-bezier(0.16, 0.9, 0.3, 1) var(--wait) backwards;
   }
   .ledger {
-    animation: fade 0.18s ease-out;
+    animation: fade var(--fade) var(--soft);
   }
   .late {
     transition:
@@ -6241,11 +6976,11 @@ mark {
       opacity 0.28s;
   }
   .sheet[open]::backdrop {
-    animation: fade 0.18s ease-out;
+    animation: fade var(--box) var(--soft);
   }
   .context[open] {
     transform-origin: 0 0;
-    animation: open-menu 0.15s var(--ease);
+    animation: open-menu var(--menu-in) var(--soft);
   }
   .context.up[open] {
     transform-origin: 0 100%;
@@ -6254,15 +6989,16 @@ mark {
     transform-origin: 50% 0;
   }
   .drawer[open] {
-    animation: from-left 0.2s var(--ease);
+    transform-origin: 18px 0;
+    animation: drop-menu var(--menu-in) var(--soft);
   }
   .peek[open] {
-    animation: open-peek 0.24s cubic-bezier(0.2, 1, 0.3, 1) !important;
+    animation: open-peek var(--box) var(--soft) !important;
   }
   .leaving {
     z-index: 100;
     pointer-events: none;
-    animation: close-box 0.13s ease-in forwards !important;
+    animation: close-box var(--box-out) var(--leave) forwards !important;
   }
   .leaving.sheet {
     display: flex;
@@ -6273,59 +7009,72 @@ mark {
     box-shadow: 0 0 0 200vmax rgb(0 0 0 / 44%);
   }
   .leaving.drawer {
-    animation: to-left 0.15s ease-in forwards !important;
+    transform-origin: 18px 0;
+    box-shadow: var(--lift-high);
+    animation: lift-menu var(--menu-out) var(--leave) forwards !important;
   }
   .leaving.context,
   .leaving.emoji-panel {
-    animation: fade-away 0.1s ease-in forwards !important;
+    animation: close-menu var(--menu-out) var(--leave) forwards !important;
   }
   .viewer {
-    animation: fade 0.16s ease-out;
+    animation: fade var(--fade) var(--soft);
   }
   .zoom > i {
-    animation: fade 0.2s ease-out;
+    animation: fade var(--fade) var(--soft);
   }
   .zoom[data-leaving] > i {
     opacity: 0;
-    transition: opacity 0.18s;
+    transition: opacity var(--fade) var(--leave);
   }
   .viewer .stage > img {
-    transition: transform 0.18s var(--ease);
+    transition: transform var(--photo) var(--soft);
   }
   .viewer .stage[data-zoomed] > img {
     transition: none;
   }
   .viewer .stage.from-right {
-    animation: photo-right 0.2s var(--ease);
+    animation: photo-right var(--photo) var(--soft);
   }
   .viewer .stage.from-left {
-    animation: photo-left 0.2s var(--ease);
+    animation: photo-left var(--photo) var(--soft);
   }
   .viewer .stage:not(.from-left, .from-right) > img {
-    animation: open-photo 0.2s var(--ease);
+    animation: open-photo var(--photo) var(--soft);
   }
   .viewer.leaving-view {
     opacity: 0;
-    transition: opacity 0.1s ease-in;
+    transition: opacity var(--menu-out) var(--leave);
   }
   .page-in {
-    animation: page-in 0.2s var(--ease);
+    animation: page-in var(--page) var(--soft);
   }
   .page-back {
-    animation: page-back 0.2s var(--ease);
+    animation: page-back var(--page) var(--soft);
   }
   .emoji-panel {
     transform-origin: 100% 100%;
-    animation: open-menu 0.17s var(--ease);
+    animation: open-menu var(--menu-in) var(--soft);
   }
   .panel-list,
   .packs {
-    animation: fade 0.16s ease-out;
+    animation: fade var(--fade) var(--soft);
   }
+  /* A chat opened from the empty window fades in. Between two chats the old list fades
+     away over the new one instead, see useCover in Timeline.tsx. */
   .scroll-area,
   .conversation > .pinned,
+  .player-bar,
   .peek-list > .entry {
-    animation: fade 0.16s ease-out;
+    animation: fade var(--swap) var(--soft);
+  }
+  .history[data-handed] > .scroll-area {
+    animation: none;
+  }
+  .ghosts,
+  /* After the outlines the list itself comes softly. */
+  .scroll-area.awaited > [data-virtuoso-scroller] {
+    animation: fade var(--fade) var(--soft);
   }
   .entry.fresh > :is(.bubble, .with-buttons) {
     transform-origin: 0 100%;
@@ -6339,7 +7088,7 @@ mark {
   .context-line,
   .composer > p,
   .read-only {
-    animation: rise 0.18s ease-out;
+    animation: rise var(--fade) var(--soft);
   }
   .composer .send .icon,
   .composer form > .round:last-child .icon,
@@ -6351,14 +7100,14 @@ mark {
   .update,
   .jump,
   .notice {
-    animation: rise 0.22s var(--ease);
+    animation: rise var(--box) var(--soft);
   }
   .call,
   .empty > .pill,
   .settings .me,
   .place .facts,
   .place .part {
-    animation: fade 0.2s ease-out;
+    animation: fade var(--fade) var(--soft);
   }
   .reactions-rest {
     transition:
@@ -6367,6 +7116,19 @@ mark {
   }
   .reactions-more .icon {
     transition: rotate 0.24s;
+  }
+  /* The cover steps back while the music waits. */
+  .deck-art {
+    transition: scale 0.36s var(--soft);
+  }
+  .deck-level {
+    transition:
+      opacity 0.16s 0.12s,
+      translate 0.16s 0.12s var(--ease),
+      visibility 0s 0.28s;
+  }
+  .deck-loud:is(:hover, :has(:focus-visible, input:active)) > .deck-level {
+    transition-delay: 0s;
   }
   .dialog-row,
   .row,
@@ -6422,9 +7184,10 @@ mark {
     opacity: 0;
   }
 }
-@keyframes fade-away {
+@keyframes close-menu {
   to {
     opacity: 0;
+    transform: scale(0.97);
   }
 }
 @keyframes photo-right {
@@ -6480,14 +7243,16 @@ mark {
     transform: scale(0.94);
   }
 }
-@keyframes from-left {
+@keyframes drop-menu {
   from {
-    transform: translateX(calc(-100% - 24px));
+    opacity: 0;
+    transform: translateY(-10px) scale(0.95);
   }
 }
-@keyframes to-left {
+@keyframes lift-menu {
   to {
-    transform: translateX(calc(-100% - 24px));
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
   }
 }
 @keyframes page-in {
@@ -6709,9 +7474,14 @@ mark {
 .blast {
   position: fixed;
   z-index: 60;
-  inset: var(--bar) 0 0;
+  inset: 0;
   width: 100%;
-  height: calc(100% - var(--bar));
+  height: 100%;
+  /* It melts away at every side, so that nowhere is a line where it ends. */
+  mask-image:
+    linear-gradient(transparent, #000 16%, #000 84%, transparent),
+    linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+  mask-composite: intersect;
   pointer-events: none;
 }
 
@@ -6749,12 +7519,12 @@ mark {
     0 4px 12px rgb(0 0 0 / 26%);
 }
 :root:not([data-still]) .popup {
-  animation: popup 0.26s var(--ease);
+  animation: popup var(--box) var(--soft);
 }
 :root:not([data-still]) .popup-out {
   opacity: 0;
   translate: 40px 0;
-  transition: 0.16s ease-in;
+  transition: var(--box-out) var(--leave);
 }
 @keyframes popup {
   from {

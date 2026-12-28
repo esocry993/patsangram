@@ -1,7 +1,7 @@
 {
   "name": "patsangram",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
@@ -27,6 +27,6 @@
     "vite": "^8",
     "playwright-core": "1.66.1"
   },
-  "description": "Поцанграм, неофициальный клиент Telegram",
+  "description": "Поцанграмм, неофициальный клиент Telegram",
   "license": "GPL-3.0-or-later"
 }

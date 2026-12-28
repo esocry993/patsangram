@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
+import { invoke } from "./ipc"
 import { Icon } from "./icons"
 import type { Dialog, How } from "./inbox"
 import { HowMenu } from "./Later"
+import { useFarewell } from "./motion"
 import { picture } from "./native"
+import { PhotoEditor } from "./PhotoEditor"
 import { Sheet, type Point } from "./Picker"
 import { plural, size } from "./when"
 
@@ -56,6 +60,7 @@ export function Attached({
   blocked,
   add,
   remove,
+  edit,
   send,
   close,
   children,
@@ -69,11 +74,21 @@ export function Attached({
   blocked: boolean
   add: () => void
   remove: (file: Upload) => void
+  // The changed photo takes the place of the chosen one, whose file stays as it is.
+  edit: (file: Upload, picture: Blob) => Promise<void>
   send: (how?: How) => void
   close: () => void
   children: ReactNode
 }) {
   const [menu, setMenu] = useState<Point>()
+  const [editing, setEditing] = useState<{ file: Upload; src: string }>()
+  const [openError, setOpenError] = useState(false)
+  const request = useRef(0)
+  useEffect(() => {
+    return () => {
+      request.current++
+    }
+  }, [files, busy, manner.raw, chat.id])
   const seen = files.some((f) => f.format !== "file")
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -81,6 +96,18 @@ export function Attached({
     list.current?.scrollTo({ top: list.current.scrollHeight })
   }, [files.length])
   const one = files.length === 1 ? files[0] : undefined
+  // The window has only a small copy, the whole photo is asked for again.
+  const open = async (file: Upload) => {
+    const mine = ++request.current
+    setOpenError(false)
+    const src = await invoke<string | null>("staged_photo", {
+      chat: chat.id,
+      token: file.token,
+    }).catch(() => null)
+    if (mine !== request.current) return
+    if (src) setEditing({ file, src })
+    else setOpenError(true)
+  }
   const cross = (f: Upload) =>
     !one && (
       <button
@@ -104,7 +131,11 @@ export function Attached({
         {files.map((f) =>
           f.preview && !manner.raw ? (
             <figure key={f.token}>
-              <Seen file={f} single={!!one} />
+              <Seen
+                file={f}
+                single={!!one}
+                open={f.format === "photo" && !busy ? () => open(f) : undefined}
+              />
               {cross(f)}
             </figure>
           ) : (
@@ -145,6 +176,7 @@ export function Attached({
       </div>
       <div className="caption">{children}</div>
       {issue && <p role="alert">{issue}</p>}
+      {openError && <p role="alert">Не удалось открыть фото.</p>}
       <div className="buttons">
         <button onClick={close}>Отмена</button>
         <button
@@ -167,10 +199,65 @@ export function Attached({
           close={() => setMenu(undefined)}
         />
       )}
+      {editing && (
+        <Editing
+          src={editing.src}
+          ready={async (picture) => {
+            await edit(editing.file, picture)
+            setEditing(undefined)
+          }}
+          close={() => setEditing(undefined)}
+        />
+      )}
     </Sheet>
   )
 }
-function Seen({ file, single }: { file: Upload; single: boolean }) {
+// The editor of the photo window, over everything that is open here.
+function Editing({
+  src,
+  ready,
+  close,
+}: {
+  src: string
+  ready: (picture: Blob) => Promise<void>
+  close: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useFarewell(ref)
+  useEffect(() => ref.current?.showModal(), [])
+  return createPortal(
+    <dialog
+      ref={ref}
+      className="editing"
+      aria-label="Редактирование фото"
+      // The editor has its own way with Escape.
+      onCancel={(e) => {
+        e.stopPropagation()
+        e.preventDefault()
+      }}
+      onClose={(e) => {
+        e.stopPropagation()
+        close()
+      }}
+    >
+      <PhotoEditor
+        src={src}
+        ready={{ label: "Готово", run: ready }}
+        close={close}
+      />
+    </dialog>,
+    document.body,
+  )
+}
+function Seen({
+  file,
+  single,
+  open,
+}: {
+  file: Upload
+  single: boolean
+  open?: () => void
+}) {
   const [broken, setBroken] = useState(false)
   if (broken)
     return (
@@ -182,12 +269,25 @@ function Seen({ file, single }: { file: Upload; single: boolean }) {
         </span>
       </div>
     )
-  return (
+  const image = (
     <img
       className={single ? "attached-photo" : "attached-tile"}
       src={file.preview!}
       alt={file.name}
       onError={() => setBroken(true)}
     />
+  )
+  if (!open) return image
+  return (
+    <button
+      type="button"
+      className="attached-edit"
+      title="Редактировать"
+      aria-label={"Редактировать " + file.name}
+      onClick={open}
+    >
+      {image}
+      <Icon name="brush" size={18} />
+    </button>
   )
 }

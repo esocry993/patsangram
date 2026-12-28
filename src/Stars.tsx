@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { Avatar } from "./Avatar"
 import { cardReady, digits, price, type Card } from "./card"
 import { Icon } from "./icons"

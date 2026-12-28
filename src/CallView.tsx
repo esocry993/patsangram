@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import { invoke } from "./ipc"
 import { command, explain, type Call } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Link, listen } from "./call/link"

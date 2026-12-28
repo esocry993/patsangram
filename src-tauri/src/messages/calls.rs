@@ -38,7 +38,7 @@ pub struct Call {
     avatar: i64,
     out: bool,
     video: bool,
-    state: &'static str,
+    pub(super) state: &'static str,
     reason: &'static str,
     emojis: Vec<String>,
     // Servers and the key, given out once by the request "line".

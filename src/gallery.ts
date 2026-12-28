@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, onLeave } from "./ipc"
 import type { Attachment } from "./Media"
 import { settings } from "./settings"
 
@@ -21,9 +21,12 @@ export type Album = { shots: Shot[]; chat: number }
 const key = "rustgram.gallery"
 export function showGallery(shots: Shot[], index: number, chat = 0) {
   try {
-    const album: Album = { shots: shots.slice(0, 500), chat }
+    const from = Math.max(0, index - 499)
+    const album: Album = { shots: shots.slice(from, from + 500), chat }
     localStorage.setItem(key, JSON.stringify(album))
-  } catch {}
+  } catch (error) {
+    return Promise.reject(error)
+  }
   return invoke("viewer", {
     key: shots[index].file.key,
     full: settings().viewerFull,
@@ -37,3 +40,5 @@ export function gallery(): Album {
   } catch {}
   return { shots: [], chat: 0 }
 }
+
+onLeave(() => localStorage.removeItem(key))
