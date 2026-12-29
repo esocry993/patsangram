@@ -85,11 +85,20 @@ if (clean)
       ...["/v", name, "/t", "REG_SZ", "/f"],
       ...["/d", `--remote-debugging-port=${PORT}`],
     ])
+// Among the programs of GitHub there are copies of our libraries, and Windows would take one of
+// them instead of a broken own one. People have nothing of the kind.
+for (const name of Object.keys(env)) if (/^path$/i.test(name)) delete env[name]
+env.Path = "C:\\Windows\\System32;C:\\Windows"
 for (const name of Object.keys(env))
   if (/^(TELEGRAM|UPDATE_REPO|GITHUB|GH_)/.test(name)) delete env[name]
 const profile = path.join(local, copy ?? "dev.potsangram.desktop")
 const former = path.join(local, copy ?? "dev.rustgram.desktop")
 
+// For which processor a program or a library is made: 0x8664 is x64.
+function kind(file) {
+  const data = fs.readFileSync(file)
+  return data.readUInt16LE(data.readUInt32LE(0x3c) + 4)
+}
 function install(dir) {
   let homes = [path.join(root, "program")]
   if (clean) {
@@ -104,6 +113,9 @@ function install(dir) {
     .flatMap((home) => PROGRAMS.map((name) => path.join(home, name)))
     .filter((file) => fs.existsSync(file))
   assert.equal(found.length, 1, "Программа установлена один раз")
+  for (const file of fs.readdirSync(path.dirname(found[0])))
+    if (/\.(exe|dll)$/i.test(file) && file !== "uninstall.exe")
+      assert.equal(kind(path.join(path.dirname(found[0]), file)), 0x8664, file)
   return found[0]
 }
 // The program goes, what belongs to its user stays. Then that goes too: the next copy begins

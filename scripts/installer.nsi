@@ -3,6 +3,7 @@
 Unicode true
 !include MUI2.nsh
 !include nsDialogs.nsh
+!include x64.nsh
 !define NAME "Potsangram"
 !define PROGRAM "Potsangram.exe"
 !define LIST "Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -72,6 +73,31 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; 1444 for the version 14.44, 0 when some part of it is missing.
+!macro Runtime RESULT
+  Push $1
+  Push $2
+  StrCpy $2 0
+  ${DisableX64FSRedirection}
+  ${If} ${FileExists} "$SYSDIR\vcruntime140.dll"
+  ${AndIf} ${FileExists} "$SYSDIR\vcruntime140_1.dll"
+    ClearErrors
+    GetDLLVersion "$SYSDIR\msvcp140.dll" $1 $2
+    ${If} ${Errors}
+      StrCpy $2 0
+    ${Else}
+      IntOp $2 $1 >> 16
+      IntOp $2 $2 * 100
+      IntOp $1 $1 & 0xFFFF
+      IntOp $2 $2 + $1
+    ${EndIf}
+  ${EndIf}
+  ${EnableX64FSRedirection}
+  StrCpy ${RESULT} $2
+  Pop $2
+  Pop $1
+!macroend
+
 Section
   !insertmacro Close "${EARLIER}"
   !insertmacro Close "${PROGRAM}"
@@ -114,6 +140,15 @@ Section
   ${AndIfNot} ${Silent}
     MessageBox MB_YESNO|MB_ICONINFORMATION "Для работы нужен компонент Windows WebView2, на этом компьютере его нет. Скачать его с сайта Microsoft?" IDNO +2
     ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+  ${EndIf}
+
+  ; TDLib is made with Visual C++ 14.44 and needs its runtime, not older than 14.40. This
+  ; installer is a 32-bit program, without the switch it would look at the wrong folder.
+  !insertmacro Runtime $0
+  ${If} $0 < 1440
+  ${AndIfNot} ${Silent}
+    MessageBox MB_YESNO|MB_ICONINFORMATION "Для работы нужен компонент Microsoft Visual C++ (x64), на этом компьютере его нет или он старый. Скачать его с сайта Microsoft? Установите его и запустите ${NAME}." IDNO +2
+    ExecShell "open" "https://aka.ms/vs/17/release/vc_redist.x64.exe"
   ${EndIf}
 SectionEnd
 

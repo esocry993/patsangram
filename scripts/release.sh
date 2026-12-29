@@ -34,8 +34,14 @@ rm -rf release && mkdir -p release/stage
 stage=$root/release/stage
 cp "$made/potsangram.exe" "$stage/Potsangram.exe"
 cp "$dll" "$stage/tdjson.dll"
-loader=$(find "$made" -name WebView2Loader.dll | head -1)
+# The same name lies there for three kinds of processors. With the wrong one the program does
+# not start at all (0xc000007b), as it was in 0.9.0.
+loader=$(find "$made" -path '*/x64/WebView2Loader.dll' | head -1)
 cp "$loader" "$stage/"
+for file in "$stage"/*.exe "$stage"/*.dll; do
+  x86_64-w64-mingw32-objdump -f "$file" | grep -q 'file format pei-x86-64' ||
+    { echo "::error::Не для x64: $(basename "$file")" >&2; exit 1; }
+done
 cp LICENSE "$stage/LICENSE.txt"
 node scripts/licenses.mjs $target "$stage/THIRD-PARTY-LICENSES.txt"
 node scripts/privacy.mjs --files "$stage"
