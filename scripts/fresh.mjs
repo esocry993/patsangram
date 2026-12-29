@@ -75,6 +75,16 @@ const env = {
   APPDATA: path.join(user, "AppData", "Roaming"),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}`,
 }
+// The machines of GitHub run everything as an administrator, and then the browser inside of
+// the program does not listen to the variable above, only to the rules of the computer.
+if (clean)
+  for (const name of PROGRAMS)
+    execFileSync("reg", [
+      "add",
+      "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments",
+      ...["/v", name, "/t", "REG_SZ", "/f"],
+      ...["/d", `--remote-debugging-port=${PORT}`],
+    ])
 for (const name of Object.keys(env))
   if (/^(TELEGRAM|UPDATE_REPO|GITHUB|GH_)/.test(name)) delete env[name]
 const profile = path.join(local, copy ?? "dev.potsangram.desktop")
