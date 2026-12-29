@@ -37,6 +37,8 @@ export function Viewer({ first }: { first: string }) {
   // One photo and its number, counted from the newest.
   const [known, setKnown] = useState<{ id: number; from: number }>()
   const [error, setError] = useState("")
+  // The file that could not be loaded, or cannot be shown.
+  const [broken, setBroken] = useState("")
   const [loaded, setLoaded] = useState<Record<string, boolean>>({})
   const [menu, setMenu] = useState<Point>()
   const [note, setNote] = useState("")
@@ -92,6 +94,7 @@ export function Viewer({ first }: { first: string }) {
     data?.active === chat &&
     data.messages.some((m) => m.attachment?.key === key)
   const ready = !!file && (file.ready || !!loaded[key])
+  const failed = broken === key || (mine && !ready && !!file?.failed)
 
   // The neighbours: a page around the first photo, and more at the ends.
   const ends = useRef({ old: false, new: false, busy: false })
@@ -134,7 +137,8 @@ export function Viewer({ first }: { first: string }) {
     setTotal(0)
     setKnown(undefined)
     if (chat && at && file?.kind !== "gif") more(at, 20)
-  }, [chat, start])
+    // The same photo may be opened once more, that is a new album too.
+  }, [album, start])
   useEffect(() => {
     if (!chat || index < 0 || !found.length) return
     if (index < NEAR) more(items[0].id, 0)
@@ -170,16 +174,20 @@ export function Viewer({ first }: { first: string }) {
       setLoaded((old) => (old[key] ? old : { ...old, [key]: true })),
     )
   }
+  const load = () => {
+    // It was loaded once, but the picture does not open: it may be gone from the disk.
+    if (ready)
+      return void quietly({ kind: "fetch", key })
+        .then(() => setBroken(""))
+        .catch(() => {})
+    setBroken("")
+    void (
+      mine ? command({ kind: "fetch", chat, id: at, key }) : bring(shot)
+    ).catch(() => setBroken(key))
+  }
   useEffect(() => {
     if (!file || ready) return
-    if (!mine) {
-      bring(shot).catch(() => setError("Не удалось загрузить файл."))
-      return
-    }
-    if (file.progress === null && !file.failed)
-      command({ kind: "fetch", chat, id: at, key }).catch(() =>
-        setError("Не удалось загрузить файл."),
-      )
+    if (!mine || (file.progress === null && !file.failed)) load()
   }, [key, file?.ready, mine])
   useEffect(() => {
     if (!ready) return
@@ -226,12 +234,17 @@ export function Viewer({ first }: { first: string }) {
     setLeaving(true)
     // What was not waited for is not loaded any further.
     if (file && !ready) command({ kind: "cancel", key }).catch(() => {})
-    // The window fades away and only then is closed.
-    setTimeout(
+  }
+  // A new album can arrive in the same window during the closing fade.
+  // Only the album that started the close may finish it.
+  useEffect(() => {
+    if (!leaving) return
+    const timer = setTimeout(
       () => void invoke("close_viewer").catch(() => setLeaving(false)),
       still() ? 0 : 110,
     )
-  }
+    return () => clearTimeout(timer)
+  }, [leaving])
   const expand = () =>
     void invoke<boolean>("expand_viewer")
       .then((viewerFull) => {
@@ -248,6 +261,7 @@ export function Viewer({ first }: { first: string }) {
       setLeaving(false)
       setSmall(false)
       setError("")
+      setBroken("")
       setMode("look")
       setCame("")
       last.current = undefined
@@ -421,17 +435,29 @@ export function Viewer({ first }: { first: string }) {
         />
       ) : (
         <>
-          {!file || !ready ? (
+          {!file || !ready || failed ? (
             <div className="viewer-wait" onClick={close}>
-              {file ? (
-                <>
-                  {file.mini && (
-                    <img src={"data:image/jpeg;base64," + file.mini} alt="" />
-                  )}
-                  <Ring value={file.progress ?? 0} size={48} />
-                </>
+              {file?.mini && (
+                <img src={"data:image/jpeg;base64," + file.mini} alt="" />
+              )}
+              {file && !failed ? (
+                <Ring value={file.progress ?? 0} size={48} />
               ) : (
-                "Загрузка…"
+                <div role="alert">
+                  {file
+                    ? "Не удалось загрузить"
+                    : "Не удалось открыть. Закройте окно и нажмите ещё раз"}
+                  {file && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        load()
+                      }}
+                    >
+                      Повторить
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           ) : file.kind === "photo" ? (
@@ -442,6 +468,7 @@ export function Viewer({ first }: { first: string }) {
               quarter={quarter}
               zoom={zoom}
               close={close}
+              lost={() => setBroken(key)}
             />
           ) : (
             <Film
@@ -647,6 +674,7 @@ function Photo({
   quarter,
   zoom,
   close,
+  lost,
 }: {
   src: string
   // From which side it comes.
@@ -654,6 +682,8 @@ function Photo({
   quarter: number
   zoom: React.RefObject<((by: number, at?: Point) => void) | undefined>
   close: () => void
+  // There is no such picture.
+  lost: () => void
 }) {
   const [{ scale, x, y }, move] = useState({ scale: 1, x: 0, y: 0 })
   const stage = useRef<HTMLDivElement>(null)
@@ -693,6 +723,7 @@ function Photo({
         src={src}
         alt="Фотография"
         draggable={false}
+        onError={lost}
         style={{
           transform: `translate(${x}px, ${y}px) scale(${scale}) rotate(${-90 * quarter}deg)`,
         }}

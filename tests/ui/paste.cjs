@@ -356,7 +356,8 @@ module.exports = {
     await p.locator(".emoji-sheet .panel-list button").first().click()
     await p.keyboard.press("Escape")
     await p.locator(".emoji-sheet").waitFor({ state: "detached" })
-    assert.equal(await focused(), "Подпись")
+    // The caption gets the keys a moment after the panel is gone.
+    await p.waitForFunction((name) => document.activeElement.getAttribute("aria-label") === name, "Подпись")
   },
   async "the whole chat takes files that are carried over it"(p) {
     const at = () => p.evaluate(() => [...document.querySelectorAll(".bubble, .composer form")].map((e) => e.getBoundingClientRect().top).join())

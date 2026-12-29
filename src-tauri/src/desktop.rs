@@ -168,6 +168,11 @@ pub fn first_copy(_: bool) -> bool {
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
+// A page with nothing behind it, known before the first drawing, so that nothing dark flashes.
+// It runs before the page has its first element, and must not stumble over that.
+pub const CLEAR: &str = "new MutationObserver((_,o)=>{const r=document.documentElement;\
+    if(r){r.dataset.view='';o.disconnect()}}).observe(document,{childList:true});\
+    if(document.documentElement)document.documentElement.dataset.view='';";
 // Shows a photo or a video of the open chat in its own window.
 #[tauri::command]
 pub async fn viewer(
@@ -206,10 +211,8 @@ pub async fn viewer(
     .shadow(false)
     .transparent(true)
     .background_color(tauri::window::Color(0, 0, 0, 0))
-    // Known before the first drawing, so that nothing dark flashes.
-    .initialization_script(format!(
-        "document.documentElement.dataset.view = '';window.album={album}"
-    ))
+    // The album first: whatever happens after it, the page has what to show.
+    .initialization_script(format!("window.album={album};{CLEAR}"))
     .min_inner_size(SMALLEST.width, SMALLEST.height)
     .theme(Some(tauri::Theme::Dark))
     .enable_clipboard_access();
@@ -382,6 +385,10 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     let mut icon = TrayIconBuilder::with_id("main")
         .tooltip(NAME)
         .on_tray_icon_event(|tray, event| {
+            #[cfg(windows)]
+            if let TrayIconEvent::Enter { .. } = event {
+                crate::traymenu::near(tray.app_handle());
+            }
             let TrayIconEvent::Click {
                 button,
                 button_state: MouseButtonState::Up,

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Avatar } from "./Avatar"
 import { Icon } from "./icons"
 import { explain, set } from "./inbox"
+import { invoke } from "./ipc"
 import { get, quietly } from "./native"
 import { Group, Switch } from "./Options"
 import { Sheet } from "./Picker"
@@ -107,6 +108,27 @@ export function Privacy({
       .then((r) => setDays(r.days))
       .catch(() => {})
   }, [])
+  // The same switch stands in the menu near the clock.
+  const [ghost, setGhost] = useState<boolean>()
+  const hide = (on: boolean | null) =>
+    invoke<boolean>("ghost", { on })
+      .then((now) => {
+        setGhost(now)
+        if (on !== null) void load("ShowStatus")
+      })
+      .catch(() => {
+        if (on !== null)
+          setError("Не удалось переключить невидимку. Попробуйте ещё раз.")
+      })
+  useEffect(() => {
+    const again = () => {
+      void hide(null)
+      void load("ShowStatus")
+    }
+    void hide(null)
+    window.addEventListener("ghost", again)
+    return () => window.removeEventListener("ghost", again)
+  }, [])
   const change = (name: string, args: object) =>
     set(name, args).catch((e) => {
       setError(explain(e))
@@ -117,6 +139,15 @@ export function Privacy({
   return (
     <>
       {error && <p role="alert">{error}</p>}
+      <Group>
+        <Switch
+          label="Невидимка"
+          note="Никто не увидит, что вы в сети. Кому вы напишете, тому Telegram ненадолго покажет. Чужое время захода без Premium тоже скроется"
+          on={ghost ?? false}
+          disabled={ghost === undefined}
+          set={(on) => void hide(on)}
+        />
+      </Group>
       <Group>
         <button className="row" onClick={() => setOpen("blocked")}>
           <Icon name="hand" size={24} />
@@ -197,7 +228,10 @@ export function Privacy({
           setting={picked}
           rules={all[picked[0]]}
           close={() => setOpen(undefined)}
-          done={() => void load(picked[0])}
+          done={() => {
+            void load(picked[0])
+            if (picked[0] === "ShowStatus") void hide(null)
+          }}
         />
       )}
     </>

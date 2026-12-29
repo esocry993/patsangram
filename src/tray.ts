@@ -23,11 +23,14 @@ function tell() {
     return [name, parts(getComputedStyle(probe).color)]
   })
   probe.remove()
-  const { glass, square, animations } = settings()
+  const { glass, square, animations, indicator, solid } = settings()
   const look = {
     ...Object.fromEntries(colours),
     glass,
     square,
+    indicator,
+    // The usual 76 of the slider is 0.8 here: what is behind is softened beforehand.
+    solid: 1 - (1 - solid / 100) / 1.2,
     still:
       !animations || matchMedia("(prefers-reduced-motion: reduce)").matches,
   }

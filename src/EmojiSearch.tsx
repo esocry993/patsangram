@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import groups from "./assets/emoji.json"
+import { still } from "./motion"
 import { Icon } from "./icons"
 import { onLeave } from "./ipc"
 import { get, quietly } from "./native"
@@ -42,10 +43,108 @@ onLeave(() => {
   moods = undefined
 })
 
-// What is looked for: a word, or one of the moods.
-export function useEmojiSearch() {
+// Category buttons and pack covers navigate inside the same list. Text alone filters it.
+export function useEmojiSearch(
+  ready = true,
+  allowed?: { emoji: string; custom: string | null }[],
+) {
   const [text, setText] = useState("")
-  const [mood, setMood] = useState<Mood>()
+  const [groups, setGroups] = useState(moods ?? [])
+  const [here, setHere] = useState("")
+  const list = useRef<HTMLDivElement>(null)
+  const aim = useRef<string>(undefined)
+  const frame = useRef(0)
+  useEffect(() => {
+    if (!ready) return
+    if (moods) return setGroups(moods)
+    let live = true
+    quietly<Mood[]>({ kind: "moods" })
+      .then((m) => {
+        if (!live) return
+        if (!m.length) throw m
+        setGroups((moods = m))
+      })
+      .catch(() => live && setGroups(spare()))
+    return () => {
+      live = false
+    }
+  }, [ready])
+  const categories = useMemo(() => {
+    const may =
+      allowed &&
+      new Set(allowed.filter((e) => !e.custom).map((e) => bare(e.emoji)))
+    return groups
+      .map((m, i) => ({
+        ...m,
+        id: "mood" + i,
+        // What the mood means in full, also what cannot be put here.
+        sense: m.emojis,
+        emojis: once(m.emojis).filter((e) => !may || may.has(bare(e))),
+      }))
+      .filter((m) => m.emojis.length)
+  }, [groups, allowed])
+  const sections = () =>
+    Array.from(
+      list.current?.querySelectorAll<HTMLElement>(
+        ":scope > section:not([hidden])",
+      ) ?? [],
+    )
+  const keyOf = (el?: HTMLElement) =>
+    el?.dataset.group ?? el?.dataset.pack ?? ""
+  function look() {
+    const box = list.current
+    if (!box) return
+    const top = box.getBoundingClientRect().top
+    const all = sections()
+    const at = all.findLast((el) => el.getBoundingClientRect().top <= top + 12)
+    const end =
+      box.scrollTop > 0 &&
+      box.scrollTop + box.clientHeight >= box.scrollHeight - 2
+    setHere(end ? (aim.current ?? keyOf(all.at(-1))) : keyOf(at))
+  }
+  const stop = () => {
+    aim.current = undefined
+    cancelAnimationFrame(frame.current)
+  }
+  function go(id: string) {
+    const box = list.current
+    const target = sections().find((el) => keyOf(el) === id)
+    if (!box || (id && !target)) return
+    stop()
+    aim.current = id
+    const start = performance.now()
+    const from = box.scrollTop
+    const step = (now: number) => {
+      if (!box.isConnected || (target && !target.isConnected)) return
+      const t = still() ? 1 : Math.min(1, (now - start) / 320)
+      // A custom pack may get its final height on the way.
+      const to = target
+        ? Math.min(
+            box.scrollHeight - box.clientHeight,
+            box.scrollTop +
+              target.getBoundingClientRect().top -
+              box.getBoundingClientRect().top,
+          )
+        : 0
+      box.scrollTop = from + (to - from) * (1 - (1 - t) ** 3)
+      if (t < 1) frame.current = requestAnimationFrame(step)
+      else setHere(id)
+    }
+    step(start)
+  }
+  const asking = !!text.trim()
+  useEffect(() => {
+    if (ready && !asking) look()
+    return stop
+  }, [ready, asking])
+  const track = {
+    ref: list,
+    onScroll: look,
+    onWheel: stop,
+    onPointerDown: stop,
+    onKeyDown: stop,
+  }
+  const mood = categories.find((m) => m.id === here)
   const [told, setTold] = useState<{ of: string; list: string[] }>()
   const word = text.trim().toLowerCase()
   // Telegram knows more words than the names here, slang and other languages too.
@@ -66,29 +165,28 @@ export function useEmojiSearch() {
       clearTimeout(timer)
     }
   }, [word])
-  const settled = !!mood || told?.of === word
+  const settled = told?.of === word
   const found = useMemo(
     () =>
-      mood
-        ? once(mood.emojis)
-        : once(
-            search(word).concat(told && told.of === word ? told.list : []),
-          ).slice(0, 200),
-    [word, mood, told],
+      once(
+        search(word).concat(told && told.of === word ? told.list : []),
+      ).slice(0, 200),
+    [word, told],
   )
   return {
     text,
     mood,
     found,
     settled,
-    asking: !!(word || mood),
-    write: (text: string) => {
-      setMood(undefined)
-      setText(text)
-    },
-    choose: (next?: Mood) => {
-      setText("")
-      setMood(next === mood ? undefined : next)
+    asking,
+    categories,
+    here,
+    track,
+    go,
+    write: setText,
+    clear: () => {
+      if (text) setText("")
+      else go("")
     },
   }
 }
@@ -130,35 +228,21 @@ export function SearchLine({
   // Ready to be written in from the beginning.
   focus?: boolean
 }) {
-  const [list, setList] = useState(moods ?? [])
+  const list = s.categories
   const input = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (moods) return
-    let live = true
-    quietly<Mood[]>({ kind: "moods" })
-      .then((m) => {
-        if (!m.length) throw m
-        moods = m
-        if (live) setList(m)
-      })
-      .catch(() => live && setList(spare()))
-    return () => {
-      live = false
-    }
-  }, [])
   useEffect(() => {
     if (focus) input.current!.focus({ preventScroll: true })
   }, [focus])
   return (
     <div className="panel-search emoji-search">
-      {s.mood ? (
+      {s.mood || s.asking ? (
         <button
           type="button"
           className="emoji-back"
           aria-label="Показать все"
           title="Показать все"
           onClick={() => {
-            s.choose()
+            s.clear()
             input.current!.focus({ preventScroll: true })
           }}
         >
@@ -179,7 +263,7 @@ export function SearchLine({
           // First what was found goes away, then the window.
           e.preventDefault()
           e.stopPropagation()
-          s.choose()
+          s.clear()
         }}
       />
       {!s.text && list.length > 0 && (
@@ -190,9 +274,9 @@ export function SearchLine({
                 key={m.name + m.file}
                 type="button"
                 title={m.name}
-                aria-pressed={s.mood === m}
+                aria-pressed={s.here === m.id}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => s.choose(m)}
+                onClick={() => s.go(m.id)}
               >
                 {m.file ? <Cover file={m.file} /> : m.emojis[0]}
               </button>

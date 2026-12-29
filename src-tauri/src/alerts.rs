@@ -142,7 +142,7 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .resizable(false)
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
-        .initialization_script("document.documentElement.dataset.view = ''")
+        .initialization_script(crate::desktop::CLEAR)
         .always_on_top(true)
         .skip_taskbar(true)
         // What the user is typing elsewhere is not interrupted.

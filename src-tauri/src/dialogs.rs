@@ -646,7 +646,8 @@ pub struct Dialogs {
     pub live: [usize; 2],
     // Chats with something unread, in the main list and in the archive, as Telegram counts
     // them: it knows of those that are not loaded here.
-    counts: [Option<i64>; 2],
+    counts: [Option<(i64, i64)>; 2],
+    messages: [Option<i64>; 2],
     // For so many seconds a gift can be changed for stars.
     pub sell_period: i64,
     // Gifts that went for good here, and whether they were changed for stars. A message
@@ -835,24 +836,53 @@ impl Dialogs {
             .map(|d| d.unread.max(1))
             .sum()
     }
-    // The circle on the icons: 2 when something waits in the main list, 1 when only in the
-    // archive. Muted chats count as well, the owner wants to know of all of them.
-    pub fn badge(&self) -> u8 {
-        let here = |archive: bool| {
-            self.items.values().any(|d| {
-                (d.unread > 0 || d.marked)
-                    && if archive {
-                        d.order == 0 && d.vault.0 > 0
-                    } else {
-                        d.order > 0
-                    }
+    // The badge counts messages, not chats. An unread mark alone is just a dot.
+    pub fn badge_messages(&self) -> i64 {
+        let count = |archive: bool| {
+            self.messages[archive as usize].unwrap_or_else(|| {
+                self.items
+                    .values()
+                    .filter(|d| {
+                        if archive {
+                            d.order == 0 && d.vault.0 > 0
+                        } else {
+                            d.order > 0
+                        }
+                    })
+                    .map(|d| d.unread)
+                    .sum()
             })
         };
-        let any = |at: usize| self.counts[at].map_or_else(|| here(at == 1), |n| n > 0);
-        match (any(0), any(1)) {
-            (true, _) => 2,
-            (_, true) => 1,
-            _ => 0,
+        count(false) + count(true)
+    }
+    // TDLib updates both totals when a mute expires, even for chats not loaded here.
+    // Until its first update use the effective notification settings of the loaded chats.
+    pub fn badge(&self) -> u8 {
+        let unread = |archive: bool| {
+            self.counts[archive as usize].unwrap_or_else(|| {
+                let mut total = 0;
+                let mut audible = 0;
+                for d in self.items.values().filter(|d| {
+                    (d.unread > 0 || d.marked)
+                        && if archive {
+                            d.order == 0 && d.vault.0 > 0
+                        } else {
+                            d.order > 0
+                        }
+                }) {
+                    total += 1;
+                    audible += i64::from(!self.muted(d));
+                }
+                (total, audible)
+            })
+        };
+        let (total, audible) = unread(false);
+        if audible > 0 {
+            2
+        } else if total > 0 || unread(true).0 > 0 {
+            1
+        } else {
+            0
         }
     }
     fn group(&self, d: &Dialog) -> Option<&Group> {
@@ -1299,14 +1329,18 @@ impl Dialogs {
                 self.users.insert(id, user);
                 return id == self.focus || id == self.me || shown && self.available(id);
             }
-            "updateUnreadChatCount" => {
+            "updateUnreadMessageCount" | "updateUnreadChatCount" => {
                 let at = match kind(&v["chat_list"]) {
                     "chatListMain" => 0,
                     "chatListArchive" => 1,
                     _ => return false,
                 };
+                if kind(v) == "updateUnreadMessageCount" {
+                    let count = num(&v["unread_count"]);
+                    return self.messages[at].replace(count) != Some(count);
+                }
                 let before = self.badge();
-                self.counts[at] = Some(num(&v["unread_count"]));
+                self.counts[at] = Some((num(&v["unread_count"]), num(&v["unread_unmuted_count"])));
                 return self.badge() != before;
             }
             "updateChatActiveStories" => {
@@ -2011,4 +2045,50 @@ fn only_those_who_may_be_removed_are_offered() {
             ("member", "гном", false)
         ]
     );
+}
+
+#[test]
+fn only_audible_chats_outside_the_archive_turn_the_badge_red() {
+    let mut d = Dialogs::default();
+    assert_eq!(d.badge(), 0);
+    d.items.insert(
+        5,
+        Dialog {
+            kind: "channel",
+            order: 1,
+            unread: 4,
+            ..Default::default()
+        },
+    );
+    d.update(&json!({"@type":"updateScopeNotificationSettings","scope":{"@type":"notificationSettingsScopeChannelChats"},"notification_settings":{"mute_for":900}}));
+    assert_eq!(d.badge(), 1);
+    assert_eq!(d.badge_messages(), 4);
+    let messages = |list, n| json!({"@type":"updateUnreadMessageCount", "chat_list":{"@type":list},"unread_count":n});
+    assert!(d.update(&messages("chatListMain", 12)));
+    assert!(d.update(&messages("chatListArchive", 4)));
+    assert_eq!(d.badge_messages(), 16);
+    assert!(d.update(&messages("chatListMain", 0)));
+    assert_eq!(d.badge_messages(), 4);
+    assert!(d.update(&messages("chatListArchive", 0)));
+    assert_eq!(d.badge_messages(), 0);
+    let mute = |seconds| json!({"@type":"updateChatNotificationSettings","chat_id":5,"notification_settings":{"use_default_mute_for":false,"mute_for":seconds}});
+    d.update(&mute(0));
+    assert_eq!(d.badge(), 2);
+    d.update(&mute(60));
+    assert_eq!(d.badge(), 1);
+    d.update(&mute(0));
+    d.items.get_mut(&5).unwrap().order = 0;
+    d.items.get_mut(&5).unwrap().vault.0 = 1;
+    assert_eq!(d.badge(), 1);
+    let count = |list, total, audible| json!({"@type":"updateUnreadChatCount","chat_list":{"@type":list},"unread_count":total,"unread_unmuted_count":audible});
+    d.update(&count("chatListArchive", 1, 1));
+    d.update(&count("chatListMain", 2, 0));
+    assert_eq!(d.badge(), 1);
+    // Temporary mute ends without a new message. A second account can still be grey.
+    assert!(d.update(&count("chatListMain", 2, 1)));
+    assert_eq!([1, d.badge(), 0].into_iter().max(), Some(2));
+    assert!(d.update(&count("chatListMain", 0, 0)));
+    assert_eq!(d.badge(), 1);
+    assert!(d.update(&count("chatListArchive", 0, 0)));
+    assert_eq!(d.badge(), 0);
 }

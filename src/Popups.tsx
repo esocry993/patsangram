@@ -133,14 +133,21 @@ export function Popups() {
         </button>
       )}
       {list.map((p) => {
-        const show = settingsOf(p.account).alertShow
+        const { alertShow: show, square } = settingsOf(p.account)
         return (
           <article
             key={p.id}
             className={"popup" + (leaving.includes(p.id) ? " popup-out" : "")}
           >
             <button className="popup-main" onClick={() => open(p)}>
-              <span className="popup-face">
+              <span
+                className="popup-face"
+                style={
+                  {
+                    "--face-radius": square ? "26%" : "50%",
+                  } as React.CSSProperties
+                }
+              >
                 {show === "none" || !p.chat ? (
                   <img src="/mini.svg" alt="" />
                 ) : (

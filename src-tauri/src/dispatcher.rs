@@ -62,6 +62,7 @@ struct Core {
     note: Option<&'static str>,
     unread: i64,
     badge: u8,
+    messages: i64,
 }
 impl Core {
     fn new(slot: u32, root: &std::path::Path) -> (Self, Arc<Service>) {
@@ -111,6 +112,7 @@ impl Core {
             note: None,
             unread: 0,
             badge: 0,
+            messages: 0,
         };
         (core, Arc::new(service))
     }
@@ -158,6 +160,7 @@ impl Core {
         self.owner = None;
         self.unread = 0;
         self.badge = 0;
+        self.messages = 0;
         self.model = Model::default();
         self.revision += 1;
         let empty = self.model.snapshot(self.revision);
@@ -430,6 +433,7 @@ impl Core {
             self.model.published();
             self.unread = self.model.dialogs.waiting();
             self.badge = self.model.dialogs.badge();
+            self.messages = self.model.dialogs.badge_messages();
             self.last = Instant::now();
             self.model.dirty = false;
         }
@@ -473,6 +477,7 @@ impl Core {
             step: self.view.step,
             unread: if self.ready() { self.unread } else { 0 },
             badge: if self.ready() { self.badge } else { 0 },
+            messages: if self.ready() { self.messages } else { 0 },
         }
     }
 }

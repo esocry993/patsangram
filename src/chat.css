@@ -96,44 +96,45 @@ aside > header .flat {
 }
 /* The own story stands beside the search while it lives. */
 .live-ring {
-  position: relative;
   display: grid;
   place-items: center;
   flex: none;
   cursor: pointer;
 }
-.live-ring::before {
+.live-ring,
+.portrait-photo.ring {
+  position: relative;
+  width: fit-content;
+  aspect-ratio: 1;
+}
+/* The gap is transparent, even on a painted profile. */
+:is(.live-ring, .portrait-photo.ring)::before {
   content: "";
   position: absolute;
+  pointer-events: none;
   inset: -4px;
+  padding: 2px;
   border-radius: 50%;
   background: linear-gradient(200deg, #3ddc9a, #3a9bf4);
-  mask: radial-gradient(
-    farthest-side,
-    transparent calc(100% - 2.4px),
-    #000 calc(100% - 1.8px)
-  );
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
   transition:
     opacity var(--box) var(--soft),
     transform var(--box) var(--spring);
 }
-.live-ring[data-seen]::before {
+:is(.live-ring, .portrait-photo.ring)[data-seen]::before {
   background: #7d8a97;
 }
 @starting-style {
-  .live-ring::before {
+  :is(.live-ring, .portrait-photo.ring)::before {
     opacity: 0;
     transform: scale(0.7);
   }
 }
-[data-square] .live-ring::before {
-  border: 2px solid #3a9bf4;
-  border-radius: 32%;
-  background: none;
-  mask: none;
-}
-[data-square] .live-ring[data-seen]::before {
-  border-color: #7d8a97;
+[data-square] :is(.live-ring, .portrait-photo.ring)::before {
+  border-radius: calc(26% + 2px);
 }
 .own-live .avatar {
   width: 26px;
@@ -582,14 +583,18 @@ input[type="search"]::-webkit-search-cancel-button {
   cursor: col-resize;
   touch-action: none;
 }
+[data-square] {
+  --face-radius: 26%;
+}
 .avatar {
   position: relative;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   flex: none;
   width: 52px;
   height: 52px;
-  border-radius: 50%;
+  border-radius: var(--face-radius, 50%);
   color: #fff;
   font-weight: 600;
   font-size: 18px;
@@ -605,9 +610,6 @@ input[type="search"]::-webkit-search-cancel-button {
    round edge. */
 .avatar.pic {
   background: none;
-}
-[data-square] .avatar {
-  border-radius: 26%;
 }
 .avatar .dot {
   position: absolute;
@@ -753,6 +755,12 @@ input[type="search"]::-webkit-search-cancel-button {
 .head-side:last-child .flat:hover:enabled {
   background: none;
 }
+/* The plate under the mouse lights up as a whole and keeps its size. */
+.chat-head > .person:hover,
+.head-side:last-child:hover,
+.pinned:hover {
+  background: color-mix(in srgb, var(--text) 9%, var(--side));
+}
 .person {
   display: flex;
   flex: 1;
@@ -763,6 +771,11 @@ input[type="search"]::-webkit-search-cancel-button {
   padding: 0 18px 0 5px;
   border-radius: 24px;
   text-align: left;
+}
+/* Match the left corners of the plate to the photo plus its five pixel inset. */
+[data-square] .chat-head > .person {
+  border-top-left-radius: 15px;
+  border-bottom-left-radius: 15px;
 }
 .person .avatar {
   width: 38px;
@@ -836,21 +849,6 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .scroll-area > div:not(.pill, .ghosts) {
   flex: 1;
-}
-/* The list of the chat that was just left, over the next one until that is drawn. */
-.history > .scroll-area.cover {
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  pointer-events: none;
-}
-.scroll-area.cover,
-.scroll-area.cover * {
-  animation: none !important;
-}
-.scroll-area.cover.gone {
-  opacity: 0;
-  transition: opacity var(--swap) var(--soft);
 }
 /* Quiet outlines of messages while a chat comes from the network. */
 .ghosts {
@@ -2205,6 +2203,9 @@ input[type="search"]::-webkit-search-cancel-button {
   content-visibility: auto;
   contain-intrinsic-size: auto 900px;
 }
+.panel-list.packs-small section {
+  content-visibility: visible;
+}
 .panel-list h4,
 .sheet h4 {
   padding: 8px 6px 4px;
@@ -2214,7 +2215,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .glyphs {
   display: grid;
-  grid-template-columns: repeat(9, 1fr);
+  grid-template-columns: repeat(9, minmax(0, 1fr));
 }
 .glyphs button {
   aspect-ratio: 1;
@@ -2378,15 +2379,16 @@ aside {
   --fold: 0;
 }
 aside[data-settling] {
-  transition: width var(--box) var(--soft);
+  --expand: cubic-bezier(0.33, 0, 0.18, 1);
+  transition: width var(--box) var(--expand);
 }
 :root[data-still] aside {
   transition: none;
 }
 .dialog-row > .detail,
-.archive-head > :not(.icon),
+.archive-head > b,
 aside > header > :not(:first-child),
-aside > :is(.hint, .find-more, .network, .folders) {
+aside > :is(.hint, .find-more, .network) {
   opacity: calc(1 - var(--fold));
 }
 aside > header > :first-child {
@@ -2396,8 +2398,13 @@ aside > header > :first-child {
 aside[data-settling]
   :is(.detail, .archive-head > *, header > *, .spot, .slim-seek, .folders) {
   transition:
-    opacity var(--box) var(--soft),
-    transform var(--box) var(--soft);
+    opacity var(--box) var(--expand),
+    transform var(--box) var(--expand);
+}
+aside[data-settling] .archive-head > em {
+  transition:
+    right var(--box) var(--expand),
+    top var(--box) var(--expand);
 }
 aside[data-slim] :is(.hint, .find-more) {
   display: none;
@@ -2416,8 +2423,7 @@ aside[data-slim] > .network {
 aside[data-slim] .dialog-row::after {
   content: none;
 }
-.dialog-row > .spot,
-aside[data-slim] .archive-head > em {
+.dialog-row > .spot {
   position: absolute;
   top: 7px;
   left: 65px;
@@ -2450,14 +2456,6 @@ aside[data-slim] .archive-head > em {
 .dialog-row[aria-current="true"] > .spot {
   box-shadow: 0 0 0 2px var(--chosen);
 }
-aside[data-slim] .archive-head {
-  position: relative;
-  padding-left: 22px;
-}
-aside[data-slim] .archive-head > em {
-  top: 5px;
-  left: 62px;
-}
 .slim-seek {
   position: absolute;
   z-index: 2;
@@ -2487,6 +2485,10 @@ aside[data-slim] > .update {
   white-space: nowrap;
 }
 .archive-head {
+  position: relative;
+  flex: none;
+  height: 40px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -2497,11 +2499,17 @@ aside[data-slim] > .update {
   text-align: left;
 }
 .archive-head .icon {
+  flex: none;
+  transform: translateX(calc(8px * var(--fold)));
   color: color-mix(in srgb, var(--text) 80%, transparent);
 }
 .archive-head em {
-  min-width: 22px;
-  margin-left: auto;
+  position: absolute;
+  top: calc(10px - 5px * var(--fold));
+  right: calc(15px - 10px * var(--fold));
+  min-width: 20px;
+  height: 20px;
+  line-height: 18px;
   padding: 1px 7px;
   border-radius: 11px;
   background: rgb(128 140 152 / 45%);
@@ -2512,6 +2520,10 @@ aside[data-slim] > .update {
   text-align: center;
 }
 .archive-head b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  margin-right: 44px;
   font-size: 15px;
   font-weight: 600;
 }
@@ -2540,10 +2552,6 @@ aside[data-slim] > .update {
   height: 100%;
   padding: 5px 12px 5px 18px;
   text-align: left;
-}
-/* The whole bar answers to the mouse, with the place under its button. */
-.pinned:hover {
-  background-image: linear-gradient(var(--press), var(--press));
 }
 .pinned > .flat {
   color: var(--dim);
@@ -5055,7 +5063,7 @@ div.read-line:hover {
   flex-direction: column;
   gap: 16px;
 }
-.settings-page > h4 {
+:is(.settings-page, .look-page) > h4 {
   margin: 2px 0 -9px;
   padding: 0 14px;
   font-size: 13px;
@@ -5074,7 +5082,7 @@ div.read-line:hover {
   padding: 8px 14px;
   border: 0;
 }
-.part > :is(.swatches, .accents) {
+.part > .swatches {
   padding: 14px;
 }
 .part > .buttons {
@@ -5241,20 +5249,68 @@ input[role="switch"]:disabled {
 .option.tune:hover {
   background: var(--press);
 }
+/* A short stroke where it stood at first, the handle covers it when it comes back. */
+.slider input[type="range"][data-home] {
+  background:
+    linear-gradient(to right, var(--accent) var(--at), rgb(128 140 152 / 34%) 0)
+      center / 100% 4px no-repeat,
+    linear-gradient(
+        90deg,
+        transparent
+          calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--spot) - 1px),
+        var(--dim) 0
+          calc(var(--thumb) / 2 + (100% - var(--thumb)) * var(--spot) + 1px),
+        transparent 0
+      )
+      center / 100% 12px no-repeat;
+}
+.slider input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .slider output {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 /* The folder of the looks: a little chat, the tabs under it, and one plate at a time. */
 .look-top {
-  position: sticky;
-  top: -4px;
-  z-index: 2;
   display: grid;
+  flex: none;
   gap: 12px;
-  margin: -4px -14px 0;
-  padding: 4px 14px 2px;
-  background: var(--sheet);
+}
+/* The little chat stays, only the plates under it move, so nothing has to cover them. */
+.settings > .sheet-body:has(.look-top) {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+.settings-page:has(> .look-top) {
+  flex: 1;
+  gap: 4px;
+  min-height: 0;
+}
+.look-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  margin-inline: -14px;
+  padding: 12px 14px 18px;
+  overflow: hidden auto;
+  mask: linear-gradient(transparent, #000 12px);
+}
+.look-page > * {
+  flex: none;
+}
+.look-page .part {
+  /* The range's intrinsic width must not push the switches off a narrow sheet. */
+  grid-template-columns: minmax(0, 1fr);
+}
+.look-page .shades {
+  justify-content: space-between;
+  gap: 9px;
 }
 .sample {
   position: relative;
@@ -5279,17 +5335,50 @@ input[role="switch"]:disabled {
   display: grid;
   gap: 6px;
 }
+/* The one in the settings is a little window with its list of chats. */
+.sample.framed {
+  display: flex;
+  height: 204px;
+  box-shadow: 0 0 0 0.5px rgb(128 140 152 / 34%);
+}
+.sample-side {
+  display: grid;
+  flex: none;
+  align-content: start;
+  gap: 11px;
+  width: 58px;
+  margin: 8px 0 8px 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--side);
+  box-shadow: var(--lift);
+}
+.sample-side .avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 13.5px;
+}
+.sample-chat {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding-top: 6px;
+}
 /* One look for whatever switches between a few parts. */
 :is(.look-tabs, .tabs) {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex: none;
   padding: 2px;
   border-radius: 10px;
   background: var(--press);
+  anchor-scope: --part;
 }
 :is(.look-tabs, .tabs) button {
-  flex: 1;
+  flex: 1 1 auto;
   height: 30px;
+  padding-inline: 6px;
   border-radius: 8px;
   color: var(--dim);
   font-size: 13px;
@@ -5300,11 +5389,26 @@ input[role="switch"]:disabled {
 }
 :is(.look-tabs, .tabs)
   button:is([aria-selected="true"], [aria-pressed="true"]) {
-  background: rgb(140 160 180 / 24%);
+  anchor-name: --part;
   color: var(--text);
 }
+/* One plate lies under the chosen part and slides to the next one. */
+:is(.look-tabs, .tabs)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: anchor(--part top) anchor(--part right) anchor(--part bottom)
+    anchor(--part left);
+  border-radius: 8px;
+  background: rgb(140 160 180 / 24%);
+}
+[data-theme="light"] :is(.look-tabs, .tabs)::before {
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(20 35 50 / 16%);
+}
 [data-theme="light"]
-  :is(.look-tabs, .tabs, .emoji-panel nav)
+  .emoji-panel
+  nav
   button:is([aria-selected="true"], [aria-pressed="true"]) {
   background: #fff;
   box-shadow: 0 1px 4px rgb(20 35 50 / 16%);
@@ -5328,8 +5432,8 @@ input[role="switch"]:disabled {
   overflow-x: auto;
   scrollbar-width: none;
 }
-.walls-line i {
-  height: 116px;
+.swatches.walls-line i {
+  height: 104px;
 }
 .walls-line button {
   white-space: nowrap;
@@ -5361,21 +5465,81 @@ input[role="switch"]:disabled {
 .swatches button[aria-pressed="true"] i {
   outline: 3px solid var(--accent);
 }
-.accents {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 4px 6px 8px;
+/* A little chat in the colours of the theme: its list, a message to you and your own. */
+.swatches.themes i {
+  height: 78px;
 }
-.accents button {
-  width: 32px;
-  height: 32px;
+.themes i > :is(s, em, b) {
+  position: absolute;
+  display: block;
+}
+.themes i > s {
+  inset: 5px auto 5px 5px;
+  width: 17px;
+  border-radius: 5px;
+}
+.themes i > em {
+  left: 27px;
+  top: 17px;
+  width: 40%;
+  height: 17px;
+  border-radius: 7px 7px 7px 2px;
+}
+.themes i > b {
+  right: 6px;
+  bottom: 13px;
+  width: 38%;
+  height: 17px;
+  border-radius: 7px 7px 2px;
+}
+.themes button[aria-pressed="true"] {
+  font-weight: 600;
+}
+.own-shade {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  font-weight: 700;
+  background: conic-gradient(
+    from 210deg,
+    #ff6b5e,
+    #f5b83d,
+    #57c87a,
+    #3fb6e0,
+    #7d7bf2,
+    #e067b8,
+    #ff6b5e
+  );
+  color: #fff;
+  cursor: pointer;
 }
-.accents button[aria-pressed="true"] {
-  outline: 3px solid var(--text);
-  outline-offset: 2px;
+.own-shade .icon {
+  filter: drop-shadow(0 0 2px rgb(0 0 0 / 55%));
+}
+.own-shade[data-on] {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2.5px;
+}
+.own-shade:has(:focus-visible) {
+  outline: 2.5px solid var(--text);
+  outline-offset: 2.5px;
+}
+.own-shade input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.look-note {
+  margin: -8px 0 0;
+  padding: 0 14px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.4;
 }
 .wide {
   display: flex;
@@ -5609,6 +5773,22 @@ mark {
   object-fit: contain;
   filter: blur(14px);
   opacity: 0.6;
+}
+.viewer-wait > [role="alert"] {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  color: #e4e9ee;
+}
+.viewer-wait > [role="alert"] > button {
+  padding: 9px 20px;
+  border-radius: 18px;
+  background: rgb(255 255 255 / 0.12);
+  color: inherit;
+}
+.viewer-wait > [role="alert"] > button:hover {
+  background: rgb(255 255 255 / 0.2);
 }
 .viewer .flat {
   color: #e4e9ee;
@@ -6392,20 +6572,6 @@ span.cover :is(img, video, canvas) {
   height: 82px;
   font-size: 30px;
 }
-/* A story of the last day: a ring in the colours of Telegram, grey when it was seen. */
-.portrait-photo.ring {
-  padding: 3px;
-  margin: -5.5px;
-  border: 2.5px solid transparent;
-  background:
-    linear-gradient(var(--hole, #0e1621), var(--hole, #0e1621)) padding-box,
-    linear-gradient(200deg, #3ddc9a, #3a9bf4) border-box;
-}
-.portrait-photo.ring[data-seen] {
-  background:
-    linear-gradient(var(--hole, #0e1621), var(--hole, #0e1621)) padding-box,
-    linear-gradient(#7d8a97, #7d8a97) border-box;
-}
 /* The name of the gift is told for a second, then only over the gift itself. */
 .gift-tag {
   opacity: 0;
@@ -6704,13 +6870,10 @@ span.cover :is(img, video, canvas) {
   height: 18px;
 }
 .portrait-photo {
-  border-radius: 50%;
+  border-radius: var(--face-radius, 50%);
 }
 .portrait-photo:hover {
   filter: brightness(1.12);
-}
-[data-square] .portrait-photo {
-  border-radius: 16px;
 }
 .people em {
   margin-left: auto;
@@ -7866,16 +8029,12 @@ span.cover :is(img, video, canvas) {
   .packs {
     animation: fade var(--fade) var(--soft);
   }
-  /* A chat opened from the empty window fades in. Between two chats the old list fades
-     away over the new one instead, see useCover in Timeline.tsx. */
+  /* Only the incoming chat animates. */
   .scroll-area,
   .conversation > .pinned,
   .player-bar,
   .peek-list > .peek-rows {
     animation: fade var(--swap) var(--soft);
-  }
-  .history[data-handed] > .scroll-area {
-    animation: none;
   }
   .ghosts,
   /* After the outlines the list itself comes softly. */
@@ -7945,9 +8104,23 @@ span.cover :is(img, video, canvas) {
   .row,
   .option,
   .people button,
-  .channel-card,
-  .pinned {
+  .channel-card {
     transition: background-color 0.12s;
+  }
+  :is(.look-tabs, .tabs)::before {
+    transition: inset 0.26s var(--ease);
+  }
+  :is(.look-tabs, .tabs) button {
+    transition: color 0.18s;
+  }
+  .sample-back,
+  .look-page {
+    animation: fade 0.22s var(--soft);
+  }
+  .chat-head > .person,
+  .head-side:last-child,
+  .pinned {
+    transition: background-color 0.18s var(--soft);
   }
   .dialog-row {
     transition:
@@ -7970,7 +8143,7 @@ span.cover :is(img, video, canvas) {
     .flat,
     .reactions-bar button,
     .swatches button,
-    .accents button,
+    .shades button,
     .own-badge
   ) {
     transition:
@@ -7984,7 +8157,7 @@ span.cover :is(img, video, canvas) {
       .flat,
       .reactions-bar button,
       .swatches button,
-      .accents button,
+      .shades button,
       .own-badge
     ):active:enabled {
     scale: 0.96;
@@ -7996,6 +8169,10 @@ span.cover :is(img, video, canvas) {
   }
 }
 @keyframes close-menu {
+  from {
+    opacity: var(--from-opacity, 1);
+    transform: var(--from-transform, none);
+  }
   to {
     opacity: 0;
     transform: scale(0.92);
@@ -8053,8 +8230,8 @@ span.cover :is(img, video, canvas) {
 }
 @keyframes open-menu {
   from {
-    opacity: 0;
-    transform: scale(0.88);
+    opacity: var(--from-opacity, 0);
+    transform: var(--from-transform, scale(0.88));
   }
   45% {
     opacity: 1;
@@ -8384,6 +8561,10 @@ span.cover :is(img, video, canvas) {
   flex: none;
   width: 48px;
   height: 48px;
+}
+.popup-face .avatar {
+  width: 100%;
+  height: 100%;
 }
 .popup-face > img:only-child {
   width: 100%;

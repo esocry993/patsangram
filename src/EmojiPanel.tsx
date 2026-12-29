@@ -11,8 +11,9 @@ import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
   Grid,
+  Kin,
   onlyCustom,
-  reach,
+  useNear,
   sideways,
   Shelf,
   Stickers,
@@ -113,6 +114,31 @@ export function EmojiPanel({
   )
 }
 
+// Keep row heights exact while the picker virtualizes the off-screen buttons.
+function Band({
+  items,
+  glyph,
+}: {
+  items: string[]
+  glyph: (e: string) => ReactNode
+}) {
+  const [ref, near] = useNear<HTMLDivElement>("150px")
+  return (
+    <div
+      ref={ref}
+      className="glyphs"
+      style={{ aspectRatio: `9 / ${Math.ceil(items.length / 9)}` }}
+    >
+      {near && items.map(glyph)}
+    </div>
+  )
+}
+function section(items: string[], glyph: (e: string) => ReactNode) {
+  const rows = []
+  for (let i = 0; i < items.length; i += 45)
+    rows.push(<Band key={i} items={items.slice(i, i + 45)} glyph={glyph} />)
+  return rows
+}
 // One ribbon: the most used ones, the usual groups, and further right the packs of Premium.
 export function Emoji({
   insert,
@@ -148,7 +174,6 @@ export function Emoji({
       )
       .slice(0, 40)
   })
-  const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     let live = true
     quietly<Pack[]>({ kind: "packs", custom: true })
@@ -176,24 +201,8 @@ export function Emoji({
   const grid = (items: string[]) => (
     <div className="glyphs">{items.map(glyph)}</div>
   )
-  const go = (group: string) =>
-    reach(
-      list.current,
-      list.current?.querySelector(
-        `[data-group="${CSS.escape(group)}"], [data-pack="${CSS.escape(group)}"]`,
-      ),
-    )
-  // The small window follows the list, so that it shows where the user is.
+  const { go, here } = s
   const reel = useRef<HTMLDivElement>(null)
-  const frame = useRef(0)
-  const [here, setHere] = useState("")
-  function look() {
-    const top = list.current?.getBoundingClientRect().top ?? 0
-    const now = [...(list.current?.querySelectorAll("section") ?? [])].findLast(
-      (s) => !s.hidden && s.getBoundingClientRect().top <= top + 12,
-    )
-    setHere(now?.dataset.group ?? now?.dataset.pack ?? "")
-  }
   useEffect(() => {
     const box = reel.current
     const button = box?.querySelector<HTMLElement>('[aria-current="true"]')
@@ -236,14 +245,7 @@ export function Emoji({
           )}
         </div>
       )}
-      <div
-        className="panel-list packs-small"
-        ref={list}
-        onScroll={() => {
-          cancelAnimationFrame(frame.current)
-          frame.current = requestAnimationFrame(look)
-        }}
-      >
+      <div className="panel-list packs-small" {...s.track}>
         {s.asking ? (
           !found.length ? (
             s.settled && done && <p>Ничего не нашлось</p>
@@ -289,7 +291,22 @@ export function Emoji({
             {all.map((group, i) => (
               <section key={i} data-group={i}>
                 <h4>{names[i]}</h4>
-                {grid(group.map(([e]) => e))}
+                {section(
+                  group.map(([e]) => e),
+                  glyph,
+                )}
+              </section>
+            ))}
+            {s.categories.map((m) => (
+              <section key={m.id} data-group={m.id}>
+                <h4>{m.name}</h4>
+                {section(m.emojis, glyph)}
+                <Kin
+                  emojis={m.sense}
+                  columns={8}
+                  pick={choose}
+                  label="Вставить эмодзи"
+                />
               </section>
             ))}
             {packs.map((p) => (

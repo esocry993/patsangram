@@ -14,8 +14,8 @@ import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
   Grid,
+  Kin,
   onlyCustom,
-  reach,
   Shelf,
   sideways,
   type Pack,
@@ -133,20 +133,25 @@ type Choice = {
 // The reactions of the chat and the own packs of Premium, chosen with a ribbon of covers as
 // in the panel of emoji.
 function Everything({
+  search,
   allowed,
   skip = 0,
   chosen,
   pick,
 }: Choice & {
+  search: Search
   // So many of them already stand above.
   skip?: number
 }) {
   const [packs, setPacks] = useState<Pack[]>([])
-  const list = useRef<HTMLDivElement>(null)
-  const frame = useRef(0)
-  const [here, setHere] = useState("")
-  // The one that was pressed: the last ones never reach the top of the list.
-  const aim = useRef<string>(undefined)
+  const { here, go } = search
+  const may = useMemo(
+    () =>
+      new Map(
+        allowed.list.filter((e) => !e.custom).map((e) => [bare(e.emoji), e]),
+      ),
+    [allowed.list],
+  )
   useEffect(() => {
     if (!allowed.any) return
     let live = true
@@ -157,31 +162,13 @@ function Everything({
       live = false
     }
   }, [allowed.any])
-  // The ribbon shows where the list is.
-  function look() {
-    const top = list.current?.getBoundingClientRect().top ?? 0
-    const now = [
-      ...(list.current?.querySelectorAll<HTMLElement>("[data-pack]") ?? []),
-    ].findLast((s) => s.getBoundingClientRect().top <= top + 12)
-    const { scrollTop, clientHeight, scrollHeight } = list.current!
-    const end = scrollTop + clientHeight >= scrollHeight - 2
-    setHere((end && aim.current) || (now?.dataset.pack ?? ""))
-  }
   const mark = (id: string, title: string, content: ReactNode) => (
     <button
       key={id}
       type="button"
       title={title}
       aria-current={here === id || undefined}
-      onClick={() => {
-        aim.current = id
-        if (id)
-          reach(
-            list.current,
-            list.current?.querySelector(`[data-pack="${CSS.escape(id)}"]`),
-          )
-        else list.current?.scrollTo({ top: 0 })
-      }}
+      onClick={() => go(id)}
     >
       {content}
     </button>
@@ -197,20 +184,35 @@ function Everything({
           )}
         </div>
       )}
-      <div
-        className="reactions-grid"
-        ref={list}
-        onWheel={() => (aim.current = undefined)}
-        onScroll={() => {
-          cancelAnimationFrame(frame.current)
-          frame.current = requestAnimationFrame(look)
-        }}
-      >
+      <div className="reactions-grid" {...search.track}>
         <div className="reactions-bar">
           {allowed.list.slice(skip).map((e) => (
             <One key={e.custom ?? e.emoji} of={e} chosen={chosen} pick={pick} />
           ))}
         </div>
+        {search.categories.map((m) => (
+          <section key={m.id} data-group={m.id}>
+            <h4>{m.name}</h4>
+            <div className="reactions-bar">
+              {m.emojis.map((e) => (
+                <One
+                  key={e}
+                  of={may.get(bare(e))!}
+                  chosen={chosen}
+                  pick={pick}
+                />
+              ))}
+            </div>
+            {allowed.any && (
+              <Kin
+                emojis={m.sense}
+                columns={WIDE}
+                label="Поставить"
+                pick={(s) => pick({ emoji: "", custom: s.custom! })}
+              />
+            )}
+          </section>
+        ))}
         {packs.map((p) => (
           <Shelf
             key={p.id}
@@ -269,13 +271,13 @@ function Found({ of: s, allowed, chosen, pick }: Choice & { of: Search }) {
 }
 // All of them with the search, as a window of its own.
 export function ReactionGrid(all: Choice) {
-  const s = useEmojiSearch()
+  const s = useEmojiSearch(true, all.allowed.list)
   return (
     <>
       <SearchLine of={s} label="Поиск" focus />
       <div className="reactions-stage" data-asking={s.asking || undefined}>
         <div inert={s.asking}>
-          <Everything {...all} />
+          <Everything search={s} {...all} />
         </div>
         {s.asking && <Found of={s} {...all} />}
       </div>
@@ -324,7 +326,7 @@ export function Reactions({
   // The rest is made when it is needed for the first time.
   const [made, setMade] = useState(open)
   const line = useRef<HTMLDivElement>(null)
-  const s = useEmojiSearch()
+  const s = useEmojiSearch(made, list)
   const every = { allowed: { list, any }, chosen, pick }
   useEffect(() => opened(open), [open])
   return (
@@ -369,7 +371,9 @@ export function Reactions({
             </div>
           )}
           <div className="reactions-rest" inert={!open}>
-            <div>{made && <Everything {...every} skip={ROW - 1} />}</div>
+            <div>
+              {made && <Everything search={s} {...every} skip={ROW - 1} />}
+            </div>
           </div>
         </div>
         {s.asking && <Found of={s} {...every} />}

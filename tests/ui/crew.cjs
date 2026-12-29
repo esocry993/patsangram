@@ -298,6 +298,13 @@ module.exports = {
     await p.getByText("Светлая", { exact: true }).click()
     await p.waitForFunction(() => window.trayLook.menu[0] === 1)
     assert.ok((await look()).text[0] < 0.1)
+    assert.equal(first.indicator, "number")
+    await p.getByRole("tab", { name: "Вид", exact: true }).click()
+    for (const mode of ["dot", "off", "number"]) {
+      await p.getByLabel("Индикатор непрочитанных").selectOption(mode)
+      await p.waitForFunction(m => window.trayLook.indicator === m, mode)
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).indicator), mode)
+    }
     await p.keyboard.press("Escape")
     // The switch in the open settings follows what was pressed in the menu.
     await settings(p, "Уведомления")
@@ -314,5 +321,92 @@ module.exports = {
     // Another account cannot be opened during a call: the window says why.
     await p.evaluate(() => window.dispatchEvent(new CustomEvent("trouble", { detail: "call" })))
     await p.getByText("Сначала закончите звонок.").waitFor()
+  },
+  async "the head of a chat lights up under the mouse and keeps its size"(_p, open) {
+    for (const [theme, glass] of [["telegram", true], ["violet", false], ["black", true], ["light", true], ["light", false]]) {
+      const { page: p } = await open([], { settings: { theme, glass } })
+      await p.evaluate(() => ((state.pins = { 1: [{ id: 7, text: "Встретимся в восемь", mini: "" }] }), bump()))
+      await p.locator(".pinned").waitFor()
+      const look = (where) => p.locator(where).evaluate((e) => [getComputedStyle(e).backgroundColor, JSON.stringify(e.getBoundingClientRect())])
+      for (const where of [".chat-head > .person", ".head-side:last-child", ".pinned"]) {
+        await p.mouse.move(700, 500)
+        const [plain, place] = await look(where)
+        await p.locator(where).hover()
+        const [lit, after] = await look(where)
+        assert.notEqual(lit, plain, [theme, glass, where].join(" "))
+        assert.equal(after, place)
+        await p.mouse.move(700, 500)
+        assert.equal((await look(where))[0], plain)
+      }
+      await p.locator(".chat-head > .person").hover()
+      await shot(p, "head-lit-" + theme + (glass ? "" : "-plain"))
+      await p.close()
+    }
+  },
+  async "customization: the glass has a slider, the sample shows it and it is kept"(_p, open) {
+    const { page: p } = await open([], { settings: { glass: true, glassSide: true } })
+    await settings(p, "Кастомизация")
+    const alpha = (where) => p.locator(where).first().evaluate((e) => Number(/(?:\/ |rgba\(.*, )([\d.]+)\)$/.exec(getComputedStyle(e).backgroundColor)?.[1] ?? 1))
+    await p.getByRole("tab", { name: "Стекло" }).click()
+    const slider = p.getByLabel("Непрозрачность")
+    assert.equal(await slider.inputValue(), "76")
+    const places = [".sheet.settings", "aside", ".sample-side", ".sample .person"]
+    const usual = await Promise.all(places.map(alpha))
+    await shot(p, "look-glass")
+    await slider.fill("60")
+    const clear = await Promise.all(places.map(alpha))
+    await shot(p, "look-glass-60")
+    assert.ok(clear.every((x, i) => x < usual[i]), JSON.stringify([usual, clear]))
+    await slider.fill("100")
+    assert.ok((await Promise.all(places.map(alpha))).every((x) => x === 1))
+    await shot(p, "look-glass-100")
+    // Without glass there is nothing to set.
+    for (const name of [/^Стекло /, /^Стеклянная/]) await p.getByRole("switch", { name }).click()
+    assert.equal(await slider.isDisabled(), true)
+    await p.getByRole("switch", { name: /^Стеклянная/ }).click()
+    assert.equal(await slider.isDisabled(), false)
+    await slider.fill("90")
+    const size = p.viewportSize()
+    await p.setViewportSize({ width: 380, height: 540 })
+    await slider.scrollIntoViewIfNeeded()
+    assert.ok(await slider.evaluate((e) => {
+      const part = e.closest(".part")
+      return part.scrollWidth <= part.clientWidth
+    }))
+    await p.setViewportSize(size)
+    await p.reload()
+    await p.locator(".dialog-row").first().waitFor()
+    assert.equal(await p.evaluate(() => document.documentElement.style.getPropertyValue("--solid")), "90%")
+    await p.close()
+  },
+  async "customization: every tab fits, its plate slides and an own colour can be chosen"(_p, open) {
+    for (const theme of ["telegram", "light"]) {
+      const { page: p } = await open([], { settings: { theme, glass: true, glassSide: true, animations: true } })
+      await settings(p, "Кастомизация")
+      const plate = () => p.locator(".look-tabs").evaluate((e) => {
+        const [box, own] = [e.getBoundingClientRect(), getComputedStyle(e, "::before")]
+        const chosen = e.querySelector("[aria-selected=true]").getBoundingClientRect()
+        return [parseFloat(own.left) - (chosen.left - box.left), parseFloat(own.width) - chosen.width]
+      })
+      await p.waitForTimeout(450)
+      for (const tab of ["Обои", "Стекло", "Сообщения", "Вид", "Тема"]) {
+        const before = await plate()
+        assert.ok(before.every((x) => Math.abs(x) < 1), JSON.stringify(before))
+        await p.getByRole("tab", { name: tab }).click()
+        // It is on its way and not there at once.
+        assert.ok(Math.abs((await plate())[0]) > 1, tab)
+        await p.waitForTimeout(450)
+        assert.equal(await p.locator(".look-page").evaluate((e) => e.scrollWidth <= e.clientWidth), true, tab)
+        await shot(p, "look-" + theme + "-" + ["Обои", "Стекло", "Сообщения", "Вид", "Тема"].indexOf(tab))
+      }
+      await p.getByLabel("Свой цвет").fill("#ff8800")
+      assert.equal(await p.locator(".own-shade[data-on]").count(), 1)
+      assert.equal(await p.locator('.shades [aria-pressed="true"]').count(), 0)
+      assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).accent), "#ff8800")
+      await shot(p, "look-own-" + theme)
+      await p.getByLabel("Как в теме").click()
+      assert.equal(await p.locator(".own-shade[data-on]").count(), 0)
+      await p.close()
+    }
   },
 }

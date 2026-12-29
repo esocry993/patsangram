@@ -49,6 +49,8 @@ export function Slider({
   max,
   unit,
   set,
+  home,
+  disabled,
 }: {
   label: string
   value: number
@@ -56,7 +58,11 @@ export function Slider({
   max: number
   unit: string
   set: (n: number) => void
+  // Where it stood at first: a mark on the line that holds the handle a little.
+  home?: number
+  disabled?: boolean
 }) {
+  const part = (n: number) => ((n - min) / (max - min)) * 100 + "%"
   return (
     <label className="option slider">
       <span>{label}</span>
@@ -65,12 +71,27 @@ export function Slider({
         min={min}
         max={max}
         value={value}
+        disabled={disabled}
+        data-home={home !== undefined || undefined}
         style={
           {
-            "--at": ((value - min) / (max - min)) * 100 + "%",
+            "--at": part(value),
+            "--spot":
+              home !== undefined ? (home - min) / (max - min) : undefined,
           } as React.CSSProperties
         }
-        onChange={(e) => set(Number(e.target.value))}
+        // The keys go through every number, only the mouse is held by the mark.
+        onPointerDown={(e) => (e.currentTarget.dataset.held = "")}
+        onPointerUp={(e) => delete e.currentTarget.dataset.held}
+        onKeyDown={(e) => delete e.currentTarget.dataset.held}
+        onChange={(e) => {
+          const next = Number(e.target.value)
+          const near =
+            "held" in e.target.dataset &&
+            home !== undefined &&
+            Math.abs(next - home) < 2
+          set(near ? home : next)
+        }}
       />
       <output>
         {value}

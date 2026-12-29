@@ -9,6 +9,7 @@ mod dialogs;
 mod dispatcher;
 mod downloads;
 mod export;
+mod ghost;
 mod guard;
 mod handed;
 #[cfg(windows)]
@@ -175,6 +176,7 @@ fn main() {
             desktop::wallpaper,
             #[cfg(windows)]
             traymenu::tray_look,
+            ghost::ghost,
             export::export_start,
             export::export_text,
             export::export_file

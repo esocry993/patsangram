@@ -114,7 +114,7 @@ async function prepare(browser, messages, options, hash, saved) {
       }
       // Without movement the checks do not have to wait for it.
       if (!localStorage.getItem("potsangram.settings"))
-        localStorage.setItem("potsangram.settings", JSON.stringify({ animations: false, glass: false, ...saved.settings }))
+        localStorage.setItem("potsangram.settings", JSON.stringify({ look: 3, animations: false, glass: false, glassSide: false, ...saved.settings }))
         if (!saved.before) localStorage.setItem("potsangram.version", saved.version)
         else if (!localStorage.getItem("potsangram.version")) localStorage.setItem("potsangram.version", saved.before)
       const now = Math.floor(Date.now() / 1000)
@@ -316,9 +316,14 @@ async function prepare(browser, messages, options, hash, saved) {
             await window.stageFile?.(file, token)
             return { token, name: file.name, size: file.size, format: /[.](png|jpe?g|webp)$/i.test(file.name) ? "photo" : "file" }
           }
-          window.invoked.push([cmd, structuredClone(o ?? null), slot])
+          // Tauri serializes the album as JSON, omitting absent optional story fields.
+          window.invoked.push([cmd, cmd === "viewer" ? JSON.parse(JSON.stringify(o)) : structuredClone(o ?? null), slot])
           if (cmd === "animation") return fixtures[o.key] ?? Promise.reject()
           if (cmd === "avatar") return avatars[o.id] ?? null
+          if (cmd === "ghost") {
+            if (window.stuck) throw "failed"
+            return (window.ghosted = o.on ?? window.ghosted ?? false)
+          }
           if (cmd === "alerts") return o.enabled ?? !window.silenced
           if (cmd === "popups") return (window.news ?? []).splice(0)
           if (cmd === "close_popups") return true
@@ -370,6 +375,7 @@ async function prepare(browser, messages, options, hash, saved) {
             if (window.told?.[r.kind] !== undefined) return structuredClone(typeof window.told[r.kind] === "function" ? window.told[r.kind](r) : window.told[r.kind])
             if (r.kind === "names") return r.ids.map((id) => ({ id, title: { 31: "Аня", 32: "Пётр" }[id] ?? "Кто-то", username: id === 31 ? "anya" : "", avatar: id === 31 ? 501 : 0 }))
             if (r.kind === "replies") return window.replies
+            if (r.kind === "tools" && window.pendingTools) await window.pendingTools
             if (r.kind === "tools") return { info: false, story: false, stories: false, owner: false, boost: false, poll: false, export: true, protected: false, sign: false, clear: true, revoke: false, group: null, discussion: 0, direct: 0, reactions: { all: true, emoji: [], custom: [], limit: 11, known: ["👍", "👎", "❤️", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊", "🤡", "🥱", "🥴", "😍", "🐳"] }, stickers: "", symbols: "", title: dialogs.find((d) => d.id === r.chat).title, avatar: 501, username: "", about: "", link: "", admins: 0, members: 0, ...window.may }
             // How a channel or a group looks, with the colours to choose from, see style in dialogs.rs.
             if (r.kind === "style") {
@@ -394,7 +400,7 @@ async function prepare(browser, messages, options, hash, saved) {
               return { items: r.from || r.page && !kept || r.album ? [] : list, next: 0, total: r.page ? kept : 100 }
             }
             if (r.kind === "albums") return window.albums ?? []
-            if (r.kind === "live") return window.live ? { read: 0, items: saved.shots.slice(0, 2).map((f, i) => ({ id: 70 + i, date: now - 3600 * (2 - i), file: { ...f, ready: true }, thumb: null, text: "", caption: i ? "Второй день в горах" : "", links: [], out: false, sender: "" })) } : { read: 0, items: [] }
+            if (r.kind === "live") return window.live ? { read: window.readStory ?? 0, items: saved.shots.slice(0, 2).map((f, i) => ({ id: 70 + i, date: now - 3600 * (2 - i), file: { ...f, ready: true }, thumb: null, text: "", caption: i ? "Второй день в горах" : "", links: [], out: false, sender: "" })) } : { read: 0, items: [] }
             if (r.kind === "songs") return { total: 2, next: 2, items: r.from ? [] : [["Утренняя дорога", "Никто", "0"], ["Два берега", "Соседи", "1"]].map(([title, artist, k]) => ({ ...saved.shots[0], key: k.repeat(32) + "-voice.ogg", kind: "audio", name: title + ".mp3", duration: 7, size: 5e6, ready: false, song: { title, artist, cover: false } })) }
             if (r.kind === "commands") return window.commands ?? { commands: [], button: "" }
             if (r.kind === "press") return window.answered?.(r) ?? Promise.reject()

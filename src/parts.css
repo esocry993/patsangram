@@ -657,7 +657,7 @@ button.primary.wide:hover:enabled {
 .enter :is(.link-photo, fieldset > .avatar) {
   width: 92px;
   height: 92px;
-  border-radius: 50%;
+  border-radius: var(--face-radius, 50%);
   font-size: 34px;
 }
 .enter h3 {

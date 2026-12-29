@@ -54,7 +54,10 @@ pub struct Look {
     // What is behind the menu is seen through it, faces are squares, nothing moves.
     glass: bool,
     square: bool,
+    indicator: crate::icon::Indicator,
     still: bool,
+    // How much of the ground is its own colour when it is glass.
+    solid: f32,
 }
 const PLAIN: Look = Look {
     menu: [0.118, 0.157, 0.2, 1.0],
@@ -66,7 +69,9 @@ const PLAIN: Look = Look {
     count: [0.192, 0.569, 0.902, 1.0],
     glass: true,
     square: false,
+    indicator: crate::icon::Indicator::Number,
     still: false,
+    solid: 0.8,
 };
 static LOOK: Mutex<Look> = Mutex::new(PLAIN);
 
@@ -81,9 +86,13 @@ pub fn tray_look(window: tauri::WebviewWindow, look: Look) -> std::result::Resul
         look.accent,
         look.count,
     ];
-    if window.label() != "main" || !colours.iter().flatten().all(|c| (0.0..=1.0).contains(c)) {
+    if window.label() != "main"
+        || !(0.5..=1.0).contains(&look.solid)
+        || !colours.iter().flatten().all(|c| (0.0..=1.0).contains(c))
+    {
         return Err(());
     }
+    crate::icon::indicator(window.app_handle(), look.indicator);
     *LOOK.lock().unwrap() = look;
     Ok(())
 }
@@ -105,17 +114,19 @@ const GAP: f32 = 5.0;
 enum Act {
     Open,
     Alerts,
+    Ghost,
     Accounts,
     Exit,
     Account(usize),
 }
-const MAIN: [(Act, f32); 4] = [
+const MAIN: [(Act, f32); 5] = [
     (Act::Open, PAD),
     (Act::Alerts, PAD + ROW),
-    (Act::Accounts, PAD + ROW * 2.0),
-    (Act::Exit, PAD + ROW * 3.0 + RULE),
+    (Act::Ghost, PAD + ROW * 2.0),
+    (Act::Accounts, PAD + ROW * 3.0),
+    (Act::Exit, PAD + ROW * 4.0 + RULE),
 ];
-const HIGH: f32 = PAD * 2.0 + ROW * 4.0 + RULE;
+const HIGH: f32 = PAD * 2.0 + ROW * 5.0 + RULE;
 
 struct Person {
     slot: u32,
@@ -125,8 +136,15 @@ struct Person {
     unread: i64,
     here: bool,
 }
+// What is found out while the menu is open already.
+enum News {
+    Face(usize, Vec<u8>),
+    Ghost(bool),
+}
 pub struct Told {
     muted: bool,
+    // Whether nobody sees the shown account online, once Telegram has told it, see ghost.rs.
+    ghost: Option<bool>,
     people: Vec<Person>,
 }
 impl Told {
@@ -142,8 +160,10 @@ impl Told {
             unread: a.unread,
             here: a.slot == roster.active,
         });
+        let here = roster.list.iter().find(|a| a.slot == roster.active);
         Self {
             muted,
+            ghost: here.and_then(|a| crate::ghost::known(a.id)),
             people: people.collect(),
         }
     }
@@ -221,7 +241,7 @@ fn place(icon: Area, work: Area, people: usize) -> (Area, Area) {
     };
     let sub = Area {
         x: clamp(x, SUB_WIDE, work.x + AWAY, right),
-        y: clamp(main.y + MAIN[2].1 - PAD, h, work.y + AWAY, low),
+        y: clamp(main.y + MAIN[3].1 - PAD, h, work.y + AWAY, low),
         w: SUB_WIDE,
         h,
     };
@@ -764,6 +784,28 @@ impl Painter {
         }
         Ok(())
     }
+    // A round head, straight sides and three waves below.
+    fn ghost(&self, x: f32, y: f32, c: [f32; 4], k: f32) -> Result<()> {
+        let (r, top, low) = (5.6, y - 1.2, y + 5.2);
+        let round = |cx: f32, cy: f32, r: f32, from: f32, to: f32, n: usize| {
+            (0..=n).map(move |i| {
+                let a = std::f32::consts::PI * (from + (to - from) * i as f32 / n as f32);
+                (cx + r * a.cos(), cy - r * a.sin())
+            })
+        };
+        let wave = r / 3.0;
+        let mut line: Vec<(f32, f32)> = round(x, top, r, 1.0, 0.0, 20).collect();
+        for i in 0..3 {
+            let cx = x + r - wave * (1.0 + 2.0 * i as f32);
+            line.extend(round(cx, low, wave, 0.0, -1.0, 8));
+        }
+        line.push((x - r, top));
+        self.path(&line, c, k, 1.5)?;
+        for cx in [x - 2.0, x + 2.0] {
+            self.path(&[(cx, top - 0.5), (cx, top + 0.6)], c, k, 1.6)?;
+        }
+        Ok(())
+    }
     // Deep near the menu and thin far from it.
     fn shade(&self, a: Area, k: f32) -> Result<()> {
         let steps = 18;
@@ -787,7 +829,7 @@ impl Painter {
             if let Some(back) = &self.back {
                 back.SetOpacity(k);
                 t.FillRoundedRectangle(&rounded(a, ROUND), back);
-                over[3] *= 0.8;
+                over[3] *= self.look.solid;
             }
             t.FillRoundedRectangle(&rounded(a, ROUND), &self.ink(over, k)?);
             let hair = 1.0 / self.scale;
@@ -845,6 +887,10 @@ impl Painter {
                 Act::Open => "Открыть Поцанграмм",
                 Act::Alerts if m.told.muted => "Включить уведомления",
                 Act::Alerts => "Выключить уведомления",
+                Act::Ghost if m.told.ghost == Some(true) => "Выключить невидимку",
+                Act::Ghost if m.told.ghost == Some(false) => "Включить невидимку",
+                // Nobody has entered here, or Telegram has not answered yet.
+                Act::Ghost => "Невидимка",
                 Act::Accounts => "Сменить аккаунт",
                 _ => "Выйти из Поцанграмма",
             };
@@ -853,7 +899,20 @@ impl Painter {
                 w: row.w - 22.0,
                 ..row
             };
-            self.words(text, &self.fonts.name, at, look.text, k)?;
+            let ink = if *act == Act::Ghost && m.told.ghost.is_none() {
+                look.dim
+            } else {
+                look.text
+            };
+            self.words(text, &self.fonts.name, at, ink, k)?;
+            if *act == Act::Ghost {
+                let ink = if m.told.ghost == Some(true) {
+                    look.accent
+                } else {
+                    look.dim
+                };
+                self.ghost(row.x + row.w - 17.0, row.y + row.h / 2.0, ink, k)?;
+            }
             if *act == Act::Accounts {
                 // The arrow looks to the side where the list opens.
                 let (x, y) = (row.x + row.w - 15.0, row.y + row.h / 2.0);
@@ -862,7 +921,7 @@ impl Painter {
                 self.path(&hook, look.dim, k, 1.7)?;
             }
         }
-        let y = m.main.y + MAIN[3].1 - RULE / 2.0;
+        let y = m.main.y + MAIN[4].1 - RULE / 2.0;
         let rule = [(m.main.x + 17.0, y), (m.main.x + m.main.w - 17.0, y)];
         self.path(&rule, look.line, k, 1.0)?;
         if m.opened > 0.0 {
@@ -1073,7 +1132,7 @@ fn run(
     icon: RECT,
     told: Told,
     look: Look,
-    faces: mpsc::Receiver<(usize, Vec<u8>)>,
+    news: mpsc::Receiver<News>,
     mut done: impl FnMut(Act, &Told),
 ) -> Result<()> {
     unsafe {
@@ -1211,8 +1270,11 @@ fn run(
                 }
                 fresh = true;
             }
-            while let Ok((i, data)) = faces.try_recv() {
-                fresh |= painter.receive(i, &data).is_ok();
+            while let Ok(news) = news.try_recv() {
+                fresh |= match news {
+                    News::Face(i, data) => painter.receive(i, &data).is_ok(),
+                    News::Ghost(on) => menu.told.ghost.replace(on) != Some(on),
+                };
             }
             // Windows may refuse to make it the active window. Then a press elsewhere is
             // noticed by the state of the buttons.
@@ -1258,7 +1320,15 @@ pub fn open(app: &AppHandle, icon: RECT) {
     }
     let hub = app.state::<Hub>();
     let roster = hub.roster.borrow().clone();
-    let (send, faces) = mpsc::channel();
+    let (send, news) = mpsc::channel();
+    if let Some((service, user)) = shown(&hub) {
+        let send = send.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Ok(on) = crate::ghost::state(&service, user).await {
+                let _ = send.send(News::Ghost(on));
+            }
+        });
+    }
     for (i, row) in roster.list.iter().enumerate() {
         let (Some(service), send) = (hub.service(row.slot), send.clone()) else {
             continue;
@@ -1266,7 +1336,7 @@ pub fn open(app: &AppHandle, icon: RECT) {
         let photo = row.photo;
         tauri::async_runtime::spawn(async move {
             if let Some(data) = crate::media::face(&service, photo).await {
-                let _ = send.send((i, data));
+                let _ = send.send(News::Face(i, data));
             }
         });
     }
@@ -1275,7 +1345,7 @@ pub fn open(app: &AppHandle, icon: RECT) {
     let app = app.clone();
     std::thread::spawn(move || {
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        if run(icon, told, look, faces, |act, told| choose(&app, act, told)).is_err() {
+        if run(icon, told, look, news, |act, told| choose(&app, act, told)).is_err() {
             // The way to the program must not be lost together with its menu.
             tracing::warn!("Could not draw the menu of the icon");
             crate::desktop::show(&app);
@@ -1285,6 +1355,20 @@ pub fn open(app: &AppHandle, icon: RECT) {
         }
         OPEN.store(false, Ordering::Release);
     });
+}
+// The account in the window, if somebody has entered in it.
+fn shown(hub: &Hub) -> Option<(std::sync::Arc<crate::accounts::Service>, i64)> {
+    let roster = hub.roster.borrow();
+    let row = roster.list.iter().find(|r| r.slot == roster.active)?;
+    (row.id != 0).then_some((hub.service(row.slot)?, row.id))
+}
+// The mouse is over the icon: what the menu says is asked before it is opened.
+pub fn near(app: &AppHandle) {
+    if let Some((service, user)) = shown(&app.state::<Hub>()) {
+        tauri::async_runtime::spawn(async move {
+            let _ = crate::ghost::state(&service, user).await;
+        });
+    }
 }
 fn folders(hub: &Hub) -> Vec<std::path::PathBuf> {
     hub.all().iter().map(|s| s.dir.clone()).collect()
@@ -1296,6 +1380,26 @@ fn choose(app: &AppHandle, act: Act, told: &Told) {
             crate::alerts::silence(&folders(&app.state::<Hub>()), !told.muted);
             // The switch in the open settings turns as well.
             crate::desktop::tell(app, "alerts", "")
+        }
+        Act::Ghost => {
+            let Some((service, user)) = shown(&app.state::<Hub>()) else {
+                return crate::desktop::show(app);
+            };
+            let (app, said) = (app.clone(), told.ghost);
+            tauri::async_runtime::spawn(async move {
+                let result = match said {
+                    Some(on) => crate::ghost::set(&service, user, !on).await,
+                    // The line has promised nothing, so it is only asked again.
+                    None => crate::ghost::state(&service, user).await,
+                };
+                match result {
+                    Ok(_) => crate::desktop::tell(&app, "ghost", ""),
+                    Err(_) => {
+                        crate::desktop::show(&app);
+                        crate::desktop::tell(&app, "trouble", "ghost")
+                    }
+                }
+            });
         }
         Act::Account(i) => {
             let Some(p) = told.people.get(i) else { return };
@@ -1359,6 +1463,7 @@ mod tests {
         });
         Told {
             muted: false,
+            ghost: Some(true),
             people: people.collect(),
         }
     }
@@ -1435,7 +1540,7 @@ mod tests {
     #[test]
     fn it_is_led_by_the_keyboard_and_goes_away() {
         let mut m = menu(2);
-        for _ in 0..3 {
+        for _ in 0..4 {
             assert_eq!(m.key(VK_DOWN), None);
         }
         assert_eq!(m.hover, Some(Act::Accounts));
@@ -1560,7 +1665,7 @@ mod tests {
             right: 1524,
             bottom: 1074,
         };
-        let (_send, faces) = mpsc::channel();
+        let (_send, news) = mpsc::channel();
         let guide = std::thread::spawn(|| unsafe {
             std::thread::sleep(Duration::from_millis(500));
             let window = FindWindowW(CLASS, None).unwrap();
@@ -1573,7 +1678,7 @@ mod tests {
                 .for_each(press);
         });
         let start = Instant::now();
-        run(place, told(3), PLAIN, faces, |_, _| {
+        run(place, told(3), PLAIN, news, |_, _| {
             panic!("nothing was pressed")
         })
         .unwrap();

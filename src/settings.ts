@@ -17,6 +17,9 @@ export type Settings = {
   glass: boolean
   // The same for the list of chats, by a switch of its own.
   glassSide: boolean
+  // How much of the glass is its own colour, in percent. 100 lets nothing through.
+  solid: number
+  indicator: "number" | "dot" | "off"
   wide: boolean
   square: boolean
   side: number
@@ -58,6 +61,8 @@ export type Settings = {
   // Whose habits these are.
   owner: number
 }
+// Below this the words are not read over a bright picture.
+export const CLEAREST = 60
 export const defaults: Settings = {
   theme: "telegram",
   accent: "",
@@ -69,7 +74,9 @@ export const defaults: Settings = {
   radius: 16,
   tail: true,
   glass: true,
-  glassSide: false,
+  glassSide: true,
+  solid: 76,
+  indicator: "number",
   wide: false,
   square: false,
   side: 340,
@@ -96,7 +103,7 @@ export const defaults: Settings = {
   used: {},
   chatWalls: true,
   round: false,
-  look: 2,
+  look: 3,
   owner: 0,
 }
 // Every account looks and behaves in its own way.
@@ -131,13 +138,18 @@ export function restore(raw: string | null): Settings {
     }
     // The wallpaper of the older design was nobody's choice.
     if (saved && saved.look !== defaults.look) {
-      if (saved.wallpaper === "night") {
+      if (saved.wallpaper === "night" && !(saved.look >= 2)) {
         result.wallpaper = defaults.wallpaper
         if (saved.dim === 20) result.dim = defaults.dim
       }
+      // Glass is there for everybody now, the list of chats was left out only at first.
+      result.glassSide = defaults.glassSide
       result.look = defaults.look
     }
   } catch {}
+  if (!["number", "dot", "off"].includes(String(result.indicator)))
+    result.indicator = defaults.indicator
+  result.solid = Math.min(100, Math.max(CLEAREST, Number(result.solid)))
   return result as Settings
 }
 function read(look?: Settings) {
@@ -261,6 +273,7 @@ export function apply() {
   root.toggleAttribute("data-glass-side", s.glassSide)
   root.toggleAttribute("data-wide", s.wide)
   root.toggleAttribute("data-still", !s.animations || !!less?.matches)
+  root.style.setProperty("--solid", s.solid + "%")
   root.style.setProperty("--font", s.font + "px")
   root.style.setProperty("--radius", s.radius + "px")
   if (s.accent) {

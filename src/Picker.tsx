@@ -40,6 +40,30 @@ function place({ x, y }: Point) {
 // A double click belongs to the layer where it began: its second half must not press what
 // has just come, or has just been uncovered, under the pointer.
 let turned = -Infinity
+// Only a repeat on the same menu trigger is intentional. A newly exposed
+// action (including a purchase or a destructive button) stays protected.
+let opener: Element | null = null
+const trigger = (e: { target: EventTarget | null }) =>
+  e.target instanceof Element
+    ? e.target.closest('[aria-haspopup="menu"]')
+    : null
+window.addEventListener(
+  "mousedown",
+  (e) => {
+    if (e.detail === 1) opener = trigger(e)
+  },
+  true,
+)
+function overOpener(e: React.MouseEvent) {
+  if (!opener?.isConnected) return false
+  const r = opener.getBoundingClientRect()
+  return (
+    e.clientX >= r.left &&
+    e.clientX <= r.right &&
+    e.clientY >= r.top &&
+    e.clientY <= r.bottom
+  )
+}
 // A press outside closes only the open list of a choice, not the window under it.
 const choosing = () => {
   try {
@@ -53,7 +77,7 @@ const follows = (e: { detail: number }) =>
 window.addEventListener(
   "click",
   (e) => {
-    if (!follows(e)) return
+    if (!follows(e) || (opener && trigger(e) === opener)) return
     e.stopPropagation()
     e.preventDefault()
   },
@@ -165,7 +189,7 @@ export function Sheet({
           (at || kind.includes("light")) &&
           !busy &&
           !e.currentTarget.contains(choosing()) &&
-          !follows(e) &&
+          (!follows(e) || (at && overOpener(e))) &&
           e.target === e.currentTarget
         )
           close()

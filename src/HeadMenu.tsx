@@ -58,20 +58,19 @@ export function HeadMenu({
   close: () => void
 }) {
   const [mode, setMode] = useState<Mode>("menu")
-  // The menu appears complete, so that its rows do not jump under the pointer.
-  const [may, setMay] = useState<Partial<Tools>>()
+  // Show the stable first rows immediately. No action requiring rights
+  // appears until they have arrived for this chat.
+  const [rights, setRights] = useState<Partial<Tools>>()
   useEffect(() => {
     let live = true
-    const timer = setTimeout(() => live && setMay((t) => t ?? {}), 600)
     tools(chat.id)
-      .then((t) => live && setMay(t))
-      .catch(() => live && setMay({}))
+      .then((t) => live && setRights(t))
+      .catch(() => live && setRights({}))
     return () => {
       live = false
-      clearTimeout(timer)
     }
-  }, [])
-  if (!may) return null
+  }, [chat.id])
+  const may = rights ?? {}
   const props = { chat, report, close }
   switch (mode) {
     case "manage":
@@ -226,7 +225,20 @@ export function HeadMenu({
         ...step("leave"),
       },
   ]
-  return <Menu title="Действия с чатом" at={at} items={items} close={close} />
+  return (
+    <Menu
+      title="Действия с чатом"
+      at={at}
+      items={rights ? items : items.slice(0, 2)}
+      close={close}
+    >
+      {!rights && (
+        <small className="row" role="status">
+          Загрузка…
+        </small>
+      )}
+    </Menu>
+  )
 }
 
 const spans: [string, number][] = [

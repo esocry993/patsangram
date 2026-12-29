@@ -495,18 +495,27 @@ export function Sidebar({
     style.width = to + "px"
     style.setProperty("--fold", String(fold(to)))
   }
+  const settling = useRef(0)
   const settle = (to: { side?: number; slim: boolean }) => {
     const own = side.current!
+    const turn = ++settling.current
     own.dataset.settling = ""
-    setTimeout(() => {
+    if (to.slim) setQuery("")
+    lay(to.slim ? SLIM : (to.side ?? width))
+    change(to)
+    // Follow the actual width transition, including a reversal or reduced motion.
+    const transitions = own
+      .getAnimations()
+      .filter(
+        (a) => a instanceof CSSTransition && a.transitionProperty === "width",
+      )
+    void Promise.allSettled(transitions.map((a) => a.finished)).then(() => {
+      if (turn !== settling.current || !own.isConnected) return
       delete own.dataset.settling
       own
         .querySelector(".folders [aria-current]")
         ?.scrollIntoView({ block: "nearest", inline: "center" })
-    }, 400)
-    if (to.slim) setQuery("")
-    lay(to.slim ? SLIM : (to.side ?? width))
-    change(to)
+    })
   }
   const seek = useRef<HTMLInputElement>(null)
   const me = data?.me ?? 0
@@ -730,7 +739,6 @@ export function Sidebar({
           if (e.button !== 0) return
           e.currentTarget.setPointerCapture(e.pointerId)
           const own = side.current!
-          delete own.dataset.settling
           pull.current = {
             from: e.clientX,
             width: own.offsetWidth,
@@ -740,6 +748,10 @@ export function Sidebar({
         onPointerMove={(e) => {
           const p = pull.current
           if (!p) return
+          if (side.current?.hasAttribute("data-settling")) {
+            ++settling.current
+            delete side.current.dataset.settling
+          }
           p.to = Math.min(
             MOST,
             Math.max(SLIM, Math.round(p.width + e.clientX - p.from)),

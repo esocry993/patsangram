@@ -110,8 +110,9 @@ module.exports = {
         const lum = (c) => c.map((x) => ((x /= 255) <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0)
         const ratio = (a, b) => ([a, b] = [lum(a), lum(b)].sort((x, y) => y - x), (a + 0.05) / (b + 0.05))
         const result = {}
+        const tone = Number(/brightness\(([\d.]+)\)/.exec(style.backdropFilter)?.[1] ?? 1)
         for (const [name, back] of [["white", [255, 255, 255]], ["black", [0, 0, 0]]]) {
-          const dimmed = veil ? over(rgba(getComputedStyle(box, "::backdrop").backgroundColor), back) : back
+          const dimmed = (veil ? over(rgba(getComputedStyle(box, "::backdrop").backgroundColor), back) : back).map((x) => Math.min(255, x * tone))
           const pane = over(rgba(style.backgroundColor), dimmed)
           const card = over(color("var(--card)"), pane)
           for (const [at, ground] of [["pane", pane], ["card", card]])
@@ -120,27 +121,39 @@ module.exports = {
         probe.remove()
         return { alpha: rgba(style.backgroundColor)[3], blur: style.backdropFilter, inner: [...box.querySelectorAll("*")].filter((e) => getComputedStyle(e).backdropFilter !== "none").length, result }
       }, [where, veil]))
-      const check = (name, r) => {
-        assert.ok(r.alpha < 250 && r.blur !== "none", name + " is not glass")
+      // From the clearest glass to none at all, as the slider in the settings goes.
+      const check = async (name, where, veil) => {
+        const alphas = []
+        for (const solid of [60, 68, 76, 88, 100]) {
+          await p.evaluate((solid) => document.documentElement.style.setProperty("--solid", solid + "%"), solid)
+          const r = await worst(where, veil)
+          alphas.push(r.alpha)
+          one(name + " " + solid, r)
+        }
+        await p.evaluate(() => document.documentElement.style.setProperty("--solid", "76%"))
+        assert.ok(alphas.every((a, i) => !i || a >= alphas[i - 1]) && alphas[0] < alphas[2] && alphas[2] < 250 && alphas[4] === 255, [theme, name, alphas].join(" "))
+      }
+      const one = (name, r) => {
+        assert.ok(r.blur !== "none", name + " is not glass")
         assert.equal(r.inner, 0, name + " blurs inside of itself")
         for (const [where, [text, dim]] of Object.entries(r.result)) {
           assert.ok(text >= 4.5, [theme, name, where, "text", text].join(" "))
           assert.ok(dim >= 3, [theme, name, where, "dim", dim].join(" "))
         }
       }
-      check("side", await worst("aside", false))
+      await check("side", "aside", false)
       await p.getByLabel("Меню").click()
-      check("drawer", await worst(".drawer", false))
+      await check("drawer", ".drawer", false)
       await shot(p, "glass-drawer-" + theme)
       await p.getByRole("button", { name: "Настройки" }).click()
       await p.locator(".settings").waitFor()
-      check("settings", await worst(".settings", true))
+      await check("settings", ".settings", true)
       await shot(p, "glass-settings-" + theme)
       await p.keyboard.press("Escape")
       await p.locator("dialog").first().waitFor({ state: "detached" })
       await p.getByLabel("Открыть профиль").click()
       await p.locator(".profile .facts").waitFor()
-      check("profile", await worst(".sheet.profile", true))
+      await check("profile", ".sheet.profile", true)
       await shot(p, "glass-profile-" + theme)
       await p.evaluate(() => document.documentElement.removeAttribute("data-glass"))
       assert.equal(await p.locator(".sheet.profile").evaluate((e) => getComputedStyle(e).backdropFilter), "none")
@@ -208,6 +221,16 @@ module.exports = {
     await shot(p, "slim-single")
     await p.setViewportSize({width:1080,height:740})
     await p.waitForFunction(() => document.querySelector("aside").offsetWidth === 80)
+    // Neither the archive label nor its counter may wrap and move the list.
+    await p.evaluate(() => {
+      window.layoutSamples = []
+      const sample = () => {
+        const r = s => document.querySelector(s).getBoundingClientRect()
+        layoutSamples.push([r("aside").width, r(".archive-head").height, r(".dialog-row").top, r(".dialog-row").height])
+        window.sampleId = requestAnimationFrame(sample)
+      }
+      sample()
+    })
     // A short pull does nothing, a longer one opens it where the pointer is.
     await pull(20)
     await p.waitForFunction(() => document.querySelector("aside").offsetWidth === 80)
@@ -219,6 +242,9 @@ module.exports = {
     await p.getByRole("button", { name: "Развернуть список и искать" }).click()
     await p.waitForFunction(() => document.querySelector("aside").offsetWidth === 320)
     assert.equal(await p.evaluate(() => document.activeElement.type), "search")
+    const samples = await p.evaluate(() => (cancelAnimationFrame(sampleId), layoutSamples))
+    assert.ok(samples.some(([w]) => w > 90 && w < 230))
+    assert.ok(samples.every(([,h,y,row]) => h === 40 && y === samples[0][2] && row === 72), JSON.stringify(samples))
   },
   async "timeline: a protected chat is seen, but nothing is taken from it"(p) {
     const locked = { ready: true, locked: true }

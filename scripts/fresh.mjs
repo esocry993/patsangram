@@ -174,6 +174,38 @@ async function number(p) {
   assert.doesNotMatch(words, /API|my\.telegram\.org/)
 }
 
+// The photo window is a page of its own and gets from the program what it has to show. The photo
+// is made up, so it cannot be loaded, and the window has to say that.
+async function photo(p) {
+  const key = "ab".repeat(16)
+  const file = {
+    ...{ key, kind: "photo", name: "", size: 1, width: 400, height: 300 },
+    ...{ ready: false, progress: null, failed: false, locked: false },
+  }
+  const album = { chat: 0, shots: [{ file, title: "Проверка", date: 1 }] }
+  await p.evaluate(
+    (all) =>
+      window.__TAURI_INTERNALS__.invoke("viewer", all, {
+        headers: { account: "0" },
+      }),
+    { key, album, full: false, secret: false },
+  )
+  const view = await until("окно фото", async () => {
+    const all = browser.contexts().flatMap((c) => c.pages())
+    for (const v of all) if (v.url().includes("view=" + key)) return v
+  })
+  await view.locator(".viewer-who b", { hasText: "Фото" }).waitFor()
+  await view.getByRole("button", { name: "Повторить" }).waitFor()
+  // Playwright considers a fully transparent element visible. WebView2 can
+  // still discard input then. Press once on the first visible frame.
+  await view.waitForFunction(() => {
+    const frame = document.querySelector(".viewer")
+    return frame && Number(getComputedStyle(frame).opacity) > 0
+  })
+  await view.getByRole("button", { name: "Закрыть" }).click()
+  await until("закрытие окна фото", () => view.isClosed())
+}
+
 try {
   assert.ok(!fs.existsSync(profile), "Профиля ещё нет")
   exe = install(made)
@@ -184,6 +216,8 @@ try {
   await number(p)
   await shot(p, "2-phone")
   say("приветствие, потом номер телефона, ключей никто не просит")
+  await photo(p)
+  say("окно фото получает то, что показывать")
   if (process.env.NO_TELEGRAM) say("ответ Telegram не проверялся")
   else {
     await p.getByRole("button", { name: "Войти по QR-коду" }).click()

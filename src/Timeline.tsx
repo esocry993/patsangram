@@ -45,14 +45,8 @@ import { day, daysAgo, full, spell, time } from "./when"
 
 // The last wish that was fulfilled: the list that is opened for it must not repeat it.
 let sought = 0
-// The list of the chat that was just left. It stays over the next one until that is drawn,
-// so that between two chats there are never bare wallpapers.
-let leftover:
-  { node: HTMLElement; tops: [HTMLElement, number][]; time: number } | undefined
-let leftoverTimer = 0
 onLeave(() => {
   sought = 0
-  leftover = undefined
 })
 // Outgoing or not, width in per cent, height in pixels: the last messages of an imagined chat.
 const GHOSTS: [boolean, number, number][] = [
@@ -76,55 +70,6 @@ export const Ghosts = () => (
     ))}
   </div>
 )
-function useCover(
-  box: React.RefObject<HTMLDivElement | null>,
-  drawn: boolean,
-  waiting: boolean,
-) {
-  const cover = useRef<HTMLElement>(undefined)
-  useLayoutEffect(() => {
-    const own = box.current!
-    const area = own.querySelector<HTMLElement>(":scope > .scroll-area")
-    const old = leftover
-    leftover = undefined
-    if (old && performance.now() - old.time < 400 && !still()) {
-      old.node.classList.add("cover")
-      old.node.inert = true
-      old.node.ariaHidden = "true"
-      own.append(old.node)
-      old.tops.forEach(([el, top]) => (el.scrollTop = top))
-      cover.current = old.node
-      // The new list does not fade in by itself, the old one fades away over it.
-      own.dataset.handed = ""
-    }
-    return () => {
-      if (!area || still()) return
-      // Taken out of the page, an element forgets how far it was scrolled.
-      const tops = [
-        ...area.querySelectorAll<HTMLElement>("[data-virtuoso-scroller]"),
-      ].map((el) => [el, el.scrollTop] as [HTMLElement, number])
-      leftover?.node.remove()
-      leftover = { node: area, tops, time: performance.now() }
-      clearTimeout(leftoverTimer)
-      // Nobody took it: the next chat did not open.
-      leftoverTimer = window.setTimeout(() => (leftover = undefined), 400)
-    }
-  }, [])
-  useEffect(() => () => cover.current?.remove(), [])
-  // The next list is drawn, or nothing is known of it yet: the old one fades away.
-  const done = drawn || waiting
-  useEffect(() => {
-    const node = cover.current
-    if (!node || !done) return
-    if (still()) return node.remove()
-    node.classList.add("gone")
-    // What ends inside of it, such as a button under the pointer, does not count.
-    node.addEventListener("transitionend", (e) => {
-      if (e.target === node) node.remove()
-    })
-    setTimeout(() => node.remove(), 400)
-  }, [done])
-}
 // Virtuoso renders a probe and then positions rows at estimated heights while
 // its list is hidden. Neither is a painted frame, even if itemsRendered fired.
 function useDrawn(
@@ -135,7 +80,7 @@ function useDrawn(
   const [drawn, setDrawn] = useState(false)
   useLayoutEffect(() => {
     if (!populated) return setDrawn(false)
-    const area = box.current!.querySelector(":scope > .scroll-area:not(.cover)")!
+    const area = box.current!.querySelector(":scope > .scroll-area")!
     const ready = () => {
       const list = area.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
       if (!list?.childElementCount || list.style.visibility === "hidden") return
@@ -213,7 +158,7 @@ function useEdges(
   }, [])
   useLayoutEffect(() => {
     if (!drawn) return
-    const area = ref.current!.querySelector(":scope > .scroll-area:not(.cover)")!
+    const area = ref.current!.querySelector(":scope > .scroll-area")!
     const box = area.querySelector<HTMLElement>("[data-virtuoso-scroller]")!
     const rows = box.querySelector('[data-testid="virtuoso-item-list"]')!
     const footer = box.querySelector(".entry.end")!
@@ -312,7 +257,7 @@ export const near = (a: Message | undefined, b: Message | undefined) =>
   Math.abs(a.date - b.date) < 600 &&
   daysAgo(a.date) === daysAgo(b.date)
 
-const LIST = "#timeline > .scroll-area:not(.cover)"
+const LIST = "#timeline > .scroll-area"
 // Messages that have just come move into their place, the loaded history does not.
 function useArrivals(messages: Message[], down: boolean) {
   const known = useRef<Message[]>(undefined)
@@ -511,7 +456,6 @@ export function Timeline({
   const ref = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
   const drawn = useDrawn(box, !!data.messages.length, !data.anchor && !data.newer)
-  useCover(box, drawn, !data.messages.length)
   // Nothing was known of the chat when it was opened.
   const [awaited] = useState(!data.messages.length)
   const { reactions } = useSettings()

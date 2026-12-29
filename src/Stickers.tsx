@@ -130,6 +130,43 @@ export function Grid({
     </div>
   )
 }
+// Custom emoji of one mood, under its usual ones. They are asked for when their place comes
+// near. The place is kept meanwhile, so that what stands below does not jump.
+const kin = new Map<string, Sticker[]>()
+onLeave(() => kin.clear())
+const DEEP = 6
+export function Kin({
+  emojis,
+  columns,
+  ...press
+}: Press & { emojis: string[]; columns: number }) {
+  const key = emojis.slice(0, 8).join(" ")
+  const [box, near] = useNear<HTMLDivElement>("300px", true)
+  const [list, setList] = useState(kin.get(key))
+  useEffect(() => {
+    if (!near || list) return
+    let live = true
+    quietly<Sticker[]>({ kind: "stickers", emoji: key, custom: true })
+      .then((all) => {
+        const some = onlyCustom(all).slice(0, columns * DEEP)
+        kin.set(key, some)
+        if (live) setList(some)
+      })
+      .catch(() => live && setList([]))
+    return () => {
+      live = false
+    }
+  }, [near])
+  return (
+    <div
+      ref={box}
+      className="kin"
+      style={list ? undefined : { aspectRatio: `${columns} / ${DEEP}` }}
+    >
+      {!!list?.length && <Grid stickers={list} columns={columns} {...press} />}
+    </div>
+  )
+}
 function Band({ stickers, ...press }: Press & { stickers: Sticker[] }) {
   // What was shown once stays: a sticker that goes out of sight only stops moving.
   const [box, near] = useNear<HTMLDivElement>("700px", true)

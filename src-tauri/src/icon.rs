@@ -1,16 +1,12 @@
 // The picture of the program for exactly as many pixels as the screen needs. Windows would
 // otherwise stretch one picture for every place, and the small ones would be blurred.
 // The pictures themselves are drawn by scripts/icon.cjs.
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
 use tauri::{image::Image, AppHandle, Manager, Window, WindowEvent};
 use windows_sys::Win32::{
-    Graphics::Gdi::{
-        DeleteObject, GetDC, GetDIBits, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
-    },
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::{
-        DestroyIcon, GetIconInfo, LoadImageW, SendMessageW, HICON, ICONINFO, ICON_BIG, ICON_SMALL,
-        IMAGE_ICON, WM_SETICON,
+        LoadImageW, SendMessageW, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, WM_SETICON,
     },
 };
 
@@ -33,47 +29,75 @@ const fn scaled(size: f64, scale: f64) -> i32 {
     (size * scale + 0.5) as i32
 }
 
-// The tray wants colours, not an icon that is ready.
-fn picture(size: i32) -> Option<Image<'static>> {
-    let icon = load(size)?;
-    let mut data = vec![0u8; (size * size * 4) as usize];
-    let rows = unsafe {
-        let mut parts: ICONINFO = std::mem::zeroed();
-        if GetIconInfo(icon, &mut parts) == 0 {
-            DestroyIcon(icon);
-            return None;
+// A light face with an ink rim and a tilted flat cap. Unlike the full icon it
+// leaves clear space around the silhouette, including on a 16 px system tray.
+fn face(size: i32) -> Vec<u8> {
+    let mut data = vec![0; (size * size * 4) as usize];
+    let step = 16.0 / size as f32;
+    for (i, p) in data.chunks_exact_mut(4).enumerate() {
+        let x = (i as i32 % size) as f32;
+        let y = (i as i32 / size) as f32;
+        let (mut light, mut alpha) = (0, 0);
+        for j in 0..16 {
+            let u = (x + ((j % 4) as f32 + 0.5) * 0.25) * step - 8.0;
+            let v = (y + ((j / 4) as f32 + 0.5) * 0.25) * step;
+            let ellipse =
+                |dx: f32, dy: f32, w: f32, h: f32| (dx / w).powi(2) + (dy / h).powi(2) <= 1.;
+            let cap = v + u * 0.15;
+            let crown = ellipse(u, cap - 5.3, 6.0, 3.8) && cap < 6.7;
+            let brim = ellipse(u - 0.5, cap - 6.1, 6.0, 1.15);
+            if !crown
+                && !brim
+                && !ellipse(u, v - 9.0, 5.45, 5.5)
+                && !ellipse(u.abs() - 5.3, v - 9., 1.25, 1.6)
+            {
+                continue;
+            }
+            alpha += 1;
+            let eye = ellipse(u.abs() - 2., v - 8.85, 0.8, 1.05);
+            let smile = (v - 11.85 + 0.18 * u * u).abs() < 0.56 && u.abs() < 2.1;
+            if !brim
+                && (ellipse(u, cap - 5.3, 5., 2.75) && cap < 4.9
+                    || !crown && ellipse(u, v - 9., 4.35, 4.55) && !eye && !smile)
+            {
+                light += 1
+            }
         }
-        let mut head: BITMAPINFO = std::mem::zeroed();
-        head.bmiHeader = BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size,
-            // From the top down.
-            biHeight: -size,
-            biPlanes: 1,
-            biBitCount: 32,
-            ..head.bmiHeader
-        };
-        let screen = GetDC(std::ptr::null_mut());
-        let rows = GetDIBits(
-            screen,
-            parts.hbmColor,
-            0,
-            size as u32,
-            data.as_mut_ptr().cast(),
-            &mut head,
-            DIB_RGB_COLORS,
-        );
-        ReleaseDC(std::ptr::null_mut(), screen);
-        DeleteObject(parts.hbmColor);
-        DeleteObject(parts.hbmMask);
-        DestroyIcon(icon);
-        rows
-    };
-    data.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
-    (rows == size).then(|| Image::new_owned(data, size as u32, size as u32))
+        if alpha > 0 {
+            let shade = (26 + (light * 221) / alpha) as u8;
+            p.copy_from_slice(&[shade, shade, shade, (alpha * 255 / 16) as u8]);
+        }
+    }
+    data
 }
-// What waits for the user: 2 in the chats, 1 only in the archive. See Dialogs::badge.
-static MARK: AtomicU8 = AtomicU8::new(0);
+
+#[derive(serde::Deserialize, Clone, Copy, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Indicator {
+    Number,
+    Dot,
+    Off,
+}
+static MODE: AtomicU8 = AtomicU8::new(Indicator::Number as u8);
+pub fn indicator(app: &AppHandle, mode: Indicator) {
+    if MODE.swap(mode as u8, Ordering::AcqRel) != mode as u8 {
+        mark(app);
+    }
+}
+// Colour priority in the high byte, number of messages (100 means 99+) in the low byte.
+static MARK: AtomicU16 = AtomicU16::new(0);
+fn combine(accounts: impl Iterator<Item = (u8, i64)>) -> u16 {
+    let (rank, count) = accounts.fold((0, 0), |(rank, count), (r, n)| (rank.max(r), count + n));
+    ((rank as u16) << 8) | count.clamp(0, 100) as u16
+}
+fn current() -> (u8, u8) {
+    let [rank, n] = MARK.load(Ordering::Acquire).to_be_bytes();
+    match MODE.load(Ordering::Acquire) {
+        x if x == Indicator::Off as u8 => (0, 0),
+        x if x == Indicator::Dot as u8 => (rank, 0),
+        _ => (rank, n),
+    }
+}
 const RED: [f32; 3] = [255.0, 59.0, 59.0];
 const GREY: [f32; 3] = [142.0, 153.0, 164.0];
 // A circle in the lower right corner. The gap around it lets it stand apart from any picture.
@@ -104,21 +128,73 @@ fn colour(mark: u8) -> Option<[f32; 3]> {
 }
 fn sign(scale: f64) -> Option<Image<'static>> {
     let size = scaled(16.0, scale);
-    let image = picture(size)?;
-    let Some(colour) = colour(MARK.load(Ordering::Acquire)) else {
-        return Some(image);
-    };
-    let mut data = image.rgba().to_vec();
+    let mut data = face(size);
     let k = size as f32 / 16.0;
-    dot(&mut data, size, 4.2 * k, 1.3 * k, colour);
+    if let Some(rgb) = colour(current().0) {
+        dot(&mut data, size, 3.0 * k, 1.0 * k, rgb);
+    }
     Some(Image::new_owned(data, size as u32, size as u32))
 }
-// Windows itself puts it over the corner of the button on the taskbar.
+// Five pixel high digits stay sharp even when the entire overlay is just 16 px wide.
+fn number(data: &mut [u8], size: i32, n: u8) {
+    const GLYPHS: [[u8; 5]; 11] = [
+        [7, 5, 5, 5, 7],
+        [2, 6, 2, 2, 7],
+        [7, 1, 7, 4, 7],
+        [7, 1, 7, 1, 7],
+        [5, 5, 7, 1, 1],
+        [7, 4, 7, 1, 7],
+        [7, 4, 7, 5, 7],
+        [7, 1, 2, 2, 2],
+        [7, 5, 7, 5, 7],
+        [7, 5, 7, 1, 7],
+        [0, 2, 7, 2, 0],
+    ];
+    let digits = if n > 99 {
+        vec![9, 9, 10]
+    } else if n >= 10 {
+        vec![n / 10, n % 10]
+    } else {
+        vec![n]
+    };
+    let scale = size as f32 / 16.;
+    let k = if n < 10 {
+        1.8
+    } else if n < 100 {
+        1.5
+    } else {
+        1.0
+    };
+    let k = scale * k;
+    let start = (size as f32 - (4 * digits.len() - 1) as f32 * k) * 0.5;
+    let top = (size as f32 - 5. * k) * 0.5;
+    for (i, d) in digits.into_iter().enumerate() {
+        for (row, bits) in GLYPHS[d as usize].iter().enumerate() {
+            for col in 0..3 {
+                if bits & (4 >> col) == 0 {
+                    continue;
+                }
+                let x = start + (4 * i + col) as f32 * k;
+                let y = top + row as f32 * k;
+                for a in y.round() as i32..(y + k).round() as i32 {
+                    for b in x.round() as i32..(x + k).round() as i32 {
+                        let at = ((a * size + b) * 4) as usize;
+                        data[at..at + 4].fill(255);
+                    }
+                }
+            }
+        }
+    }
+}
 fn overlay(scale: f64) -> Option<Image<'static>> {
-    let colour = colour(MARK.load(Ordering::Acquire))?;
+    let (rank, n) = current();
+    let colour = colour(rank)?;
     let size = scaled(16.0, scale);
     let mut data = vec![0u8; (size * size * 4) as usize];
-    dot(&mut data, size, size as f32 * 0.32, 0.0, colour);
+    dot(&mut data, size, size as f32 * 0.5, 0.0, colour);
+    if n > 0 {
+        number(&mut data, size, n);
+    }
     Some(Image::new_owned(data, size as u32, size as u32))
 }
 fn scale(app: &AppHandle) -> f64 {
@@ -136,15 +212,17 @@ fn mark(app: &AppHandle) {
     }
 }
 // The circles change together with what the accounts tell of themselves.
-pub fn watch(
-    app: &AppHandle,
-    mut roster: tokio::sync::watch::Receiver<crate::accounts::Roster>,
-) {
+pub fn watch(app: &AppHandle, mut roster: tokio::sync::watch::Receiver<crate::accounts::Roster>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            let all = roster.borrow_and_update().list.iter().map(|r| r.badge).max();
-            let now = all.unwrap_or(0);
+            let now = combine(
+                roster
+                    .borrow_and_update()
+                    .list
+                    .iter()
+                    .map(|r| (r.badge, r.messages)),
+            );
             if MARK.swap(now, Ordering::AcqRel) != now {
                 mark(&app)
             }
@@ -187,16 +265,39 @@ pub fn follow(window: &Window, event: &WindowEvent) {
     };
     dress(window, *scale_factor);
     if window.label() == "main" {
-        if let (Some(tray), Some(image)) = (
-            window.app_handle().tray_by_id("main"),
-            sign(*scale_factor),
-        ) {
+        if let (Some(tray), Some(image)) =
+            (window.app_handle().tray_by_id("main"), sign(*scale_factor))
+        {
             let _ = tray.set_icon(Some(image));
         }
         let _ = window.set_overlay_icon(overlay(*scale_factor));
     }
 }
 
+#[test]
+fn a_count_covers_all_accounts_and_fits_a_small_taskbar() {
+    assert_eq!(
+        combine([(1, 8), (2, 13), (1, 5)].into_iter()).to_be_bytes(),
+        [2, 26]
+    );
+    assert_eq!(
+        combine([(1, 122), (1, 2)].into_iter()).to_be_bytes(),
+        [1, 100]
+    );
+    for size in [16, 20, 24, 28, 32] {
+        let face = face(size);
+        assert_eq!(face[3], 0);
+        assert!(
+            face.chunks_exact(4).filter(|p| p[3] > 128).count() < (size * size * 2 / 3) as usize
+        );
+        for n in 1..=100 {
+            let mut data = vec![0; (size * size * 4) as usize];
+            dot(&mut data, size, size as f32 * 0.5, 0., RED);
+            number(&mut data, size, n);
+            assert!(data.chunks_exact(4).any(|p| p == [255, 255, 255, 255]));
+        }
+    }
+}
 #[test]
 fn a_circle_stands_in_the_corner_at_every_scale() {
     for size in [16, 20, 24, 28, 32] {

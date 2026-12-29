@@ -92,6 +92,8 @@ export function observe() {
 }
 
 const reasons: Record<string, string> = {
+  // From the menu near the clock, see traymenu.rs.
+  ghost: "Не удалось переключить невидимку. Попробуйте ещё раз.",
   call: "Сначала закончите звонок.",
   many: "Больше десяти аккаунтов добавить нельзя.",
   storage: "Не удалось сохранить данные нового аккаунта на диск.",

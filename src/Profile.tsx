@@ -487,9 +487,16 @@ export function Profile({
     if (ringed.current !== id || !alive) setStories(undefined)
     ringed.current = id
     if (!alive) return
-    live(id)
-      .then((l) => here && setStories(l))
-      .catch(() => {})
+    let request = 0
+    const refresh = () => {
+      const turn = ++request
+      live(id)
+        .then((l) => here && turn === request && setStories(l))
+        .catch(() => {})
+    }
+    refresh()
+    // Other people's read marker changes in the separate story window.
+    if (!mine) window.addEventListener("focus", refresh)
     if (mine)
       quietly<{ total: number }>({
         kind: "stories",
@@ -501,6 +508,7 @@ export function Profile({
         .catch(() => {})
     return () => {
       here = false
+      window.removeEventListener("focus", refresh)
     }
   }, [id, alive, mine, lives])
   const person = card?.kind === "user" && !card.me && !card.service

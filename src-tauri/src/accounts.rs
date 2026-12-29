@@ -164,6 +164,8 @@ pub struct Row {
     // For the icons of the program, see icon.rs.
     #[serde(skip)]
     pub badge: u8,
+    #[serde(skip)]
+    pub messages: i64,
 }
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct Roster {
