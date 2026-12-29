@@ -1,5 +1,5 @@
-// New versions from GitHub Releases. Only a build made by GitHub Actions knows its
-// repository, so a build of one's own never asks anybody. The request carries nothing
+// New versions from GitHub Releases. Only a build made by GitHub Actions or with
+// local/updates.txt knows its repository, any other never asks anybody. The request carries nothing
 // about the user: it is the same for everybody.
 use crate::{update, web};
 use serde::Serialize;
@@ -34,7 +34,7 @@ fn number(version: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(found)
 }
 fn file(version: &str) -> String {
-    format!("Patsangram-{version}-windows-x64.zip")
+    format!("Potsangram-{version}-windows-x64.zip")
 }
 // What the answer of GitHub offers, if it is newer than this program.
 fn newer(answer: &Value, repo: &str, current: &str) -> Option<Release> {
@@ -209,7 +209,7 @@ mod tests {
     fn answer(tag: &str) -> Value {
         let v = tag.trim_start_matches('v');
         json!({"tag_name":tag,"draft":false,"prerelease":false,"body":"- Новое","assets":[
-            {"name":format!("Patsangram-Setup-{v}-x64.exe"),"size":5},
+            {"name":format!("Potsangram-Setup-{v}-x64.exe"),"size":5},
             {"name":file(v),"size":1000,"digest":format!("sha256:{}","aB".repeat(32)),
              "browser_download_url":format!("https://github.com/a/b/releases/download/v{v}/{}",file(v))}]})
     }

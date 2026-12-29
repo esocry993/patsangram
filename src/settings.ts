@@ -15,19 +15,21 @@ export type Settings = {
   tail: boolean
   // The head of a chat, the message line and the menus let the background through.
   glass: boolean
+  // The same for the list of chats, by a switch of its own.
+  glassSide: boolean
   wide: boolean
   square: boolean
   side: number
+  // Only the pictures of the chats are left of their list.
+  slim: boolean
   seconds: boolean
   ids: boolean
   ctrlEnter: boolean
   reactions: boolean
   // What a double click on a message does.
   double: "reply" | "react"
-  // The reaction that is always at hand: the first above the menu of a message.
+  // The quick reaction of the account is the first above the menu of a message.
   quickOn: boolean
-  quick: string
-  quickCustom: string
   editedMark: string
   dimDeleted: boolean
   confirmSticker: boolean
@@ -67,17 +69,17 @@ export const defaults: Settings = {
   radius: 16,
   tail: true,
   glass: true,
+  glassSide: false,
   wide: false,
   square: false,
   side: 340,
+  slim: false,
   seconds: false,
   ids: true,
   ctrlEnter: false,
   reactions: true,
   double: "reply",
   quickOn: true,
-  quick: "❤️",
-  quickCustom: "",
   editedMark: "изменено",
   dimDeleted: true,
   confirmSticker: false,
@@ -98,7 +100,7 @@ export const defaults: Settings = {
   owner: 0,
 }
 // Every account looks and behaves in its own way.
-const named = (slot: number) => "rustgram.settings" + (slot ? "." + slot : "")
+const named = (slot: number) => "potsangram.settings" + (slot ? "." + slot : "")
 let key = named(account())
 // The look can be passed on to another person, the habits cannot.
 const bare = (s: Settings): Settings => ({
@@ -176,7 +178,7 @@ export function own(id: number) {
 export function prune(slots: number[]) {
   try {
     for (const name of Object.keys(localStorage)) {
-      const slot = /^rustgram\.settings\.(\d+)$/.exec(name)?.[1]
+      const slot = /^potsangram\.settings\.(\d+)$/.exec(name)?.[1]
       if (slot && !slots.includes(Number(slot))) localStorage.removeItem(name)
     }
   } catch {}
@@ -195,6 +197,49 @@ export function watch(f: () => void) {
 }
 export const useSettings = () => useSyncExternalStore(watch, settings)
 
+// The accent is anybody's choice, even yellow or nearly black. It is moved only as far as its
+// words need to be read, and one that is already fine stays exactly as it was chosen.
+type Rgb = number[]
+const rgb = (hex: string): Rgb =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) || 0)
+const light = (c: Rgb) =>
+  c
+    .map((x) =>
+      x / 255 <= 0.03928 ? x / 3294.6 : ((x / 255 + 0.055) / 1.055) ** 2.4,
+    )
+    .reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0)
+export const contrast = (a: Rgb, b: Rgb) => {
+  const [low, high] = [light(a), light(b)].sort((x, y) => x - y)
+  return (high + 0.05) / (low + 0.05)
+}
+const blend = (a: Rgb, b: Rgb, part: number) =>
+  a.map((x, i) => (x * part + b[i] * (100 - part)) / 100)
+const WHITE = [255, 255, 255]
+const DEEP = [16, 20, 42]
+// How much of the accent is left when white words on it are read.
+export function depth(accent: string, part: number, need: number) {
+  const own = rgb(accent)
+  while (part > 0 && contrast(WHITE, blend(own, DEEP, part)) < need) part -= 2
+  return Math.max(0, part)
+}
+const GROUND: Record<string, string> = {
+  telegram: "#1e2833",
+  violet: "#232134",
+  black: "#1a1a1d",
+  light: "#ffffff",
+}
+// The same for the accent as the colour of words on a window.
+export function legible(accent: string, theme: string) {
+  const own = rgb(accent)
+  const ground = rgb(GROUND[theme] ?? GROUND.telegram)
+  const [to, need] = theme === "light" ? [DEEP, 3.6] : [WHITE, 4.5]
+  let part = 100
+  while (part > 0 && contrast(ground, blend(own, to, part)) < need) part -= 2
+  return part === 100
+    ? accent
+    : `rgb(${blend(own, to, part).map(Math.round).join(" ")})`
+}
+
 const DYED = [
   "--accent",
   "--button",
@@ -204,6 +249,8 @@ const DYED = [
   "--out",
   "--out-dim",
 ]
+// Windows is asked for less movement as well.
+const less = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")
 export function apply() {
   const root = document.documentElement
   const s = current
@@ -211,24 +258,25 @@ export function apply() {
   root.toggleAttribute("data-tail", s.tail)
   root.toggleAttribute("data-square", s.square)
   root.toggleAttribute("data-glass", s.glass)
+  root.toggleAttribute("data-glass-side", s.glassSide)
   root.toggleAttribute("data-wide", s.wide)
-  root.toggleAttribute("data-still", !s.animations)
+  root.toggleAttribute("data-still", !s.animations || !!less?.matches)
   root.style.setProperty("--font", s.font + "px")
   root.style.setProperty("--radius", s.radius + "px")
   if (s.accent) {
-    root.style.setProperty("--accent", s.accent)
+    root.style.setProperty("--accent", legible(s.accent, s.theme))
     // What has white words on it has the same colour, only deeper.
-    const deep = (part: number) =>
-      `color-mix(in srgb, ${s.accent} ${part}%, #10142a)`
-    root.style.setProperty("--button", deep(80))
-    root.style.setProperty("--count", deep(88))
-    root.style.setProperty("--play", deep(90))
+    const deep = (part: number, need: number) =>
+      `color-mix(in srgb, ${s.accent} ${depth(s.accent, part, need)}%, #10142a)`
+    root.style.setProperty("--button", deep(80, 3.6))
+    root.style.setProperty("--count", deep(88, 3))
+    root.style.setProperty("--play", deep(90, 3))
     // Own messages and the open chat go along, except on black, which stays black.
     const dark = s.theme === "telegram" || s.theme === "violet"
     for (const name of ["--chosen", "--out"])
-      if (dark) root.style.setProperty(name, deep(62))
+      if (dark) root.style.setProperty(name, deep(62, 4.5))
       else root.style.removeProperty(name)
-    if (s.theme === "light") root.style.setProperty("--chosen", deep(84))
+    if (s.theme === "light") root.style.setProperty("--chosen", deep(84, 3.2))
     if (dark)
       root.style.setProperty(
         "--out-dim",
@@ -239,6 +287,7 @@ export function apply() {
 }
 export function start() {
   apply()
+  less?.addEventListener("change", apply)
   // The photo window shares the settings with the main one.
   window.addEventListener("storage", (e) => {
     if (e.key !== key) return

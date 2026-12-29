@@ -3,17 +3,21 @@
 Unicode true
 !include MUI2.nsh
 !include nsDialogs.nsh
-!define NAME "Поцанграмм"
-!define ID "Patsangram"
-!define PROGRAM "Rustgram.exe"
-!define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${ID}"
+!define NAME "Potsangram"
+!define PROGRAM "Potsangram.exe"
+!define LIST "Software\Microsoft\Windows\CurrentVersion\Uninstall"
+!define UNINSTALL "${LIST}\${NAME}"
+; Before 0.8.0 the key in the registry and the program were called so. An earlier copy is
+; found by them, and the new one takes its place.
+!define FORMER "${LIST}\Patsangram"
+!define EARLIER "Rustgram.exe"
 ; WebView2, the part of Windows that shows the interface.
 !define WEBVIEW "Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
 Name "${NAME}"
 OutFile "${OUT}"
 RequestExecutionLevel user
-InstallDir "$LOCALAPPDATA\Programs\${ID}"
+InstallDir "$LOCALAPPDATA\Programs\${NAME}"
 InstallDirRegKey HKCU "${UNINSTALL}" "InstallLocation"
 SetCompressor /SOLID lzma
 BrandingText " "
@@ -39,14 +43,25 @@ UninstPage custom un.Ask un.Answer
 Var Forget
 Var Box
 
+Function .onInit
+  ReadRegStr $0 HKCU "${UNINSTALL}" "InstallLocation"
+  ReadRegStr $1 HKCU "${FORMER}" "InstallLocation"
+  ; Only the usual folder gives way: another one was asked for in the command line.
+  ${If} $0 == ""
+  ${AndIf} $1 != ""
+  ${AndIf} $INSTDIR == "$LOCALAPPDATA\Programs\${NAME}"
+    StrCpy $INSTDIR $1
+  ${EndIf}
+FunctionEnd
+
 ; Ends the program that is running, as its own menu would, and waits for it.
-!macro Close
-  ${If} ${FileExists} "$INSTDIR\${PROGRAM}"
-    ExecWait '"$INSTDIR\${PROGRAM}" --exit'
+!macro Close FILE
+  ${If} ${FileExists} "$INSTDIR\${FILE}"
+    ExecWait '"$INSTDIR\${FILE}" --exit'
     StrCpy $0 0
     ${DoWhile} $0 < 40
       ClearErrors
-      FileOpen $1 "$INSTDIR\${PROGRAM}" a
+      FileOpen $1 "$INSTDIR\${FILE}" a
       ${IfNot} ${Errors}
         FileClose $1
         ${Break}
@@ -58,7 +73,8 @@ Var Box
 !macroend
 
 Section
-  !insertmacro Close
+  !insertmacro Close "${EARLIER}"
+  !insertmacro Close "${PROGRAM}"
   SetOutPath "$INSTDIR"
   ; Left from an update that was not finished.
   RMDir /r "$INSTDIR\update"
@@ -68,15 +84,20 @@ Section
   File "${STAGE}/LICENSE.txt"
   File "${STAGE}/THIRD-PARTY-LICENSES.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  ; The name was written with one letter less before 0.7.0.
+  Delete "$INSTDIR\${EARLIER}"
+  Delete "$INSTDIR\${EARLIER}.old"
+  DeleteRegKey HKCU "${FORMER}"
+  ; The names before 0.7.0 and before 0.7.1.
   Delete "$SMPROGRAMS\Поцанграм.lnk"
   Delete "$DESKTOP\Поцанграм.lnk"
+  Delete "$SMPROGRAMS\Поцанграмм.lnk"
+  Delete "$DESKTOP\Поцанграмм.lnk"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\${PROGRAM}"
-  WriteRegStr HKCU "${UNINSTALL}" "Publisher" "${ID}"
+  WriteRegStr HKCU "${UNINSTALL}" "Publisher" "${NAME}"
   WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
@@ -111,7 +132,7 @@ Function un.Answer
 FunctionEnd
 
 Section "Uninstall"
-  !insertmacro Close
+  !insertmacro Close "${PROGRAM}"
   Delete "$INSTDIR\${PROGRAM}"
   Delete "$INSTDIR\tdjson.dll"
   Delete "$INSTDIR\WebView2Loader.dll"
@@ -126,6 +147,8 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNINSTALL}"
   ; Only after an explicit choice. A silent uninstallation never touches the data.
   ${If} $Forget == ${BST_CHECKED}
+    RMDir /r "$LOCALAPPDATA\dev.potsangram.desktop"
+    ; A profile from before 0.8.0 is still there, see desktop.rs.
     RMDir /r "$LOCALAPPDATA\dev.rustgram.desktop"
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\dev.rustgram.desktop"
   ${EndIf}

@@ -1,7 +1,9 @@
+import "./renamed"
 import { createRoot } from "react-dom/client"
 import "./style.css"
 import "./chat.css"
 import "./parts.css"
+import "./gifts.css"
 import "./glass.css"
 import "./login.css"
 import { App } from "./App"
@@ -10,6 +12,7 @@ import { Popups } from "./Popups"
 import { Viewer } from "./Viewer"
 import { native } from "./native"
 import { start } from "./settings"
+import { dressTray } from "./tray"
 
 start()
 native()
@@ -19,7 +22,10 @@ const popups = location.hash === "#popups"
 // The photo window is half transparent, see desktop.rs.
 if (view || popups) document.documentElement.dataset.view = ""
 // The main window draws its bar itself.
-else document.documentElement.dataset.framed = ""
+else {
+  document.documentElement.dataset.framed = ""
+  dressTray()
+}
 createRoot(document.getElementById("root")!).render(
   view ? (
     <Viewer first={view[1]} />

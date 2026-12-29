@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Appearance } from "./Appearance"
 import { Avatar } from "./Avatar"
 import { Icon } from "./icons"
@@ -9,6 +9,7 @@ import { get, inspect, quietly } from "./native"
 import { Group, Slider, Switch } from "./Options"
 import { choosePicture, Crop, storyPicture } from "./PicturePick"
 import { Sheet, type Point } from "./Picker"
+import { Several } from "./Privacy"
 import { Shared } from "./Shared"
 import { CustomEmoji } from "./StickerArt"
 import { plural } from "./when"
@@ -81,9 +82,15 @@ export function Manage({
   chat,
   report,
   person,
+  back,
   close,
-}: Props & { person?: (id: number) => void }) {
+}: Props & { person?: (id: number) => void; back?: () => void }) {
   const [page, setPage] = useState<Page>()
+  const body = useRef<HTMLDivElement>(null)
+  const top = useRef(0)
+  useLayoutEffect(() => {
+    if (!page && body.current) body.current.scrollTop = top.current
+  }, [page])
   const [data, setData] = useState<Tools>()
   const [title, setTitle] = useState("")
   const [about, setAbout] = useState("")
@@ -185,7 +192,8 @@ export function Manage({
         key={page}
         title={name_(page)}
         busy={false}
-        close={close}
+        close={back ?? close}
+        dismiss={close}
         // What is chosen but not sent yet is not lost with a press outside.
         kind={
           (page === "look" || page === "reactions" ? "" : "light ") +
@@ -223,31 +231,48 @@ export function Manage({
       </Sheet>
     )
   const way = (p: Page, icon: string, count?: number) => (
-    <button type="button" className="row" onClick={() => setPage(p)}>
+    <button
+      type="button"
+      className="row"
+      onClick={() => {
+        top.current = body.current?.scrollTop ?? 0
+        setPage(p)
+      }}
+    >
       <Icon name={icon} size={24} />
       <span>{name_(p)}</span>
       {!!count && <em>{count.toLocaleString("ru")}</em>}
       <Icon name="right" size={17} />
     </button>
   )
+  const sections = data && (
+    <div className="part">
+      {way("members", "users", data.members)}
+      {!channel && data.restrict && way("permissions", "lock")}
+      {data.invite && way("links", "link")}
+      {data.group && way("events", "history")}
+      {data.info && !!data.group && way("look", "palette")}
+      {data.info && way("reactions", "heart")}
+    </div>
+  )
+  const changed =
+    !!data &&
+    (title.trim() !== data.title ||
+      about.trim() !== data.about ||
+      name !== data.username ||
+      sign !== data.sign ||
+      closed !== data.protected)
   return (
     <Sheet
       title={channel ? "Управление каналом" : "Управление группой"}
       busy={busy}
-      close={close}
+      close={back ?? close}
+      back={back}
+      dismiss={close}
       kind="manage"
+      body={body}
     >
       {!data && !error && <p>Загрузка…</p>}
-      {data && (
-        <div className="part">
-          {way("members", "users", data.members)}
-          {!channel && data.restrict && way("permissions", "lock")}
-          {data.invite && way("links", "link")}
-          {data.group && way("events", "history")}
-          {data.info && !!data.group && way("look", "palette")}
-          {data.info && way("reactions", "heart")}
-        </div>
-      )}
       {data?.info && (
         <form
           className="stack"
@@ -310,31 +335,40 @@ export function Manage({
               )}
             </label>
           )}
-          {channel && (
-            <Switch label="Подписывать авторов" on={sign} set={setSign} />
-          )}
-          {data.owner && (
-            <Switch
-              label="Запретить копирование"
-              note="Нельзя пересылать и сохранять"
-              on={closed}
-              set={setClosed}
-            />
+          {sections}
+          {(channel || data.owner) && (
+            <div className="part">
+              {channel && (
+                <Switch label="Подписывать авторов" on={sign} set={setSign} />
+              )}
+              {data.owner && (
+                <Switch
+                  label="Запретить копирование"
+                  note="Нельзя пересылать и сохранять"
+                  on={closed}
+                  set={setClosed}
+                />
+              )}
+            </div>
           )}
           {error && <p role="alert">{error}</p>}
-          <div className="buttons">
-            <button type="button" onClick={close}>
-              Отмена
-            </button>
-            <button
-              className="primary"
-              disabled={!title.trim() || !!taken || busy}
-            >
-              Сохранить
-            </button>
-          </div>
+          {/* Always in sight, but only when there is something to keep. */}
+          {changed && (
+            <div className="buttons manage-save">
+              <button type="button" onClick={close}>
+                Отмена
+              </button>
+              <button
+                className="primary"
+                disabled={!title.trim() || !!taken || busy}
+              >
+                Сохранить
+              </button>
+            </div>
+          )}
         </form>
       )}
+      {!data?.info && sections}
       {!data && error && <p role="alert">{error}</p>}
       {menu && (
         <Menu
@@ -516,6 +550,13 @@ const refusals: Record<string, string> = {
   MonthlyLimitExceeded: "В этом месяце историй уже достаточно.",
   LiveStoryIsActive: "Сейчас идёт трансляция.",
 }
+type Audience = "all" | "contacts" | "close" | "chosen"
+const audiences: Record<Audience, string> = {
+  all: "Кроме",
+  contacts: "Кроме",
+  close: "Список друзей",
+  chosen: "Кто увидит",
+}
 export function StoryMaker({ chat, report, close }: Props) {
   const [shot, setShot] = useState<{ src: string; image: string }>()
   const [caption, setCaption] = useState("")
@@ -523,7 +564,19 @@ export function StoryMaker({ chat, report, close }: Props) {
   const [keep, setKeep] = useState(false)
   // Own stories can be shown to a part of the people, those of a channel are for all.
   const own = chat.id > 0
-  const [who, setWho] = useState<"all" | "contacts" | "close">("all")
+  const [who, setWho] = useState<Audience>("all")
+  // Who will not see it, who is chosen, and the close friends, the same as on the phone.
+  const [except, setExcept] = useState<number[]>([])
+  const [chosen, setChosen] = useState<number[]>([])
+  const [close_, setClose] = useState<number[]>()
+  const [pick, setPick] = useState(false)
+  const people = { all: except, contacts: except, close: close_, chosen }[who]
+  useEffect(() => {
+    if (own)
+      get<{ user_ids: number[] }>("getCloseFriends")
+        .then((r) => setClose(r.user_ids))
+        .catch(() => {})
+  }, [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [allowed, setAllowed] = useState<boolean>()
@@ -586,8 +639,23 @@ export function StoryMaker({ chat, report, close }: Props) {
               <option value="all">Все</option>
               <option value="contacts">Контакты</option>
               <option value="close">Близкие друзья</option>
+              <option value="chosen">Выбранные люди</option>
             </select>
           </label>
+        )}
+        {own && (
+          <div className="exceptions">
+            <button disabled={!people} onClick={() => setPick(true)}>
+              <span>{audiences[who]}</span>
+              <em>
+                {people?.length
+                  ? plural(people.length, "человек", "человека", "человек")
+                  : who === "chosen" || who === "close"
+                    ? "Выбрать"
+                    : "Добавить"}
+              </em>
+            </button>
+          </div>
         )}
         <Switch
           label={own ? "Оставить в профиле" : "Оставить на странице"}
@@ -600,13 +668,17 @@ export function StoryMaker({ chat, report, close }: Props) {
         <button onClick={close}>Отмена</button>
         <button
           className="primary"
-          disabled={!shot || !allowed}
+          disabled={
+            !shot ||
+            !allowed ||
+            (own && !people?.length && (who === "chosen" || who === "close"))
+          }
           onClick={() => {
             setBusy(true)
             command({
               kind: "story",
               chat: chat.id,
-              ...(own && { who }),
+              ...(own && { who, people: who === "close" ? [] : people }),
               image: shot!.image,
               caption,
               hours,
@@ -625,6 +697,20 @@ export function StoryMaker({ chat, report, close }: Props) {
           Опубликовать
         </button>
       </div>
+      {pick && people && (
+        <Several
+          title={audiences[who]}
+          chosen={people}
+          close={() => setPick(false)}
+          done={(ids) => {
+            if (who === "chosen") return setChosen(ids)
+            if (who !== "close") return setExcept(ids)
+            void set("setCloseFriends", { user_ids: ids })
+              .then(() => setClose(ids))
+              .catch((e) => setError(explain(e)))
+          }}
+        />
+      )}
     </Sheet>
   )
 }

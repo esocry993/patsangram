@@ -181,7 +181,7 @@ export function Backdrop({
   // Black stays black, without a light middle.
   deep?: boolean
 }) {
-  const [ref, near] = useNear<HTMLSpanElement>("200px")
+  const [ref, near] = useNear<HTMLSpanElement>("200px", true)
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     if (!near || !paint.pattern) return

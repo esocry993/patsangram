@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
-import { NAME } from "./brand"
+import { SIGN } from "./brand"
 
 const lights = [
   ["hide", "Свернуть", "M3.200 6h5.600"],
@@ -96,7 +96,7 @@ export function Frame() {
           </button>
         ))}
       </span>
-      <b>{NAME}</b>
+      <b>{SIGN}</b>
     </div>
   )
 }

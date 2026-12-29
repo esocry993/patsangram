@@ -1,15 +1,47 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import {
+  createContext,
+  use,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { onLeave } from "./ipc"
 import { Avatar } from "./Avatar"
 import { Backdrop, type Paint } from "./Backdrop"
 import { price } from "./card"
+import { Icon } from "./icons"
+import { command, explain, set } from "./inbox"
+import { Menu, type Item } from "./Menu"
 import { still } from "./motion"
 import { quietly } from "./native"
-import { Sheet } from "./Picker"
+import { Sheet, type Point } from "./Picker"
+import { StarIcon } from "./Shapes"
 import { Stars } from "./Stars"
-import { moment } from "./when"
+import { moment, plural } from "./when"
 
 export type Someone = { id: number; name: string; avatar?: number } | null
+// What the receiver may do with the gift, as Telegram tells it.
+export type Own = {
+  id: string
+  // The others do not see it.
+  hidden: boolean
+  // So many stars are given for it, and until when.
+  sell: number
+  until: number
+  drop: boolean
+}
+// How a gift can go for good.
+export type End = "sell" | "drop"
+// Opens the window where a gift is chosen for this person.
+export const Give = createContext<((who: NonNullable<Someone>) => void) | null>(
+  null,
+)
+// "Restless Jar #21544" is a name and a number, they never stand in one line.
+export function named(title: string | null) {
+  const [, name, number] = /^(.*?) #(\d+)$/.exec(title ?? "") ?? []
+  return name ? { name, number: Number(number) } : { name: title, number: 0 }
+}
 // What is known about the gift itself.
 export type Facts = {
   // Only of a unique gift.
@@ -60,7 +92,7 @@ export type Pressed = {
   art?: HTMLElement
   card: HTMLElement
 }
-const FIGURE = 130
+const FIGURE = 148
 const picture = (card: HTMLElement) =>
   card.querySelector<HTMLCanvasElement | HTMLVideoElement | HTMLImageElement>(
     ":is(.gift-art, .sticker-art) :is(canvas, video, img)",
@@ -168,18 +200,175 @@ function useGrowth(from: Pressed, close: () => void) {
       const art = ref.current?.querySelector(
         ":is(.gift-art, .sticker-art) :is(canvas, video, img)",
       )
+      // A canvas is there at once, but its first picture comes later.
       const there =
         art instanceof HTMLVideoElement
           ? art.readyState > 1
           : art instanceof HTMLImageElement
             ? art.complete
-            : !!art
+            : !!art?.closest("[data-drawn]")
+      // If it never comes, the still picture stays.
+      if (!there && performance.now() - since > 10_000) return
       frame = requestAnimationFrame(there ? () => from.art!.remove() : look)
     }
+    const since = performance.now()
     look()
     return () => cancelAnimationFrame(frame)
   }, [stopped])
   return [ref, stopped, leave] as const
+}
+
+// What is looked at turns a little after the cursor.
+export function turn(e: React.PointerEvent, scene: HTMLElement, back = false) {
+  if (still()) return
+  const box = e.currentTarget.getBoundingClientRect()
+  const at = (n: number) =>
+    String(back ? 0 : Math.max(-0.5, Math.min(0.5, n - 0.5)))
+  scene.style.setProperty("--turn-x", at((e.clientX - box.x) / box.width))
+  scene.style.setProperty("--turn-y", at((e.clientY - box.y) / box.height))
+}
+// What is wanted of the gifts whose change is on its way.
+const wishes = new Map<string, boolean>()
+onLeave(() => wishes.clear())
+// Shows an own gift to the others or hides it. The answer of Telegram is not waited for.
+// Presses that come meanwhile go after it one by one, and a refusal puts back what Telegram
+// has confirmed last.
+export async function expose(own: Own, change: (next: Own) => void) {
+  const hidden = !own.hidden
+  change({ ...own, hidden })
+  const running = wishes.has(own.id)
+  wishes.set(own.id, hidden)
+  if (running) return
+  let told = own.hidden
+  try {
+    for (let next = hidden; next !== told; next = wishes.get(own.id) ?? told) {
+      await set("toggleGiftIsSaved", {
+        received_gift_id: own.id,
+        is_saved: !next,
+      })
+      told = next
+    }
+  } catch (e) {
+    change({ ...own, hidden: told })
+    throw explain(e)
+  } finally {
+    wishes.delete(own.id)
+  }
+}
+// So many stars are given for it now: the time for that comes to an end.
+export const sale = (own?: Own | null) =>
+  own && own.sell > 0 && (!own.until || own.until * 1000 > Date.now())
+    ? own.sell
+    : 0
+// The same in a window that stays open over that moment.
+export function useSale(own?: Own | null) {
+  const [, again] = useState(0)
+  useEffect(() => {
+    const left = (own?.until ?? 0) * 1000 - Date.now()
+    if (left <= 0 || left > 864e5) return
+    const timer = setTimeout(() => again((n) => n + 1), left + 50)
+    return () => clearTimeout(timer)
+  }, [own?.until])
+  return sale(own)
+}
+export const showing = (hidden: boolean, channel: boolean) =>
+  hidden
+    ? channel
+      ? "Показать на странице"
+      : "Показать в профиле"
+    : channel
+      ? "Скрыть со страницы"
+      : "Скрыть из профиля"
+const some = (n: number) => plural(n, "звезда", "звезды", "звёзд")
+
+// The question before a gift goes for good. Only its button sends anything.
+export function Part({
+  own,
+  end,
+  channel,
+  done,
+  close,
+}: {
+  own: Own
+  end: End
+  channel: boolean
+  done: () => void
+  close: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState("")
+  const sell = end === "sell"
+  const price = useSale(own)
+  const late = sell && !price
+  const left = Math.floor((own.until * 1000 - Date.now()) / 864e5)
+  const [born] = useState(() => performance.now())
+  function go() {
+    // Asked about something that cannot be undone, nobody has read it so soon.
+    if (late || performance.now() - born < 450) return
+    setBusy(true)
+    setIssue("")
+    command(
+      sell
+        ? { kind: "sellGift", id: own.id, stars: own.sell }
+        : { kind: "dropGift", id: own.id },
+    )
+      .then(done)
+      .catch((e) => {
+        setIssue(explain(e))
+        setBusy(false)
+      })
+  }
+  return (
+    <Sheet
+      title={sell ? "Обменять на звёзды?" : "Удалить подарок?"}
+      busy={busy}
+      close={close}
+      kind="light gift-part"
+    >
+      {sell && (
+        <p className="gift-gain">
+          <StarIcon size={34} />
+          <b>+{own.sell.toLocaleString("ru")}</b>
+        </p>
+      )}
+      <p>
+        {sell
+          ? `Подарок исчезнет навсегда, вернуть его будет нельзя. ${channel ? "Звёзды придут на баланс канала." : "Звёзды сразу придут на ваш баланс."}`
+          : "Подарок исчезнет навсегда, вернуть его будет нельзя."}
+      </p>
+      {late ? (
+        <p role="alert">Срок обмена этого подарка истёк.</p>
+      ) : (
+        sell &&
+        own.until > 0 && (
+          <p className="gift-note">
+            {left > 0
+              ? `Обмен доступен ещё ${plural(left, "день", "дня", "дней")}.`
+              : `Обменять можно только до: ${moment(own.until)}.`}
+          </p>
+        )
+      )}
+      {!sell && price > 0 && (
+        <p className="gift-note">
+          Звёзды за удаление не начисляются. Этот подарок ещё можно обменять на{" "}
+          {some(price)}.
+        </p>
+      )}
+      {issue && <p role="alert">{issue}</p>}
+      <div className="buttons">
+        <button disabled={busy} onClick={close}>
+          Отмена
+        </button>
+        <button
+          className={sell ? "primary" : "danger"}
+          disabled={busy || late}
+          onClick={go}
+        >
+          {busy ? "Подождите…" : sell ? "Обменять" : "Удалить"}
+        </button>
+      </div>
+    </Sheet>
+  )
 }
 
 const waiting = <i className="waiting" aria-label="Загрузка" />
@@ -196,7 +385,10 @@ export function GiftCard({
   text,
   refunded,
   facts,
-  place: shown,
+  own,
+  channel = false,
+  change,
+  gone,
   pressed: from_,
   person,
   close,
@@ -213,8 +405,12 @@ export function GiftCard({
   text: string
   refunded?: boolean
   facts: Facts
-  // Of an own gift: whether the others see it, and how to change that.
-  place?: { hidden: boolean; channel: boolean; toggle: () => void }
+  // Of an own gift, or of a gift of an own channel.
+  own?: Own | null
+  channel?: boolean
+  change?: (next: Own) => void
+  // It was sold or deleted, and this card has closed after that.
+  gone?: (end: End) => void
   pressed: Pressed
   person: (id: number) => void
   close: () => void
@@ -223,7 +419,17 @@ export function GiftCard({
   const [worth, setWorth] = useState<Worth | null | undefined>(
     counted.get(facts.name ?? ""),
   )
-  const [figure, stopped, leave] = useGrowth(from_, close)
+  const ended = useRef<End>(undefined)
+  const [figure, stopped, leave] = useGrowth(from_, () => {
+    close()
+    if (ended.current) gone?.(ended.current)
+  })
+  const stage = useRef<HTMLDivElement>(null)
+  const [menu, setMenu] = useState<Point>()
+  const [asking, setAsking] = useState<End>()
+  const [issue, setIssue] = useState("")
+  const give = use(Give)
+  const price_ = useSale(own)
   useEffect(() => {
     if (!facts.name || worth) return
     let live = true
@@ -241,7 +447,7 @@ export function GiftCard({
         {face && (
           <Avatar chat={{ id: p.id, title: p.name, avatar: p.avatar ?? 0 }} />
         )}
-        {p.name}
+        <span>{p.name}</span>
       </>
     )
     return p.id ? (
@@ -255,12 +461,48 @@ export function GiftCard({
     )
   }
   const number = (n: number) => n.toLocaleString("ru")
+  const unique = !!facts.name
+  const known = named(title)
   const first = facts.first
+  const keeper = facts.owner ?? owner
   const rows: [string, ReactNode][] = [
-    ["Владелец", who(facts.owner ?? owner, true) || facts.address],
-    ["От кого", who(from, true) || (!facts.name && "Имя скрыто")],
-    [facts.name ? "Получен" : "Подарен", date > 0 && moment(date)],
-    ["Цена", stars > 0 && <Stars n={stars} />],
+    ["Владелец", unique && (who(keeper, true) || facts.address)],
+    [
+      "От кого",
+      from ? (
+        <>
+          {who(from, true)}
+          {own && give && from.id > 0 && from.id !== keeper?.id && (
+            <button className="gift-pill" onClick={() => give(from)}>
+              подарить
+            </button>
+          )}
+        </>
+      ) : (
+        !unique && (
+          <span className="who">
+            <i className="gift-nobody">
+              <Icon name="hidden" size={14} />
+            </i>
+            Имя скрыто
+          </span>
+        )
+      ),
+    ],
+    [unique ? "Получен" : "Подарен", date > 0 && moment(date)],
+    [
+      "Цена",
+      stars > 0 && (
+        <>
+          <Stars n={stars} />
+          {price_ > 0 && (
+            <button className="gift-pill" onClick={() => setAsking("sell")}>
+              обменять на {number(price_)}
+            </button>
+          )}
+        </>
+      ),
+    ],
     ...(facts.traits ?? []).map((t): [string, ReactNode] => [
       t.label,
       <>
@@ -276,14 +518,13 @@ export function GiftCard({
         : 0,
     ],
     [
-      "Осталось в продаже",
-      !facts.name &&
+      "Осталось",
+      !unique &&
         facts.total > 0 &&
         `${number(facts.left ?? 0)} из ${number(facts.total)}`,
     ],
-    ["Продаётся за", !!facts.sale && <Stars n={facts.sale} />],
+    ["Продаётся", !!facts.sale && <Stars n={facts.sale} />],
   ]
-  const unique = !!facts.name
   if (unique && worth !== null)
     rows.push(
       [
@@ -326,31 +567,84 @@ export function GiftCard({
       )}
     </dl>
   )
+  const items: Item[] = [
+    unique && {
+      icon: "link",
+      label: "Скопировать ссылку",
+      run: () => {
+        navigator.clipboard
+          .writeText("https://t.me/nft/" + facts.name)
+          .catch(() => setIssue("Не удалось скопировать ссылку."))
+      },
+    },
+    own?.drop && {
+      icon: "trash",
+      label: "Удалить подарок",
+      danger: true,
+      run: () => setAsking("drop"),
+    },
+  ]
+  const subtitle = unique
+    ? known.number > 0 && `Коллекционный № ${number(known.number)}`
+    : price_ > 0
+      ? "Оставьте его на память или обменяйте на звёзды"
+      : facts.total > 0 && `Лимитированный, всего ${number(facts.total)}`
   return (
     <Sheet
-      title={title ?? "Подарок"}
+      title={known.name || "Подарок"}
       busy={false}
       close={leave}
-      kind="light card gift-card grown"
+      cover={{ edge: paint?.edge, ink: paint ? "#fff" : undefined }}
+      kind={"light card gift-card grown" + (paint ? " painted" : "")}
+      tools={
+        items.some(Boolean) && (
+          <button
+            className="flat gift-more"
+            aria-label="Ещё"
+            title="Ещё"
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect()
+              setMenu({ x: box.right - 250, y: box.bottom + 6 })
+            }}
+          >
+            <Icon name="dots" size={18} />
+          </button>
+        )
+      }
     >
-      <div className="gift-view">
-        <div className={"gift-stage" + (paint ? " unique" : "")}>
-          {paint && <Backdrop paint={paint} unit={65} middle={87} />}
-          <div className="gift-figure" ref={figure}>
-            {stopped && art}
-          </div>
+      <div
+        className="gift-stage"
+        ref={stage}
+        onPointerMove={(e) => turn(e, stage.current!)}
+        onPointerLeave={(e) => turn(e, stage.current!, true)}
+      >
+        {paint ? (
+          <Backdrop paint={paint} unit={74} middle={112} />
+        ) : (
+          <i className="gift-light" />
+        )}
+        <div className="gift-figure" ref={figure}>
+          {stopped && art}
         </div>
-        {text && (
-          <p className="gift-words" dir="auto">
-            {text}
-          </p>
-        )}
-        {table(rows)}
-        {unique && !early && (
-          <div className="late" data-on={(!!resold && stopped) || undefined}>
-            <div>{table([["Перепродан", resold]])}</div>
-          </div>
-        )}
+        <h3 dir="auto">
+          {known.name || (own ? "Полученный подарок" : "Подарок")}
+        </h3>
+        {subtitle && <p>{subtitle}</p>}
+      </div>
+      <div className="gift-about">
+        <div className="gift-table">
+          {table(rows)}
+          {unique && !early && (
+            <div className="late" data-on={(!!resold && stopped) || undefined}>
+              <div>{table([["Перепродан", resold]])}</div>
+            </div>
+          )}
+          {text && (
+            <p className="gift-words" dir="auto">
+              {text}
+            </p>
+          )}
+        </div>
         {first && (first.from || first.to) && (
           <p className="gift-first">
             Впервые подарен {moment(first.date)}
@@ -359,27 +653,58 @@ export function GiftCard({
             {first.text && <span dir="auto">«{first.text}»</span>}
           </p>
         )}
-        {hidden && (
+        {hidden && !own?.hidden && (
           <p className="gift-first">
             Имя дарителя и пожелание видны только вам.
           </p>
         )}
         {refunded && <p className="gift-first">Подарок возвращён.</p>}
-        {shown && (
-          <p className="gift-first">
-            {shown.hidden
-              ? shown.channel
-                ? "Подарок скрыт, его видят только администраторы. "
-                : "Подарок скрыт, его видите только вы. "
-              : shown.channel
-                ? "Подарок виден всем на странице канала. "
-                : "Подарок виден всем в вашем профиле. "}
-            <button className="link" onClick={shown.toggle}>
-              {shown.hidden ? "Показать" : "Скрыть"}
+        {issue && !(own && change) && <p role="alert">{issue}</p>}
+        {own && change && (
+          <div className="gift-own">
+            {issue && <p role="alert">{issue}</p>}
+            <p>
+              {own.hidden
+                ? channel
+                  ? "Подарок скрыт, его видят только администраторы."
+                  : "Подарок скрыт, его видите только вы."
+                : channel
+                  ? "Подарок виден всем на странице канала."
+                  : "Подарок виден всем в вашем профиле."}
+            </p>
+            <button
+              className={own.hidden ? "primary wide" : "wide"}
+              onClick={() => {
+                setIssue("")
+                expose(own, change).catch(setIssue)
+              }}
+            >
+              {showing(own.hidden, channel)}
             </button>
-          </p>
+          </div>
         )}
       </div>
+      {menu && (
+        <Menu
+          title="Подарок"
+          at={menu}
+          items={items}
+          close={() => setMenu(undefined)}
+        />
+      )}
+      {asking && own && (
+        <Part
+          own={own}
+          end={asking}
+          channel={channel}
+          close={() => setAsking(undefined)}
+          done={() => {
+            ended.current = asking
+            setAsking(undefined)
+            leave()
+          }}
+        />
+      )}
     </Sheet>
   )
 }

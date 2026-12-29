@@ -7,6 +7,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD target=x86_64-pc-windows-gnu
 version=$(node -p 'require("./package.json").version')
+# What is given to others must let them in: nobody is asked for an API ID of their own.
+if [ -n "${UPDATE_REPO:-}" ] && { [ -z "${TELEGRAM_API_ID:-}" ] || [ -z "${TELEGRAM_API_HASH:-}" ]; }; then
+  echo "::error::Нет секретов TELEGRAM_API_ID и TELEGRAM_API_HASH: Settings, Secrets and variables, Actions" >&2
+  exit 1
+fi
 [ ! -e local ] || { echo "The folder local is only for a build of one's own" >&2; exit 1; }
 node scripts/privacy.mjs
 
@@ -27,7 +32,7 @@ made=${CARGO_TARGET_DIR:-src-tauri/target}/$target/release
 
 rm -rf release && mkdir -p release/stage
 stage=$root/release/stage
-cp "$made/rustgram.exe" "$stage/Rustgram.exe"
+cp "$made/potsangram.exe" "$stage/Potsangram.exe"
 cp "$dll" "$stage/tdjson.dll"
 loader=$(find "$made" -name WebView2Loader.dll | head -1)
 cp "$loader" "$stage/"
@@ -35,9 +40,14 @@ cp LICENSE "$stage/LICENSE.txt"
 node scripts/licenses.mjs $target "$stage/THIRD-PARTY-LICENSES.txt"
 node scripts/privacy.mjs --files "$stage"
 
-(cd "$stage" && zip -q -9 -X "../Patsangram-$version-windows-x64.zip" *)
+# The program looks for its update by this name, see releases.rs.
+(cd "$stage" && zip -q -9 -X "../Potsangram-$version-windows-x64.zip" *)
 makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$version" -DROOT="$root" -DSTAGE="$stage" \
-  -DOUT="$root/release/Patsangram-Setup-$version-x64.exe" scripts/installer.nsi
+  -DOUT="$root/release/Potsangram-Setup-$version-x64.exe" scripts/installer.nsi
+# Copies from before 0.8.0 know only these two names and would never see a new version without
+# them. It is the same program, after that they find the archive above.
+mv "$stage/Potsangram.exe" "$stage/Rustgram.exe"
+(cd "$stage" && zip -q -9 -X "../Patsangram-$version-windows-x64.zip" *)
 rm -r "$stage"
 node scripts/privacy.mjs --files release
 (cd release && sha256sum * | tee SHA256SUMS.txt)

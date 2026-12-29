@@ -131,7 +131,13 @@ function print(src: string) {
 
 export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches
 type Calls = { ready?: () => void; played?: () => void; fail: () => void }
-type How = Calls & { still?: boolean; once?: boolean }
+// full: with all of its pictures even when it is small. front: before all others.
+type How = Calls & {
+  still?: boolean
+  once?: boolean
+  full?: boolean
+  front?: boolean
+}
 // A canvas over a part of the page. Many stickers next to each other share one, that is
 // much less work for the graphics card than a canvas for each.
 export type Stage = {
@@ -162,13 +168,13 @@ function build(
   own.stages++
   own.load += count
   return {
-    show(target, src, area, { still, once, ...calls }) {
+    show(target, src, area, { still, once, full, front, ...calls }) {
       const id = ++last
       const [x, y, w, h] = [area.x, area.y, area.width, area.height].map((n) =>
         Math.round(n * scale),
       )
       // In rows and among words half of the pictures of a second look the same.
-      const small = Math.max(area.width, area.height) <= 110
+      const small = !full && Math.max(area.width, area.height) <= 110
       const clip = name(
         src,
         w,
@@ -197,6 +203,7 @@ function build(
         still: !!still,
         once: !!once,
         rate: small ? 30 : 60,
+        front: !!front || (!!full && !once),
       })
       if (!still) watcher?.observe(target)
       return () => {

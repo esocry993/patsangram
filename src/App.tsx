@@ -28,7 +28,6 @@ function Account() {
       <Messenger
         network={network}
         busy={busy}
-        logout={() => void submit({ kind: "logout" })}
         authError={explained(view) || undefined}
       />
     )

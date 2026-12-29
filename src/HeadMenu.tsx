@@ -73,13 +73,9 @@ export function HeadMenu({
   }, [])
   if (!may) return null
   const props = { chat, report, close }
-  const person_ = (id: number) => {
-    close()
-    profile(id)
-  }
   switch (mode) {
     case "manage":
-      return <Manage {...props} person={person_} />
+      return <Manage {...props} person={profile} />
     case "members":
       return (
         <Sheet title="Участники" busy={false} close={close} kind="light manage">
@@ -87,7 +83,7 @@ export function HeadMenu({
             chat={chat}
             may={may as Tools}
             report={report}
-            person={person_}
+            person={profile}
           />
         </Sheet>
       )

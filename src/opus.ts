@@ -90,7 +90,7 @@ export async function encode(samples: Float32Array) {
   const head = new Uint8Array([
     79, 112, 117, 115, 72, 101, 97, 100, 1, 1, 56, 1, 128, 187, 0, 0, 0, 0, 0,
   ])
-  const tags = new TextEncoder().encode("OpusTags\x08\0\0\0Rustgram\0\0\0\0")
+  const tags = new TextEncoder().encode("OpusTags\x0a\0\0\0Potsangram\0\0\0\0")
   const pages = [page(head, 0, 0, 2, serial), page(tags, 1, 0, 0, serial)]
   packets.forEach((data, i) => {
     if (i * frame >= samples.length + skip) return

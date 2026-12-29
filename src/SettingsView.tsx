@@ -1,7 +1,14 @@
 import { version } from "../package.json"
-import { useEffect, useState, type ReactNode } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import { invoke } from "./ipc"
 import { Sheet } from "./Picker"
+import { Changes } from "./Update"
 import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { change, defaults, useSettings, type Settings } from "./settings"
@@ -18,8 +25,8 @@ import { Group, Switch, Text } from "./Options"
 import { Premium } from "./Premium"
 import { Privacy } from "./Privacy"
 import { known, profile, type Card } from "./Profile"
-import { Face, quick, ReactionGrid, same, usual } from "./Reactions"
-import { command, type Dialog, type Folder } from "./inbox"
+import { Face, ReactionGrid, same, setQuick, usual } from "./Reactions"
+import { command, explain, type Dialog, type Emote, type Folder } from "./inbox"
 import { tune } from "./tune"
 import { day, plural, size, time } from "./when"
 
@@ -36,9 +43,18 @@ const sections: [Section, string][][] = [
   ],
 ]
 // The reaction that is always at hand, and the left button pressed twice.
-function QuickReaction({ s, premium }: { s: Settings; premium: boolean }) {
+function QuickReaction({
+  s,
+  now,
+  premium,
+}: {
+  s: Settings
+  now: Emote | null
+  premium: boolean
+}) {
   const [open, setOpen] = useState(false)
-  const now = quick(s)
+  const [error, setError] = useState("")
+  const mine = (e: Emote) => !!now && same(now, e)
   return (
     <Group title="Быстрая реакция">
       <Switch
@@ -50,9 +66,7 @@ function QuickReaction({ s, premium }: { s: Settings; premium: boolean }) {
         <>
           <button className="option quick-choice" onClick={() => setOpen(true)}>
             <span>Реакция</span>
-            <i>
-              <Face of={{ ...now, emoji: s.quick }} />
-            </i>
+            <i>{now && <Face of={usual.find(mine) ?? now} />}</i>
           </button>
           <label className="option">
             <span>Двойной щелчок</span>
@@ -67,6 +81,7 @@ function QuickReaction({ s, premium }: { s: Settings; premium: boolean }) {
               <option value="react">Ставит реакцию</option>
             </select>
           </label>
+          {error && <p role="alert">{error}</p>}
         </>
       )}
       {open && (
@@ -78,10 +93,11 @@ function QuickReaction({ s, premium }: { s: Settings; premium: boolean }) {
         >
           <ReactionGrid
             allowed={{ list: usual, any: premium }}
-            chosen={(e) => same(now, e)}
+            chosen={mine}
             pick={(e) => {
-              change({ quick: e.emoji || s.quick, quickCustom: e.custom ?? "" })
               setOpen(false)
+              setError("")
+              setQuick(e).catch((e) => setError(explain(e)))
             }}
           />
         </Sheet>
@@ -125,8 +141,9 @@ export function SettingsView({
   folders,
   dialogs,
   person,
+  write,
   balance,
-  logout,
+  quick,
   archive,
   stars,
   alerts,
@@ -141,8 +158,9 @@ export function SettingsView({
   folders: Folder[]
   dialogs: Dialog[]
   person: (id: number) => void
-  balance: number
-  logout: () => void
+  write: (user: number) => void
+  balance: number | null
+  quick: Emote | null
   archive: () => void
   stars: () => void
   alerts: boolean
@@ -152,10 +170,25 @@ export function SettingsView({
   const [at, setAt] = useState(section)
   // Pages move aside, but the first one appears together with the window.
   const [came, setCame] = useState("")
-  const go = (to?: Section) => {
+  const [news, setNews] = useState(false)
+  const body = useRef<HTMLDivElement>(null)
+  const history = useRef<{ section?: Section; top: number }[]>([])
+  const position = useRef(0)
+  const go = (to: Section) => {
+    history.current.push({ section: at, top: body.current?.scrollTop ?? 0 })
+    position.current = 0
     setAt(to)
-    setCame(to ? " page-in" : " page-back")
+    setCame(" page-in")
   }
+  function back() {
+    const previous = history.current.pop()
+    position.current = previous?.top ?? 0
+    setAt(previous?.section)
+    setCame(" page-back")
+  }
+  useLayoutEffect(() => {
+    if (body.current) body.current.scrollTop = position.current
+  }, [at])
   const [card, setCard] = useState(known(me))
   const load = () =>
     void profile(me)
@@ -174,7 +207,7 @@ export function SettingsView({
     (value: Settings[K]) =>
       change({ [key]: value } as Partial<Settings>)
   const pages: Record<Section, ReactNode> = {
-    account: <Account me={me} logout={logout} />,
+    account: <Account me={me} />,
     look: <Look />,
     chats: (
       <>
@@ -193,7 +226,7 @@ export function SettingsView({
         </Group>
 
         {s.reactions && (
-          <QuickReaction s={s} premium={card?.premium === true} />
+          <QuickReaction s={s} now={quick} premium={card?.premium === true} />
         )}
         <Group title="Отправка">
           <Switch
@@ -228,6 +261,8 @@ export function SettingsView({
         card={card}
         business={() => go("business")}
         profile={() => go("account")}
+        write={write}
+        reload={load}
       />
     ),
     business: <Business card={card} reload={load} />,
@@ -254,12 +289,18 @@ export function SettingsView({
           </button>
         </Group>
         <div className="part">
+          <button className="row" onClick={() => setNews(true)}>
+            <Icon name="info" size={24} />
+            <span>Что нового</span>
+            <Icon name="right" size={17} />
+          </button>
           <button className="row" onClick={() => go("licenses")}>
             <Icon name="file" size={24} />
             <span>Лицензии</span>
             <Icon name="right" size={17} />
           </button>
         </div>
+        {news && <Changes close={() => setNews(false)} />}
       </>
     ),
     licenses: <Licenses />,
@@ -269,6 +310,7 @@ export function SettingsView({
       title={at ? titles[at] : "Настройки"}
       busy={false}
       close={close}
+      body={body}
       kind={"light settings" + (at ? " inner" : "")}
       // The background of the gift goes on behind the title.
       cover={
@@ -281,10 +323,7 @@ export function SettingsView({
         <button
           className="flat step-back"
           aria-label="Назад к настройкам"
-          onClick={() => {
-            go(at === "licenses" ? "about" : undefined)
-            setCame(" page-back")
-          }}
+          onClick={back}
         >
           <Icon name="back" />
         </button>
@@ -324,7 +363,7 @@ export function SettingsView({
               <button className="row" onClick={stars}>
                 <Icon name="outline-star" size={24} />
                 <span>Звёзды</span>
-                <em>{balance.toLocaleString("ru")}</em>
+                {balance !== null && <em>{balance.toLocaleString("ru")}</em>}
                 <Icon name="right" size={17} />
               </button>
               <button className="row" onClick={() => go("about")}>
@@ -524,7 +563,13 @@ function Alerts({ available }: { available: boolean }) {
     invoke<boolean>("alerts", { enabled })
       .then(setOn)
       .catch(() => setFailed(true))
-  useEffect(() => void ask(null), [])
+  // They are also turned on and off in the menu near the clock.
+  useEffect(() => {
+    const again = () => void ask(null)
+    again()
+    window.addEventListener("alerts", again)
+    return () => window.removeEventListener("alerts", again)
+  }, [])
   return (
     <>
       <Group>

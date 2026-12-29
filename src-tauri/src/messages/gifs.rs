@@ -110,7 +110,7 @@ impl Model {
             .thread
             .rows
             .values()
-            .filter(|m| m.eligible && m.deleted == 0)
+            .filter(|m| m.access == Access::Free && m.deleted == 0)
             .find_map(|m| m.attachment.as_ref().filter(|a| a.key == key && a.is_gif()))
             .or_else(|| self.shelf.gif(key))?;
         let name = if on {

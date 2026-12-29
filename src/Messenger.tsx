@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useState, useRef } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useRef,
+} from "react"
 import { AccountList, short } from "./AccountList"
-import { arrived, folded, keepFolded, useAccounts } from "./roster"
-import { command, explain, useInbox, type Message } from "./inbox"
+import { arrived, folded, keepFolded, useAccounts, whyNot } from "./roster"
+import { command, explain, useInbox, type Message, type View } from "./inbox"
 import { Avatar, Face } from "./Avatar"
 import { Blast } from "./Blast"
 import { Archive } from "./Archive"
@@ -15,7 +21,8 @@ import { Manage } from "./Channel"
 import { WallSheet } from "./ChatWall"
 import { blank, Composer, Silent, type Work } from "./Composer"
 import { Contact } from "./Contact"
-import { SendGift } from "./Gifts"
+import { Give, type Someone } from "./GiftCard"
+import { SendGift } from "./GiftShop"
 import { HeadMenu } from "./HeadMenu"
 import { StoryMaker } from "./Channel"
 import { TextMenu } from "./TextMenu"
@@ -25,7 +32,9 @@ import { Peek } from "./Peek"
 import { Pinned } from "./Pinned"
 import { PlayerBar } from "./PlayerBar"
 import { known, Profile, profile } from "./Profile"
-import { Sheet, type Point } from "./Picker"
+import { Ring } from "./Stories"
+import { Fresh } from "./Update"
+import { Behind, Sheet, type Point } from "./Picker"
 import { account } from "./ipc"
 import { quietly } from "./native"
 import { SettingsView, type Section } from "./SettingsView"
@@ -46,25 +55,25 @@ const birthday = ({ day, month }: { day: number; month: number }) => {
   const now = new Date()
   return now.getDate() === day && now.getMonth() + 1 === month
 }
+// Telegram takes no more messages at once.
+const MOST = 100
 type Props = {
   network: string
-  logout: () => void
   busy: boolean
   authError?: string
 }
 type Window =
   | { kind: "menu" }
   | { kind: "settings"; section?: Section; listed?: boolean; folder?: number }
-  // What was open before comes back when the profile is closed.
-  | { kind: "profile"; id: number; back?: Window }
+  | { kind: "profile"; id: number }
   | { kind: "story" }
   | { kind: "chat"; id: number; at: Point; folder: number }
   | { kind: "peek"; id: number }
   | { kind: "head"; at: Point }
   | { kind: "contact"; user: number }
-  | { kind: "gift"; user: number; title: string }
+  | { kind: "gift"; user: number; title: string; avatar: number }
   | { kind: "wall"; chat: number; title: string }
-  | { kind: "manage"; chat: number; of: string; title: string; back: Window }
+  | { kind: "manage"; chat: number; of: string; title: string }
   | { kind: "contacts" }
   | { kind: "stars" }
   | { kind: "archive"; here: boolean }
@@ -74,7 +83,7 @@ type Window =
 // What was being written and what was chosen to be sent waits for the account to come back.
 const works = new Map<number, Record<number, Work>>()
 
-export function Messenger({ network, logout, authError }: Props) {
+export function Messenger({ network, authError }: Props) {
   const { data, error, act } = useInbox()
   const s = useSettings()
   const [work, setWork] = useState(() => works.get(account()) ?? {})
@@ -89,13 +98,23 @@ export function Messenger({ network, logout, authError }: Props) {
   useLayoutEffect(() => {
     if (there) arrived()
   }, [there])
-  const [window_, show] = useState<Window>()
+  const [screens, setScreens] = useState<Window[]>([])
+  const window_ = screens.at(-1)
+  const show = (screen?: Window) => setScreens(screen ? [screen] : [])
+  const push = (screen: Window) => setScreens((old) => [...old, screen])
+  const person = (id: number) => push({ kind: "profile", id })
+  const back = () => setScreens((old) => old.slice(0, -1))
   const [notice, setNotice] = useState("")
   const [seek, setSeek] = useState<{ id: number; time: number }>()
   const chat = data?.active ?? 0
   // The messages that are being chosen, only in the open chat.
   const [picks, setPicks] = useState<Set<number>>()
   useEffect(() => setPicks(undefined), [chat])
+  // The last of them was deleted, here or on another device.
+  const chosen = picks && !!data?.messages.some((m) => picks.has(m.id))
+  useEffect(() => {
+    if (chosen === false) setPicks(undefined)
+  }, [chosen])
   const selected = data?.current ?? undefined
   // A channel has a colour of its own.
   const tone = selected?.kind === "channel" ? selected.tone : undefined
@@ -124,6 +143,12 @@ export function Messenger({ network, logout, authError }: Props) {
     const timer = setTimeout(() => setNotice(""), 6000)
     return () => clearTimeout(timer)
   }, [notice])
+  // The menu near the clock could not change the account, for example during a call.
+  useEffect(() => {
+    const hear = (e: Event) => setNotice(whyNot((e as CustomEvent).detail))
+    window.addEventListener("trouble", hear)
+    return () => window.removeEventListener("trouble", hear)
+  }, [])
   function edit(m: Message) {
     change(chat)((old) => ({
       ...old,
@@ -166,6 +191,16 @@ export function Messenger({ network, logout, authError }: Props) {
     close()
     act({ kind: "jump", chat: to, id })
   }
+  const give = useCallback(
+    (who: NonNullable<Someone>) =>
+      show({
+        kind: "gift",
+        user: who.id,
+        title: who.name,
+        avatar: who.avatar ?? 0,
+      }),
+    [],
+  )
   const wall = s.chatWalls && data?.wall?.ready ? data.wall : undefined
   const picked =
     window_?.kind === "chat" || window_?.kind === "peek"
@@ -173,396 +208,440 @@ export function Messenger({ network, logout, authError }: Props) {
       : undefined
   if (!data && !error) return <Splash />
   return (
-    <main className={"messenger" + (selected ? " opened" : "")}>
-      <Sidebar
-        data={data}
-        network={network}
-        open={open}
-        menu={() => show({ kind: "menu" })}
-        opened={window_?.kind === "menu"}
-        story={() => show({ kind: "story" })}
-        context={(id, at, folder) => show({ kind: "chat", id, at, folder })}
-        folders={(id) =>
-          show({ kind: "settings", section: "folders", folder: id })
-        }
-        person={(id) =>
-          // A person has a profile, a group or a channel is opened at once.
-          id > 0
-            ? show({ kind: "profile", id })
-            : act({ kind: "visit", chat: id })
-        }
-        peek={(id) => show({ kind: "peek", id })}
-        stowed={() => void command({ kind: "stowed" }).catch(() => {})}
-        find={(text) => show({ kind: "search", text, here: false })}
-        more={() => act({ kind: "more" })}
-        report={setNotice}
-      />
-      {data && selected ? (
-        <div
-          className={"conversation" + (tone === undefined ? "" : " tinted")}
-          style={
-            tone === undefined
-              ? undefined
-              : ({
-                  "--tone": tones[tone],
-                  "--sign": sign && `url("${sign}")`,
-                } as React.CSSProperties)
-          }
-        >
-          <Walls own={wall} />
-          <Walls own={wall} edge />
-          <header className="chat-head">
-            <span className="head-side">
-              <button
-                className="flat back"
-                onClick={() => act({ kind: "back" })}
-                aria-label="К списку чатов"
-              >
-                <Icon name="back" />
-              </button>
-            </span>
-            <button
-              className="person"
-              aria-label="Открыть профиль"
-              onClick={() => show({ kind: "profile", id: selected.id })}
-            >
-              <Avatar chat={selected} />
-              <span className="detail">
-                <b dir="auto" className="with-badge">
-                  <span>{clean(selected.title) || "Без имени"}</span>
-                  <Badge who={selected} />
-                </b>
-                <Status
-                  network={network}
-                  saved={selected.saved}
-                  presence={data.presence}
-                  typing={data.typing}
-                />
-              </span>
-            </button>
-            <span className="head-side">
-              {selected.kind === "user" &&
-                !selected.saved &&
-                data.presence.kind !== "bot" &&
-                data.presence.kind !== "service" && (
-                  <button
-                    className="flat"
-                    title="Позвонить"
-                    aria-label="Позвонить"
-                    onClick={() => call(selected.peer, false)}
-                  >
-                    <Icon name="phone" />
-                  </button>
-                )}
-              <button
-                className="flat"
-                title="Поиск в чате (Ctrl+F)"
-                aria-label="Поиск в чате"
-                onClick={() => show({ kind: "search", text: "", here: true })}
-              >
-                <Icon name="search" />
-              </button>
-              <button
-                className="flat"
-                title="Действия с чатом"
-                aria-label="Действия с чатом"
-                aria-haspopup="menu"
-                onClick={(e) => {
-                  const box = e.currentTarget.getBoundingClientRect()
-                  show({
-                    kind: "head",
-                    at: { x: box.right - 250, y: box.bottom + 4 },
-                  })
-                }}
-              >
-                <Icon name="dots3" />
-              </button>
-            </span>
-          </header>
-          <PlayerBar jump={jump} />
-          {data.pins.length > 0 && (
-            <Pinned
-              // Not the same key as the text field below: React would keep every old bar.
-              key={"pins" + chat}
-              pins={data.pins}
-              show={(id) => setSeek({ id, time: Date.now() })}
-            />
-          )}
-          <Timeline
-            key={chat + "/" + data.anchor}
-            data={data}
-            chat={selected}
-            reply={(id, quote) =>
-              change(chat)((old) => ({
-                ...old,
-                answer: id,
-                quote,
-                editing: undefined,
-              }))
-            }
-            picks={picks}
-            pick={(ids, on) =>
-              setPicks((old) => {
-                const next = new Set(old)
-                for (const id of ids) on ? next.add(id) : next.delete(id)
-                return next
-              })
-            }
-            edit={edit}
-            person={(id) => show({ kind: "profile", id })}
-            jump={(id) => act({ kind: "jump", chat, id })}
-            call={(video) => call(selected.peer, video)}
-            report={setNotice}
-            seek={seek}
-            older={() => act({ kind: "older", chat })}
-            newer={() => act({ kind: "newer", chat })}
-          />
-          {picks ? (
-            <PickBar
-              chat={selected}
-              dialogs={data.dialogs}
-              picked={data.messages.filter((m) => picks.has(m.id))}
-              report={setNotice}
-              close={() => setPicks(undefined)}
-            />
-          ) : !selected.write ? (
-            <Silent chat={selected} report={setNotice} />
-          ) : (
-            <Composer
-              key={chat}
-              chat={selected}
-              work={work[chat] ?? blank}
-              change={change(chat)}
-              messages={data.messages}
-              bot={selected.kind === "user" && data.presence.kind === "bot"}
-              keyboard={data.keyboard}
-              report={setNotice}
-              sent={() => {
-                if (data.newer) act({ kind: "jump", chat, id: 0 })
-              }}
-              gift={
-                data.giving && (data.giving.button || birthday(data.giving))
-                  ? () =>
-                      show({
-                        kind: "gift",
-                        user: selected.peer,
-                        title: selected.title,
-                      })
-                  : undefined
-              }
-            />
-          )}
-        </div>
-      ) : (
-        <div className="empty">
-          <Walls />
-          <PlayerBar jump={jump} />
-          <span className="pill">Выберите, кому хотели бы написать</span>
-        </div>
-      )}
-      {window_?.kind === "menu" && data && (
-        <Drawer
-          me={data.me}
-          stars={data.stars}
-          close={close}
-          saved={() => {
-            const own = data.dialogs.find((d) => d.saved)
-            if (own) open(own.id)
-          }}
-          go={show}
-        />
-      )}
-      {window_?.kind === "settings" && data && (
-        <SettingsView
-          me={data.me}
-          section={window_.section}
-          listed={window_.listed}
-          folder={window_.folder}
-          folders={data.folders ?? []}
-          dialogs={data.dialogs}
-          person={(id) =>
-            show({
-              kind: "profile",
-              id,
-              back: { kind: "settings", section: "privacy", listed: true },
-            })
-          }
-          balance={data.stars}
-          stars={() => show({ kind: "stars" })}
-          logout={logout}
-          alerts={data.alerts_ready !== false}
-          archive={() => show({ kind: "archive", here: false })}
-          close={close}
-        />
-      )}
-      {window_?.kind === "chat" && picked && (
-        <ChatMenu
-          chat={picked}
-          at={window_.at}
-          folder={window_.folder}
-          folders={data?.folders ?? []}
-          open={() => open(picked.id)}
-          profile={() => show({ kind: "profile", id: picked.id })}
-          call={(video) => call(picked.peer, video)}
-          contact={() => show({ kind: "contact", user: picked.peer })}
-          gift={() =>
-            show({ kind: "gift", user: picked.peer, title: picked.title })
-          }
-          wall={() =>
-            show({ kind: "wall", chat: picked.id, title: picked.title })
-          }
-          report={setNotice}
-          close={close}
-        />
-      )}
-      {window_?.kind === "peek" && picked && (
-        <Peek chat={picked} open={() => open(picked.id)} close={close} />
-      )}
-      {window_?.kind === "head" && selected && (
-        <HeadMenu
-          key={selected.id}
-          chat={selected}
-          at={window_.at}
-          info={() => show({ kind: "profile", id: selected.id })}
-          call={() => call(selected.peer, true)}
-          contact={() => show({ kind: "contact", user: selected.peer })}
-          gift={() =>
-            show({ kind: "gift", user: selected.peer, title: selected.title })
-          }
-          wall={() =>
-            show({ kind: "wall", chat: selected.id, title: selected.title })
-          }
-          kept={() => show({ kind: "archive", here: true })}
-          profile={(id) => show({ kind: "profile", id })}
-          report={setNotice}
-          close={close}
-        />
-      )}
-      {window_?.kind === "contact" && (
-        <Contact user={window_.user} report={setNotice} close={close} />
-      )}
-      {window_?.kind === "story" && data && (
-        <StoryMaker
-          chat={{ id: data.me, kind: "user", title: "" }}
-          report={setNotice}
-          close={close}
-        />
-      )}
-      {window_?.kind === "contacts" && <Contacts pick={write} close={close} />}
-      {window_?.kind === "stars" && (
-        <StarsHome
-          balance={data?.stars ?? 0}
-          person={(id) =>
-            show({ kind: "profile", id, back: { kind: "stars" } })
-          }
-          close={close}
-        />
-      )}
-      {window_?.kind === "gift" && (
-        <SendGift
-          user={window_.user}
-          title={window_.title}
-          balance={data?.stars ?? 0}
-          report={setNotice}
-          close={close}
-        />
-      )}
-      {window_?.kind === "wall" && (
-        <WallSheet
-          chat={{ id: window_.chat, title: window_.title }}
-          current={window_.chat !== chat || !!data?.wall}
-          report={setNotice}
-          close={close}
-        />
-      )}
-      {window_?.kind === "manage" && (
-        <Manage
-          chat={{
-            id: window_.chat,
-            kind: window_.of,
-            title: window_.title,
-          }}
-          person={(id) => show({ kind: "profile", id })}
-          report={setNotice}
-          close={() => show(window_.back)}
-        />
-      )}
-      {window_?.kind === "profile" && (
-        <Profile
-          id={window_.id}
-          chat={data?.dialogs.find((d) => d.id === window_.id)}
-          open={(id) => show({ kind: "profile", id })}
-          go={(id) => jump(id, 0)}
-          call={(video) => call(window_.id, video)}
-          contact={() => show({ kind: "contact", user: window_.id })}
-          gift={(title) => show({ kind: "gift", user: window_.id, title })}
-          wall={() =>
-            show({
-              kind: "wall",
-              chat: window_.id,
-              title:
-                data?.dialogs.find((d) => d.id === window_.id)?.title ?? "чат",
-            })
-          }
-          manage={(of, title) =>
-            show({ kind: "manage", chat: window_.id, of, title, back: window_ })
-          }
-          search={
-            window_.id === chat
-              ? () => show({ kind: "search", text: "", here: true })
-              : undefined
-          }
-          jump={jump}
-          edit={() => show({ kind: "settings", section: "account" })}
+    <Give value={give}>
+      <main className={"messenger" + (selected ? " opened" : "")}>
+        <Sidebar
+          data={data}
+          network={network}
+          open={open}
+          menu={() => show({ kind: "menu" })}
+          opened={window_?.kind === "menu"}
           story={() => show({ kind: "story" })}
-          report={setNotice}
-          write={window_.id === chat ? undefined : write}
-          archive={
-            window_.id === chat
-              ? () => show({ kind: "archive", here: true })
-              : undefined
+          context={(id, at, folder) => show({ kind: "chat", id, at, folder })}
+          folders={(id) =>
+            show({ kind: "settings", section: "folders", folder: id })
           }
-          close={() => show(window_.back)}
-        />
-      )}
-      {window_?.kind === "new" && (
-        <NewChat
-          key={String(window_.channel)}
-          channel={window_.channel}
+          person={(id) =>
+            // A person has a profile, a group or a channel is opened at once.
+            id > 0
+              ? show({ kind: "profile", id })
+              : act({ kind: "visit", chat: id })
+          }
+          peek={(id) => show({ kind: "peek", id })}
+          stowed={() => void command({ kind: "stowed" }).catch(() => {})}
+          find={(text) => show({ kind: "search", text, here: false })}
+          more={() => act({ kind: "more" })}
           report={setNotice}
-          close={close}
         />
-      )}
-      {window_?.kind === "archive" && (
-        <Archive selected={window_.here ? selected : undefined} close={close} />
-      )}
-      {window_?.kind === "search" && (
-        <MessageSearch
-          current={selected}
-          local={window_.here}
-          text={window_.text}
-          close={close}
+        {data && selected ? (
+          <div
+            className={"conversation" + (tone === undefined ? "" : " tinted")}
+            style={
+              tone === undefined
+                ? undefined
+                : ({
+                    "--tone": tones[tone],
+                    "--sign": sign && `url("${sign}")`,
+                  } as React.CSSProperties)
+            }
+          >
+            <Walls own={wall} />
+            <Walls own={wall} edge />
+            <header className="chat-head">
+              <span className="head-side">
+                <button
+                  className="flat back"
+                  onClick={() => act({ kind: "back" })}
+                  aria-label="К списку чатов"
+                >
+                  <Icon name="back" />
+                </button>
+              </span>
+              <button
+                className="person"
+                aria-label="Открыть профиль"
+                onClick={() => show({ kind: "profile", id: selected.id })}
+              >
+                <Avatar chat={selected} />
+                <span className="detail">
+                  <b dir="auto" className="with-badge">
+                    <span>{clean(selected.title) || "Без имени"}</span>
+                    <Badge who={selected} />
+                  </b>
+                  <Status
+                    network={network}
+                    saved={selected.saved}
+                    presence={data.presence}
+                    typing={data.typing}
+                  />
+                </span>
+              </button>
+              <span className="head-side">
+                {selected.kind === "user" &&
+                  !selected.saved &&
+                  data.presence.kind !== "bot" &&
+                  data.presence.kind !== "service" && (
+                    <button
+                      className="flat"
+                      title="Позвонить"
+                      aria-label="Позвонить"
+                      onClick={() => call(selected.peer, false)}
+                    >
+                      <Icon name="phone" />
+                    </button>
+                  )}
+                <button
+                  className="flat"
+                  title="Поиск в чате (Ctrl+F)"
+                  aria-label="Поиск в чате"
+                  onClick={() => show({ kind: "search", text: "", here: true })}
+                >
+                  <Icon name="search" />
+                </button>
+                <button
+                  className="flat"
+                  title="Действия с чатом"
+                  aria-label="Действия с чатом"
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const box = e.currentTarget.getBoundingClientRect()
+                    show({
+                      kind: "head",
+                      at: { x: box.right - 250, y: box.bottom + 4 },
+                    })
+                  }}
+                >
+                  <Icon name="dots3" />
+                </button>
+              </span>
+            </header>
+            <PlayerBar jump={jump} />
+            {data.pins.length > 0 && (
+              <Pinned
+                // Not the same key as the text field below: React would keep every old bar.
+                key={"pins" + chat}
+                pins={data.pins}
+                show={(id) => setSeek({ id, time: Date.now() })}
+              />
+            )}
+            <Timeline
+              key={chat + "/" + data.anchor}
+              data={data}
+              chat={selected}
+              reply={(id, quote) =>
+                change(chat)((old) => ({
+                  ...old,
+                  answer: id,
+                  quote,
+                  editing: undefined,
+                }))
+              }
+              picks={picks}
+              pick={(ids, on, base) =>
+                setPicks((old) => {
+                  const next = new Set(base ?? old)
+                  for (const id of ids)
+                    if (!on) next.delete(id)
+                    else if (next.size < MOST) next.add(id)
+                  return next.size ? next : undefined
+                })
+              }
+              edit={edit}
+              person={(id) => show({ kind: "profile", id })}
+              jump={(id) => act({ kind: "jump", chat, id })}
+              call={(video) => call(selected.peer, video)}
+              report={setNotice}
+              seek={seek}
+              older={() => act({ kind: "older", chat })}
+              newer={() => act({ kind: "newer", chat })}
+            />
+            {picks ? (
+              <PickBar
+                chat={selected}
+                dialogs={data.dialogs}
+                picked={data.messages.filter((m) => picks.has(m.id))}
+                report={setNotice}
+                close={() => setPicks(undefined)}
+              />
+            ) : !selected.write ? (
+              <Silent chat={selected} report={setNotice} />
+            ) : (
+              <Composer
+                key={chat}
+                chat={selected}
+                work={work[chat] ?? blank}
+                change={change(chat)}
+                messages={data.messages}
+                bot={selected.kind === "user" && data.presence.kind === "bot"}
+                keyboard={data.keyboard}
+                report={setNotice}
+                sent={() => {
+                  if (data.newer) act({ kind: "jump", chat, id: 0 })
+                }}
+                gift={
+                  data.giving && (data.giving.button || birthday(data.giving))
+                    ? () =>
+                        show({
+                          kind: "gift",
+                          user: selected.peer,
+                          title: selected.title,
+                          avatar: selected.avatar,
+                        })
+                    : undefined
+                }
+              />
+            )}
+          </div>
+        ) : (
+          <div className="empty">
+            <Walls />
+            <PlayerBar jump={jump} />
+            <span className="pill">Выберите, кому хотели бы написать</span>
+          </div>
+        )}
+        {window_?.kind === "menu" && data && (
+          <Drawer
+            me={data.me}
+            live={data.live}
+            stars={data.stars}
+            close={close}
+            saved={() => {
+              const own = data.dialogs.find((d) => d.saved)
+              if (own) open(own.id)
+            }}
+            go={show}
+          />
+        )}
+        {screens.map((window_, index) => (
+          <Behind key={index} value={index < screens.length - 1}>
+            {window_?.kind === "settings" && data && (
+              <SettingsView
+                me={data.me}
+                section={window_.section}
+                listed={window_.listed}
+                folder={window_.folder}
+                folders={data.folders ?? []}
+                dialogs={data.dialogs}
+                person={person}
+                write={write}
+                balance={data.stars}
+                quick={data.quick}
+                stars={() => show({ kind: "stars" })}
+                alerts={data.alerts_ready !== false}
+                archive={() => show({ kind: "archive", here: false })}
+                close={close}
+              />
+            )}
+            {window_?.kind === "chat" && picked && (
+              <ChatMenu
+                chat={picked}
+                at={window_.at}
+                folder={window_.folder}
+                folders={data?.folders ?? []}
+                open={() => open(picked.id)}
+                profile={() => show({ kind: "profile", id: picked.id })}
+                call={(video) => call(picked.peer, video)}
+                contact={() => show({ kind: "contact", user: picked.peer })}
+                gift={() =>
+                  show({
+                    kind: "gift",
+                    user: picked.peer,
+                    title: picked.title,
+                    avatar: picked.avatar,
+                  })
+                }
+                wall={() =>
+                  show({ kind: "wall", chat: picked.id, title: picked.title })
+                }
+                report={setNotice}
+                close={close}
+              />
+            )}
+            {window_?.kind === "peek" && picked && (
+              <Peek chat={picked} open={() => open(picked.id)} close={close} />
+            )}
+            {window_?.kind === "head" && selected && (
+              <HeadMenu
+                key={selected.id}
+                chat={selected}
+                at={window_.at}
+                info={() => show({ kind: "profile", id: selected.id })}
+                call={() => call(selected.peer, true)}
+                contact={() => show({ kind: "contact", user: selected.peer })}
+                gift={() =>
+                  show({
+                    kind: "gift",
+                    user: selected.peer,
+                    title: selected.title,
+                    avatar: selected.avatar,
+                  })
+                }
+                wall={() =>
+                  show({
+                    kind: "wall",
+                    chat: selected.id,
+                    title: selected.title,
+                  })
+                }
+                kept={() => show({ kind: "archive", here: true })}
+                profile={person}
+                report={setNotice}
+                close={close}
+              />
+            )}
+            {window_?.kind === "contact" && (
+              <Contact
+                user={window_.user}
+                report={setNotice}
+                close={close}
+                back={index ? back : undefined}
+              />
+            )}
+            {window_?.kind === "story" && data && (
+              <StoryMaker
+                chat={{ id: data.me, kind: "user", title: "" }}
+                report={setNotice}
+                close={close}
+              />
+            )}
+            {window_?.kind === "contacts" && (
+              <Contacts pick={write} close={close} />
+            )}
+            {window_?.kind === "stars" && (
+              <StarsHome
+                balance={data?.stars ?? null}
+                person={person}
+                close={close}
+              />
+            )}
+            {window_?.kind === "gift" && (
+              <SendGift
+                user={window_.user}
+                title={window_.title}
+                avatar={window_.avatar}
+                balance={data?.stars ?? null}
+                report={setNotice}
+                close={close}
+              />
+            )}
+            {window_?.kind === "wall" && (
+              <WallSheet
+                chat={{ id: window_.chat, title: window_.title }}
+                current={window_.chat !== chat || !!data?.wall}
+                report={setNotice}
+                close={close}
+              />
+            )}
+            {window_?.kind === "manage" && (
+              <Manage
+                chat={{
+                  id: window_.chat,
+                  kind: window_.of,
+                  title: window_.title,
+                }}
+                person={person}
+                report={setNotice}
+                back={back}
+                close={close}
+              />
+            )}
+            {window_?.kind === "profile" && (
+              <Profile
+                id={window_.id}
+                lives={window_.id === data?.me ? data.live.join() : undefined}
+                chat={data?.dialogs.find((d) => d.id === window_.id)}
+                dialogs={data?.dialogs ?? []}
+                open={person}
+                back={index ? back : undefined}
+                go={(id) => {
+                  close()
+                  act({ kind: "visit", chat: id })
+                }}
+                call={(video) => call(window_.id, video)}
+                contact={() => push({ kind: "contact", user: window_.id })}
+                gift={(title, avatar) =>
+                  show({ kind: "gift", user: window_.id, title, avatar })
+                }
+                wall={() =>
+                  show({
+                    kind: "wall",
+                    chat: window_.id,
+                    title:
+                      data?.dialogs.find((d) => d.id === window_.id)?.title ??
+                      "чат",
+                  })
+                }
+                manage={(of, title) =>
+                  push({
+                    kind: "manage",
+                    chat: window_.id,
+                    of,
+                    title,
+                  })
+                }
+                search={
+                  window_.id === chat
+                    ? () => show({ kind: "search", text: "", here: true })
+                    : undefined
+                }
+                jump={jump}
+                edit={() => show({ kind: "settings", section: "account" })}
+                story={() => show({ kind: "story" })}
+                report={setNotice}
+                write={window_.id === chat ? undefined : write}
+                archive={
+                  window_.id === chat
+                    ? () => show({ kind: "archive", here: true })
+                    : undefined
+                }
+                close={close}
+              />
+            )}
+          </Behind>
+        ))}
+        {window_?.kind === "new" && (
+          <NewChat
+            key={String(window_.channel)}
+            channel={window_.channel}
+            report={setNotice}
+            close={close}
+          />
+        )}
+        {window_?.kind === "archive" && (
+          <Archive
+            selected={window_.here ? selected : undefined}
+            close={close}
+          />
+        )}
+        {window_?.kind === "search" && (
+          <MessageSearch
+            current={selected}
+            local={window_.here}
+            text={window_.text}
+            close={close}
+          />
+        )}
+        {data?.call && (
+          <CallView key={data.call.id} call={data.call} report={setNotice} />
+        )}
+        <Follow
+          chat={selected}
+          dialogs={data?.dialogs ?? []}
+          person={(id) => show({ kind: "profile", id })}
+          search={(text) => show({ kind: "search", text, here: true })}
+          report={setNotice}
         />
-      )}
-      {data?.call && (
-        <CallView key={data.call.id} call={data.call} report={setNotice} />
-      )}
-      <Follow
-        chat={selected}
-        dialogs={data?.dialogs ?? []}
-        person={(id) => show({ kind: "profile", id })}
-        search={(text) => show({ kind: "search", text, here: true })}
-        report={setNotice}
-      />
-      <TextMenu />
-      <Blast />
-      <ZoomLayer />
-      {(notice || error || authError) && (
-        <div className="notice" role="alert">
-          {notice || error || authError}
-        </div>
-      )}
-    </main>
+        <TextMenu />
+        <Blast />
+        <Fresh />
+        <ZoomLayer />
+        {(notice || error || authError) && (
+          <div className="notice" role="alert">
+            {notice || error || authError}
+          </div>
+        )}
+      </main>
+    </Give>
   )
 }
 
@@ -603,13 +682,15 @@ function Status({
 
 function Drawer({
   me,
+  live,
   stars,
   saved,
   go,
   close,
 }: {
   me: number
-  stars: number
+  live: View["live"]
+  stars: number | null
   saved: () => void
   go: (w: Window) => void
   close: () => void
@@ -663,13 +744,15 @@ function Drawer({
         {card?.paint && (
           <Backdrop paint={card.paint} unit={42} middle={59} left={56} whole />
         )}
-        <Avatar
-          chat={{
-            id: me,
-            title: card?.title ?? "",
-            avatar: card?.avatar ?? 0,
-          }}
-        />
+        <Ring live={live} me={me}>
+          <Avatar
+            chat={{
+              id: me,
+              title: card?.title ?? "",
+              avatar: card?.avatar ?? 0,
+            }}
+          />
+        </Ring>
         <span className="drawer-who">
           <b dir="auto" className="with-badge">
             <span>{card?.title}</span>
@@ -706,11 +789,18 @@ function Drawer({
         <AccountList close={close} />
       </div>
       <nav>
-        {rows.map(([icon, label, run]) => (
-          <button className="row" key={label} onClick={run}>
+        {rows.map(([icon, label, run], i) => (
+          <button
+            className="row"
+            key={label}
+            style={{ "--row": i } as React.CSSProperties}
+            onClick={run}
+          >
             <Icon name={icon} size={25} />
             <span>{label}</span>
-            {icon === "outline-star" && <em>{stars.toLocaleString("ru")}</em>}
+            {icon === "outline-star" && stars !== null && (
+              <em>{stars.toLocaleString("ru")}</em>
+            )}
           </button>
         ))}
       </nav>

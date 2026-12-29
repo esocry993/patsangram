@@ -2,7 +2,7 @@
 /* Pictures of Noto Emoji in one font: they work in messages, names and text fields alike.
    Letters, digits and signs such as © stay with the main font. */
 @font-face {
-  font-family: "Rustgram Emoji";
+  font-family: "Potsangram Emoji";
   src: url("@emoji");
   font-display: swap;
   unicode-range:
@@ -12,7 +12,7 @@
 }
 /* Only for keycaps, where the digit belongs to the picture. */
 @font-face {
-  font-family: "Rustgram Keycaps";
+  font-family: "Potsangram Keycaps";
   src: url("@emoji");
   font-display: swap;
 }
@@ -68,14 +68,14 @@
 }
 /* The input draws its italics by slanting this face: a real italic has other widths. */
 @font-face {
-  font-family: "Rustgram Input";
+  font-family: "Potsangram Input";
   src: url("./assets/inter/cyrillic.woff2") format("woff2");
   font-weight: 100 900;
   font-display: block;
   unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 @font-face {
-  font-family: "Rustgram Input";
+  font-family: "Potsangram Input";
   src: url("./assets/inter/cyrillic-ext.woff2") format("woff2");
   font-weight: 100 900;
   font-display: block;
@@ -83,7 +83,7 @@
     U+0460-048F, U+0492-04AF, U+04B2-052F, U+20B4, U+2DE0-2DFF, U+A640-A69F;
 }
 @font-face {
-  font-family: "Rustgram Input";
+  font-family: "Potsangram Input";
   src: url("./assets/inter/latin.woff2") format("woff2");
   font-weight: 100 900;
   font-display: block;
@@ -94,7 +94,7 @@
     U+2212, U+FEFF;
 }
 @font-face {
-  font-family: "Rustgram Input";
+  font-family: "Potsangram Input";
   src: url("./assets/inter/latin-ext.woff2") format("woff2");
   font-weight: 100 900;
   font-display: block;
@@ -146,17 +146,47 @@
      gently too and is a little shorter, never a jerk. Only opacity and transform move. */
   --soft: cubic-bezier(0.32, 0.72, 0, 1);
   --leave: cubic-bezier(0.32, 0, 0.24, 1);
+  /* What comes out of a button or a row: quick at first, then a long quiet stop. */
+  --spring: linear(
+    0,
+    0.043,
+    0.144,
+    0.2714,
+    0.4043,
+    0.53,
+    0.6415,
+    0.7358,
+    0.8125,
+    0.8727,
+    0.9183,
+    0.9518,
+    0.9754,
+    0.9913,
+    1.0014,
+    1.0073,
+    1.0102,
+    1.0111,
+    1.0107,
+    1.0097,
+    1.0083,
+    1.0068,
+    1.0054,
+    1.0042,
+    1.0031,
+    1.0022,
+    1
+  );
   --quick: 0.18s;
-  --fade: 0.22s;
-  --swap: 0.2s;
-  --menu-in: 0.22s;
-  --menu-out: 0.16s;
-  --box: 0.3s;
-  --box-out: 0.2s;
-  --page: 0.32s;
-  --photo: 0.28s;
+  --fade: 0.26s;
+  --swap: 0.24s;
+  --menu-in: 0.36s;
+  --menu-out: 0.22s;
+  --box: 0.42s;
+  --box-out: 0.26s;
+  --page: 0.4s;
+  --photo: 0.36s;
   font-family:
-    "Rustgram Emoji", "Inter", "Segoe UI", sans-serif, "Rustgram Keycaps";
+    "Potsangram Emoji", "Inter", "Segoe UI", sans-serif, "Potsangram Keycaps";
   letter-spacing: -0.006em;
   background: var(--chat);
   color: var(--text);

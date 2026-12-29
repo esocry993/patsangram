@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Не прикладывайте** папку `dev.rustgram.desktop`, базы, API hash, коды входа и чужие переписки. На снимках закройте имена и номера.
+        **Не прикладывайте** папку с данными программы (`dev.potsangram.desktop` или `dev.rustgram.desktop`), базы, API hash, коды входа и чужие переписки. На снимках закройте имена и номера.
   - type: input
     id: version
     attributes:

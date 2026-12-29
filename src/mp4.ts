@@ -96,7 +96,7 @@ function media(
         u32(0),
         text(video ? "vide" : "soun"),
         zeros(12),
-        text("Rustgram\0"),
+        text("Potsangram\0"),
       ),
       box(
         "minf",

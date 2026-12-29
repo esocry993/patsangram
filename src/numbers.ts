@@ -1,6 +1,11 @@
 // Telephone numbers of the world: which country it is, and how the digits are grouped.
 // The table is made by scripts/countries.cjs, Telegram is not asked for anything here.
 import table from "./countries.json" with { type: "json" }
+// Made by scripts/mobiles.cjs.
+import mobiles from "./mobiles.json" with { type: "json" }
+
+type Table = Record<string, string>
+const TEN = "0123456789"
 
 export type Country = {
   id: string
@@ -101,6 +106,28 @@ export function trimmed(rest: string, code: string, pasted: boolean) {
     rest.startsWith(code)
     ? rest.slice(code.length)
     : rest
+}
+// How sure it is that nothing more will be typed. In most countries a mobile number has one
+// length. In some it varies: then a whole number may still be the beginning of a longer one,
+// and where it varies much nothing can be said until it is as long as it usually is.
+export type Whole = "no" | "maybe" | "yes"
+const mobile = new Map<string, RegExp>()
+const USUAL: Record<string, number> = { 43: 10 }
+export function finished(code: string, rest: string): Whole {
+  const all = code + rest
+  const own = [1, 2, 3].map((n) => all.slice(0, n)).find((k) => k in mobiles)
+  if (!own) return "no"
+  if (!mobile.has(own))
+    mobile.set(own, new RegExp(`^(?:${(mobiles as Table)[own]})$`))
+  const fits = (n: string) => mobile.get(own)!.test(n)
+  const number = all.slice(own.length)
+  if (!fits(number)) return "no"
+  const longer = (some: string[]) =>
+    some.flatMap((n) => [...TEN].map((d) => n + d))
+  const one = longer([number])
+  const far = longer(one).some(fits)
+  if (!far) return one.some(fits) ? "maybe" : "yes"
+  return number.length >= (USUAL[own] ?? Infinity) ? "maybe" : "no"
 }
 // A whole number in any writing: "+49 151…", "0049 151…", "8 (900) 000-00-00".
 export function whole(text: string) {

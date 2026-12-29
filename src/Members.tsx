@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
+import { Crewman, Kick, sender, useFresh, type Rank } from "./Crew"
 import { Icon } from "./icons"
 import { explain, set } from "./inbox"
 import { Menu } from "./Menu"
@@ -13,7 +14,7 @@ import { clean } from "./settings"
 import { full, moment, plural, status, type Presence } from "./when"
 
 type Flags = Record<string, boolean>
-type Member = {
+type Member = Rank & {
   id: number
   title: string
   avatar: number
@@ -22,7 +23,6 @@ type Member = {
   username: string
   status: Presence
   role: "owner" | "admin" | "member" | "restricted" | "banned"
-  // The title that stands beside the name.
   tag: string
   by: string
   editable: boolean | null
@@ -36,10 +36,6 @@ type Props = {
   may: Tools
   report: (text: string) => void
 }
-const sender = (id: number) =>
-  id > 0
-    ? { "@type": "messageSenderUser", user_id: id }
-    : { "@type": "messageSenderChat", chat_id: id }
 
 // Everybody who is here: search, rights, removing.
 export function Members({
@@ -61,6 +57,7 @@ export function Members({
     as: "admin" | "restricted"
   }>()
   const [add, setAdd] = useState(false)
+  const [out, setOut] = useState<Member>()
   const serial = useRef(0)
   function load(offset = 0) {
     const now = ++serial.current
@@ -89,6 +86,8 @@ export function Members({
     const timer = setTimeout(load, query ? 250 : 0)
     return () => clearTimeout(timer)
   }, [list, query])
+  // A long list that is read far below its beginning stays as it is.
+  useFresh(load, state === "ready" && !!rows && rows.length <= 100)
   const change = (what: Promise<unknown>, done?: string) =>
     void what
       .then(() => {
@@ -176,16 +175,13 @@ export function Members({
           </button>
         )}
         {rows?.map((m) => (
-          <button
-            type="button"
+          <Crewman
             key={m.id}
-            onClick={(e) =>
+            who={m}
+            press={(e) =>
               setMenu({ who: m, at: { x: e.clientX, y: e.clientY } })
             }
-            onContextMenu={(e) => {
-              e.preventDefault()
-              setMenu({ who: m, at: { x: e.clientX, y: e.clientY } })
-            }}
+            kick={() => setOut(m)}
           >
             <Avatar chat={m} online={m.status?.kind === "online"} />
             <span>
@@ -195,12 +191,7 @@ export function Members({
               </span>
               <small>{line(m)}</small>
             </span>
-            {(m.tag || ["owner", "admin"].includes(m.role)) && (
-              <em className="role">
-                {m.tag || (m.role === "owner" ? "владелец" : "админ")}
-              </em>
-            )}
-          </button>
+          </Crewman>
         ))}
         {state === "loading" && !rows && <small>Загрузка…</small>}
         {state === "failed" && (
@@ -278,6 +269,19 @@ export function Members({
                   ),
               },
           ]}
+        />
+      )}
+      {out && (
+        <Kick
+          chat={chat}
+          who={out}
+          done={() => {
+            setRows((old) => old?.filter((m) => m.id !== out.id))
+            report("Больше не участник: " + out.title)
+            setTimeout(load, 700)
+          }}
+          report={report}
+          close={() => setOut(undefined)}
         />
       )}
       {edit?.as === "admin" && (

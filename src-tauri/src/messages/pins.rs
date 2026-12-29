@@ -31,26 +31,25 @@ impl Model {
         if !more.is_empty() && rows.len() < SCREEN {
             return Some(history(chat, last, rows));
         }
-        let open = self
-            .dialogs
-            .items
-            .get(&chat)
-            .is_some_and(|d| !d.protected && d.ttl == 0);
         let mut messages = vec![];
         for m in rows
             .iter()
             .rev()
             .filter(|m| m["scheduling_state"].is_null())
         {
-            let mut message = self.build(m, chat, false, eligible(m) && open);
+            let mut message = self.build(m, chat, false, self.access(chat, m));
             message.link = self.shelf.link(&m["content"]);
             // The files belong to no open chat, so they are kept on the shelf.
             message.attachment = message.attachment.map(|a| self.shelf.put(a));
             messages.push(message);
         }
+        let secret = self.dialogs.secret(chat)
+            || messages
+                .iter()
+                .any(|m| m.attachment.as_ref().is_some_and(|a| a.locked));
         self.dirty = true;
         Some(Query::Ready(
-            json!({"messages":messages,"next":if more.is_empty() {0} else {last},"secret":self.dialogs.secret(chat)}),
+            json!({"messages":messages,"next":if more.is_empty() {0} else {last},"secret":secret}),
         ))
     }
 }

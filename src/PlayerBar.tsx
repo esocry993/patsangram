@@ -3,6 +3,7 @@ import { Deck } from "./Deck"
 import { Icon } from "./icons"
 import { Sheet } from "./Picker"
 import {
+  Loud,
   Ring,
   Seek,
   speed,
@@ -95,6 +96,7 @@ export function PlayerBar({
           </button>
         </>
       )}
+      {music && <Loud size={19} below />}
       <button
         className="flat player-speed"
         title="Скорость"

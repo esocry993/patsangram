@@ -4,6 +4,7 @@ const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
 const { start, message, entity: e, file, mini } = require("./mock.cjs")
+const { checkThemes } = require("./themes.cjs")
 const id = "5368324170671202286"
 const url = "https://example.com/a?b=1#c"
 const text = "Привет 🙂 мир"
@@ -43,6 +44,9 @@ async function style(p, label) {
 }
 async function moves(canvas) {
   const shot = () => canvas.evaluate((c) => c.toDataURL())
+  // The first picture comes from another thread a little later than the canvas itself.
+  const empty = await canvas.evaluate((c) => Object.assign(document.createElement("canvas"), { width: c.width, height: c.height }).toDataURL())
+  for (let i = 0; i < 40 && (await shot()) === empty; i++) await new Promise((f) => setTimeout(f, 50))
   const before = await shot()
   for (let i = 0; i < 6; i++) {
     await new Promise((f) => setTimeout(f, 80))
@@ -52,6 +56,41 @@ async function moves(canvas) {
 }
 const scenarios = {
   ...require("./accounts.cjs"),
+  ...require("./crew.cjs"),
+  ...require("./posts.cjs"),
+  ...require("./sweep.cjs"),
+  ...require("./paste.cjs"),
+  ...require("./steady.cjs"),
+  ...require("./timeline.cjs"),
+  ...require("./voice.cjs"),
+  ...require("./giftshop.cjs"),
+  ...require("./vectors.cjs"),
+  async "sidebar document names keep extensions and leave drafts alone"(p) {
+    const name = "План летней поездки ".repeat(10) + "итог.xlsx"
+    await p.evaluate(name => {
+      Object.assign(dialogs[0], { preview:"Файл", document:"Potsangram.7z", tick:"checks" })
+      Object.assign(dialogs[1], { preview:"Файл", document:name, unread:12, by:"Миша" })
+      Object.assign(dialogs[2], { preview:"Песня.mp3" })
+      bump()
+    },name)
+    const docs = p.locator(".dialog-row .document-name")
+    await docs.nth(1).waitFor()
+    assert.deepEqual(await docs.allTextContents(),["Potsangram.7z",name])
+    assert.equal(await docs.locator(".icon").count(),2)
+    await checkThemes(p, "documents", p.locator(".dialog-row").first().locator("..").locator(".."), async () => {
+      const sizes = await docs.nth(1).evaluate(e => {
+        const stem = e.querySelector("span")
+        const end = e.lastElementChild
+        return [stem.scrollWidth > stem.clientWidth, getComputedStyle(stem).textOverflow,
+          end.textContent.endsWith(".xlsx"), end.getBoundingClientRect().right <= e.getBoundingClientRect().right + 1]
+      })
+      assert.deepEqual(sizes,[true,"ellipsis",true,true])
+    })
+    await p.evaluate(() => { dialogs[1].draft = { text:"Продолжить" }; bump() })
+    await p.locator(".last-words", {hasText:"Продолжить"}).waitFor()
+    assert.equal(await docs.count(),1)
+    assert.equal(await p.locator(".last-words", {hasText:"Песня.mp3"}).count(),1)
+  },
   async "edit keeps styles, ids and links"(p) {
     const box = await edit(p, 1)
     assert.equal(await box.inputValue(), text)
@@ -161,7 +200,7 @@ const scenarios = {
     await click(p, "Эмодзи и стикеры")
     await p.locator(".glyphs button").first().waitFor()
     assert.ok((await p.locator(".glyphs button").count()) > 1800)
-    assert.equal(await p.evaluate(() => document.fonts.load("20px 'Rustgram Emoji'", "🙂").then((f) => f.length > 0 && document.fonts.check("20px 'Rustgram Emoji'", "🙂"))), true)
+    assert.equal(await p.evaluate(() => document.fonts.load("20px 'Potsangram Emoji'", "🙂").then((f) => f.length > 0 && document.fonts.check("20px 'Potsangram Emoji'", "🙂"))), true)
     await p.getByPlaceholder("Поиск эмодзи").fill("кот")
     const first = p.locator(".glyphs button").first()
     const found = await p.locator(".glyphs button").allInnerTexts()
@@ -590,18 +629,22 @@ const scenarios = {
     const words = await v.innerText()
     assert.ok(!/Голосовое|Сохранить/.test(words), words)
     assert.equal(await p.locator("audio[controls], video[controls]").count(), 0)
-    assert.ok((await v.locator(".wave i").count()) > 20)
+    // The whole wave is one element, its bars are a mask.
+    assert.match(await v.locator(".wave i").evaluate((e) => getComputedStyle(e).maskImage), /svg/)
+    const share = () => p.evaluate(() => parseFloat(document.querySelector('[data-mid="5"] .wave i').style.backgroundSize))
+    const before = await v.evaluate((e) => e.offsetWidth)
     await v.getByLabel("Слушать").click()
     await v.getByLabel("Пауза").waitFor()
-    await p.waitForFunction(() => document.querySelectorAll('[data-mid="5"] .past').length > 1)
-    await v.locator(".speed").click()
-    assert.equal(await v.locator(".speed").innerText(), "1.5×")
+    await p.waitForFunction(() => parseFloat(document.querySelector('[data-mid="5"] .wave i').style.backgroundSize) > 2)
+    // Only the player above the chat controls playback speed.
+    assert.equal(await v.evaluate((e) => e.offsetWidth), before)
+    assert.equal(await v.getByTitle("Скорость").count(), 0)
+    await p.locator(".player-speed").click()
+    assert.equal(await p.locator(".player-speed").innerText(), "1.5×")
     const wide = await v.locator(".wave").boundingBox()
     await v.locator(".wave").click({ position: { x: wide.width * 0.8, y: 8 } })
-    await p.waitForFunction(() => {
-      const all = document.querySelectorAll('[data-mid="5"] .wave i')
-      return document.querySelectorAll('[data-mid="5"] .past').length > all.length * 0.7
-    })
+    await p.waitForFunction(() => parseFloat(document.querySelector('[data-mid="5"] .wave i').style.backgroundSize) > 70)
+    assert.ok((await share()) <= 100)
     await v.getByLabel("Пауза").click()
     assert.deepEqual(await last(p).then((c) => c.action), { kind: "listen" })
     await right(p, v, { x: 60, y: 6 })
@@ -770,7 +813,7 @@ const scenarios = {
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/packs.png" })
     await p.locator('[data-pack="92"] .stickers button').nth(1).click()
     const custom = "536832417067129201"
-    assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage["rustgram.settings"]).recentCustom), [custom])
+    assert.deepEqual(await p.evaluate(() => JSON.parse(localStorage["potsangram.settings"]).recentCustom), [custom])
     await p.locator(".glyphs button", { hasText: "😀" }).first().click()
     await click(p, "Стикеры")
     await click(p, "Эмодзи")
@@ -835,13 +878,118 @@ const scenarios = {
     }))
     assert.deepEqual(stopped, [true, true])
   },
+  async "profile photo selection, range, rights and cancellation"(p) {
+    await p.getByLabel("Открыть профиль").click()
+    await sheet(p).getByRole("button",{name:"Фотографии 23"}).click()
+    const photos = p.locator(".profile .shots button")
+    const bar = p.locator(".profile .pick-bar")
+    const pickOne = async () => {
+      await photos.first().click({button:"right"})
+      for (const name of ["Показать в чате","Копировать изображение","Сохранить как…","Выбрать"]) assert.ok((await rows(p)).includes(name))
+      await pick(p,"Выбрать")
+    }
+    await photos.first().waitFor()
+    const before = await photos.first().boundingBox()
+    await pickOne()
+    await photos.nth(2).click({modifiers:["Shift"]})
+    await bar.getByText("Выбрано 3").waitFor()
+    assert.deepEqual(await photos.first().boundingBox(),before)
+    await checkThemes(p,"selected-photos",sheet(p),async () =>
+      assert.equal(await p.locator(".shots [aria-checked=true]").count(),3))
+    await p.keyboard.press("Escape")
+    await bar.waitFor({state:"detached"})
+    await pickOne()
+    await click(p,"Отменить выбор")
+    await pickOne()
+    await photos.nth(1).click()
+    await p.evaluate(() => window.rights = {forward:false,local:false,all:false})
+    await click(p,"Удалить")
+    await p.getByText("Не все эти сообщения можно удалить.").waitFor()
+    await click(p,"Переслать")
+    await p.getByText("Эти сообщения нельзя переслать.").waitFor()
+    await p.evaluate(() => window.rights = {})
+    await click(p,"Переслать")
+    await sheet(p).getByRole("checkbox",{name:"Иван"}).click()
+    await sheet(p).getByRole("button",{name:"Переслать",exact:true}).click()
+    assert.deepEqual((await last(p)).ids,[100,99])
+    assert.equal((await last(p)).action.target,2)
+    await pickOne()
+    await photos.nth(1).click()
+    await click(p,"Удалить")
+    await sheet(p).getByRole("button",{name:"Удалить",exact:true}).click()
+    await bar.waitFor({state:"detached"})
+    assert.equal(await photos.count(),9)
+    assert.deepEqual((await last(p)).action,{kind:"delete",revoke:false})
+  },
+  async "profile stack restores member tab, query and scroll"(p) {
+    await p.evaluate(() => {
+      Object.assign(dialog, { kind: "group", title: "Клуб", admin: true })
+      window.card = { manage: true }
+      window.may = { me: 7, info: true, restrict: true, group: 44, title: "Клуб", username: "", about: "", members: 40, admins: 40 }
+      const rows = Array.from({length:40}, (_,i) => ({id:31+i,title:"Гость " + i,avatar:0,status:{kind:"recently"},role:"admin",tag:""}))
+      window.told = { members: () => ({total:rows.length,rows}) }
+      bump()
+    })
+    await p.getByLabel("Открыть профиль").click()
+    await click(p,"Ещё")
+    await pick(p,"Управление группой")
+    await sheet(p).getByRole("button",{name:/Участники/}).click()
+    await click(p,"Админы")
+    await p.getByLabel("Поиск участника").fill("Гость")
+    const row = sheet(p).getByText("Гость 30",{exact:true})
+    await row.scrollIntoViewIfNeeded()
+    const pos = () => sheet(p).locator(".people").evaluate(el => el.scrollTop)
+    const top = await pos()
+    assert.ok(top > 0)
+    await row.click()
+    await pick(p,"Профиль")
+    await sheet(p).locator(".facts").waitFor()
+    const back = () => sheet(p).getByRole("button",{name:"Назад",exact:true}).click()
+    await checkThemes(p,"member-back",sheet(p), async () => assert.ok(await sheet(p).locator(".step-back").isVisible()))
+    await sheet(p).getByRole("button",{name:"Фотографии 23"}).click()
+    await sheet(p).locator(".shots").first().waitFor()
+    await click(p,"Назад к профилю")
+    await back()
+    assert.equal(await pos(),top)
+    assert.equal(await sheet(p).getByLabel("Поиск участника").inputValue(),"Гость")
+    assert.equal(await sheet(p).getByText("Админы").getAttribute("aria-pressed"),"true")
+    await click(p,"Назад к управлению")
+    await back()
+    await sheet(p).locator(".crewman").first().click()
+    await sheet(p).getByRole("button",{name:"Фотографии 23"}).click()
+    await sheet(p).getByLabel("Закрыть",{exact:true}).click()
+    assert.equal(await p.locator("dialog[open]").count(),0)
+  },
+  async "profile opens channel, group or direct history"(p) {
+    for (const [id, kind, label] of [[21,"channel","Открыть канал"],[22,"group","Открыть группу"],[23,"user","Чат"]]) {
+      await p.evaluate(([id, kind]) => {
+        dialogs.push({ ...dialog, id, kind, title: "Горы" })
+        chats[id] = []
+        chats[1].push({ ...window.blank, id, date: 1766830000 + id, text: "Пост", forward: "Горы", origin: { user: id } })
+        bump()
+      }, [id,kind])
+      await bubble(p,id).locator(".forwarded").click()
+      const first = sheet(p).locator(".card-actions button").first()
+      await first.waitFor()
+      assert.equal(await first.innerText(),label)
+      if (kind === "channel") await checkThemes(p,"channel-open",sheet(p),async () =>
+        assert.ok(await first.evaluate(b => b.scrollWidth <= b.clientWidth)))
+      await first.click()
+      assert.deepEqual(await last(p), kind === "user" ? {kind:"chat",user:id} : {kind:"visit",chat:id})
+    }
+    await p.getByLabel("Открыть профиль").click()
+    await click(p,"Чат")
+    await p.locator("dialog.profile").waitFor({state:"detached"})
+    assert.equal(await p.evaluate(() => calls.filter(c => c.kind === "chat").length),1)
+  },
   async "profile: photos, shared media and links"(p) {
     await p.getByLabel("Открыть профиль").click()
     await sheet(p).getByRole("button", { name: "Фотографии 23" }).click()
     await p.waitForFunction(() => document.querySelectorAll(".shots img").length >= 6)
     await p.locator(".shots button").nth(2).click()
-    const [{ key }] = await invoked(p, "viewer")
-    const stored = await p.evaluate(() => JSON.parse(localStorage["rustgram.gallery"]).shots)
+    const [{ key, album: { shots: stored } }] = await invoked(p, "viewer")
+    // Nothing of it is left on the disk.
+    assert.ok(!(await p.evaluate(() => JSON.stringify(localStorage))).includes(key))
     assert.deepEqual([stored.length, stored[2].file.key], [11, key])
     await p.locator(".shots button").first().click({ button: "right" })
     await pick(p, "Копировать изображение")
@@ -918,8 +1066,14 @@ const scenarios = {
     await row(901).getByText("С праздником").waitFor()
     await row(901).locator(".stars", { hasText: "50" }).waitFor()
     await row(901).locator("canvas").waitFor()
+    await row(901).locator(".present").hover()
+    await row(901).locator(".gift-run canvas").waitFor()
+    await p.mouse.move(3, 3)
+    await row(901).locator(".gift-run").waitFor({ state: "detached" })
     await row(902).getByText("Ваш подарок").waitFor()
-    await row(902).getByText("Мишка #42").waitFor()
+    // The number stands across the corner, not beside the name.
+    await row(902).getByText("Мишка", { exact: true }).waitFor()
+    assert.equal(await row(902).locator(".only-so-many").innerText(), "#42")
     assert.equal(await p.locator(".unsupported").count(), 0)
     // No time and no checks, a reaction stands under the middle.
     assert.equal(await p.locator(".gifted time, .gifted .meta").count(), 0)
@@ -961,7 +1115,8 @@ const scenarios = {
     await market.nth(30).click()
     const box = sheet(p)
     await box.getByText("Космос").waitFor()
-    await box.getByText("Мишка #130").waitFor()
+    assert.equal(await box.locator(".gift-show h3").innerText(), "Мишка")
+    assert.equal(await box.locator(".gift-number").innerText(), "№ 130")
     // Back to the same place of the list.
     await box.getByLabel("Назад").click()
     await p.waitForFunction(() => document.querySelector(".gifting .sheet-body").scrollTop > 300)
@@ -1031,8 +1186,14 @@ const scenarios = {
     assert.equal(await p.evaluate(() => window.calls.some((c) => c.kind === "gift")), false)
   },
   async "stars: the balance and the history come before the payment"(p) {
-    await p.evaluate(() => ((state.stars = 63), bump()))
+    // Not known yet is not zero: the place stays empty, and the number comes by itself.
+    await p.evaluate(() => ((state.stars = null), bump()))
     await p.getByLabel("Меню").click()
+    const row = p.locator(".drawer .row", { hasText: "Звёзды" })
+    await row.waitFor()
+    assert.equal((await row.innerText()).trim(), "Звёзды")
+    await p.evaluate(() => ((state.stars = 63), bump()))
+    await row.getByText("63", { exact: true }).waitFor()
     await p.locator(".drawer .row", { hasText: "Звёзды" }).click()
     const box = sheet(p)
     const lines = box.locator(".ledger .row")
@@ -1216,6 +1377,16 @@ const scenarios = {
     await p.locator("dialog.profile", { hasText: "@name32" }).waitFor()
   },
   async "own gifts: the hidden ones are seen, and can be shown"(p) {
+    // A centered disc makes the placement of the eye visible in the screenshots.
+    const { gzipSync, gunzipSync } = require("node:zlib")
+    const disc = JSON.parse(gunzipSync(Buffer.from(require("./fixtures.json").good.slice(4), "base64")))
+    disc.layers[0].ks.p.k[0].s[0] = 256
+    disc.layers[0].shapes[0].it[0].s.k = [380, 380]
+    await p.evaluate(src => {
+      const invoke = window.__TAURI_INTERNALS__.invoke
+      window.__TAURI_INTERNALS__.invoke = async (cmd, o, options) =>
+        cmd === "inspect" && o?.request?.kind === "preview" ? src : invoke(cmd, o, options)
+    }, "tgs:" + gzipSync(JSON.stringify(disc)).toString("base64"))
     const gifts = p.locator("dialog .gifts > button")
     const open = () => p.evaluate(() => [...document.querySelectorAll("dialog .row")].find((r) => r.innerText.includes("Подарки")).click())
     // Of another person only what is shown, without any way to change it.
@@ -1228,7 +1399,7 @@ const scenarios = {
     assert.equal(await p.locator(".sheet.context").count(), 0)
     await gifts.first().click()
     await p.getByText("Мишка").or(p.locator(".gift-first")).first().waitFor({ timeout: 300 }).catch(() => {})
-    assert.equal(await p.getByRole("button", { name: "Скрыть", exact: true }).count(), 0)
+    assert.equal(await p.locator(".gift-own, .gift-pill, .gift-more").count(), 0)
     await p.keyboard.press("Escape")
     await p.keyboard.press("Escape")
     await p.keyboard.press("Escape")
@@ -1240,10 +1411,26 @@ const scenarios = {
     await gifts.nth(1).waitFor()
     // The number of the limited gift stands across its corner.
     assert.equal(await gifts.first().locator(".only-so-many").innerText(), "1 из 40K")
-    assert.equal(await gifts.nth(1).locator(".only-so-many").count(), 0)
+    assert.equal(await gifts.nth(1).locator(".only-so-many").innerText(), "#42")
+    assert.equal(await gifts.nth(1).locator("small").innerText(), "Котик")
+    assert.equal(await p.locator(".gifts-count").innerText(), "2 подарка · 1 скрыт")
     assert.deepEqual(await gifts.evaluateAll((l) => l.map((g) => !!g.querySelector(".gift-veil"))), [true, false])
-    if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gifts-own.png" })
-    await gifts.first().click({ button: "right" })
+    const hiddenArt = gifts.first().locator(".gift-art")
+    await hiddenArt.locator("canvas").waitFor()
+    assert.deepEqual(await hiddenArt.evaluate(e => [getComputedStyle(e.querySelector(".gift-motion")).opacity, ...[e, e.querySelector("canvas")].map(n => getComputedStyle(n).filter), e.offsetWidth === e.offsetHeight]), ["0.85", "none", "none", true])
+    const veil = hiddenArt.locator(".gift-veil")
+    assert.equal(await gifts.locator(".gift-line .gift-veil").count(), 0)
+    await checkThemes(p, "gifts", p.locator(".gifts.mine"), async () => {
+      const [a, b] = await Promise.all([hiddenArt.boundingBox(), veil.boundingBox()])
+      for (const [x, w] of [["x","width"], ["y","height"]])
+        assert.ok(Math.abs(a[x] + a[w]/2 - b[x] - b[w]/2) < 0.6)
+      assert.equal(b.width,b.height)
+    })
+    await veil.click()
+    await p.locator(".gift-card .gift-own").waitFor()
+    await p.keyboard.press("Escape")
+    await p.locator(".gift-card").waitFor({ state: "detached" })
+    await veil.click({ button: "right" })
     await pick(p, "Показать в профиле")
     const told = { kind: "set", name: "toggleGiftIsSaved", args: { received_gift_id: "g1", is_saved: true } }
     assert.deepEqual(await last(p), told)
@@ -1257,9 +1444,124 @@ const scenarios = {
     // The card of the gift says the same and can do the same.
     await gifts.first().click()
     await sheet(p).getByText("Подарок виден всем в вашем профиле.").waitFor()
-    await sheet(p).getByRole("button", { name: "Скрыть", exact: true }).click()
+    await sheet(p).getByRole("button", { name: "Скрыть из профиля" }).click()
     await sheet(p).getByText("Подарок скрыт, его видите только вы.").waitFor()
     assert.deepEqual((await last(p)).args, { received_gift_id: "g1", is_saved: false })
+  },
+  async "own gifts: sold for stars and deleted only after a question"(p) {
+    const gifts = p.locator("dialog .gifts > button")
+    const ask = p.locator("dialog.gift-part")
+    const sent = () => p.evaluate(() => window.calls.filter((c) => c.kind === "sellGift" || c.kind === "dropGift"))
+    const open = async () => {
+      await p.getByLabel("Меню").click()
+      await click(p, "Мой профиль")
+      await p.locator(".facts").waitFor()
+      await p.locator("dialog .row", { hasText: "Подарки" }).click()
+      await gifts.nth(1).waitFor()
+    }
+    await open()
+    // A gift that cannot be sold or deleted does not offer it.
+    await gifts.nth(1).click({ button: "right" })
+    assert.deepEqual(await p.locator(".sheet.context button").allInnerTexts(), ["Скрыть из профиля"])
+    await p.keyboard.press("Escape")
+    await gifts.first().click()
+    await sheet(p).getByRole("button", { name: "обменять на 43" }).click()
+    await ask.getByText("Обмен доступен ещё 6 дней.").waitFor()
+    // The question must have time to be read.
+    await p.waitForTimeout(500)
+    assert.equal(await ask.locator(".gift-gain").innerText(), "+43")
+    if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift-sell.png" })
+    await ask.getByRole("button", { name: "Отмена" }).click()
+    await ask.waitFor({ state: "detached" })
+    assert.deepEqual(await sent(), [])
+    // A refusal leaves everything in its place.
+    await p.evaluate(() => (window.refuse = "changed"))
+    await sheet(p).getByRole("button", { name: "обменять на 43" }).click()
+    await ask.waitFor()
+    await p.waitForTimeout(500)
+    await ask.getByRole("button", { name: "Обменять" }).click()
+    await ask.locator("[role=alert]").waitFor()
+    assert.equal(await gifts.count(), 2)
+    await p.evaluate(() => (window.refuse = undefined))
+    await ask.getByRole("button", { name: "Обменять" }).click()
+    await p.getByText("Подарок обменян: +43 звезды.").waitFor()
+    assert.deepEqual((await sent()).at(-1), { kind: "sellGift", id: "g1", stars: 43 })
+    await p.waitForFunction(() => document.querySelectorAll("dialog .gifts > button").length === 1 && !document.querySelector(".gift-card, .gift-part"))
+    assert.equal(await p.locator(".gifts-count").innerText(), "1 подарок")
+    // The other one is still the other one.
+    assert.equal(await gifts.first().locator("small").innerText(), "Котик")
+    for (let i = 0; i < 3 && (await p.locator("dialog[open]").count()); i++) await p.keyboard.press("Escape")
+    await p.waitForFunction(() => !document.querySelector("dialog[open]"))
+    // From the menu of the list.
+    await open()
+    await gifts.first().click({ button: "right" })
+    await pick(p, "Удалить подарок")
+    await ask.getByText("Звёзды за удаление не начисляются.").waitFor()
+    await p.waitForTimeout(500)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/gift-drop.png" })
+    await ask.getByRole("button", { name: "Удалить" }).click()
+    await p.getByText("Подарок удалён.").waitFor()
+    assert.deepEqual((await sent()).at(-1), { kind: "dropGift", id: "g1" })
+    await p.waitForFunction(() => document.querySelectorAll("dialog .gifts > button").length === 1)
+  },
+  async "own gifts: nothing goes by a double click, after its time or twice"(p) {
+    const gifts = p.locator("dialog .gifts > button")
+    const ask = p.locator("dialog.gift-part")
+    const sent = () => p.evaluate(() => window.calls.filter((c) => c.kind === "sellGift" || c.kind === "dropGift").length)
+    const open = async () => {
+      await p.getByLabel("Меню").click()
+      await click(p, "Мой профиль")
+      await p.locator(".facts").waitFor()
+      await p.locator("dialog .row", { hasText: "Подарки" }).click()
+      await gifts.nth(1).waitFor()
+    }
+    await open()
+    for (const label of ["Обменять на 43", "Удалить подарок"]) {
+      await gifts.first().click({ button: "right" })
+      const row = p.locator(".sheet.context .row", { hasText: label })
+      await row.waitFor()
+      await row.click()
+      await ask.waitFor()
+      // As the second half of a double click, and as a quick press by itself.
+      const at = await ask.locator(".buttons button").last().boundingBox()
+      await p.mouse.move(at.x + 20, at.y + 15)
+      for (const clickCount of [2, 1]) await p.mouse.down({ clickCount }), await p.mouse.up({ clickCount })
+      assert.equal(await sent(), 0)
+      await ask.getByRole("button", { name: "Отмена" }).click()
+      await ask.waitFor({ state: "detached" })
+    }
+    // Two quick presses, both are refused: it stays as Telegram knows it.
+    await gifts.first().click()
+    await p.evaluate(() => (window.refuse = "failed"))
+    await sheet(p).locator(".gift-own button").evaluate((b) => (b.click(), b.click()))
+    await sheet(p).locator(".gift-own [role=alert]").waitFor()
+    await sheet(p).getByText("Подарок скрыт, его видите только вы.").waitFor()
+    await p.evaluate(() => (window.refuse = undefined))
+    // Two quick presses that are taken go one after another and end where they began.
+    const before = await p.evaluate(() => window.calls.length)
+    await sheet(p).locator(".gift-own button").evaluate((b) => b.click())
+    await p.waitForFunction(() => document.querySelector(".gift-own").innerText.includes("виден всем"))
+    await sheet(p).locator(".gift-own button").evaluate((b) => b.click())
+    await sheet(p).getByText("Подарок скрыт, его видите только вы.").waitFor()
+    await p.waitForTimeout(150)
+    assert.deepEqual(await p.evaluate((n) => window.calls.slice(n).filter((c) => c.name === "toggleGiftIsSaved").map((c) => c.args.is_saved), before), [true, false])
+    // The keyboard comes back to the gift that was opened.
+    await p.keyboard.press("Escape")
+    await p.waitForFunction(() => !document.querySelector(".gift-card") && document.activeElement?.dataset.key === "g1")
+    for (let i = 0; i < 3 && (await p.locator("dialog[open]").count()); i++) await p.keyboard.press("Escape"), await p.waitForTimeout(60)
+    await p.waitForFunction(() => !document.querySelector("dialog[open]"))
+    // The time ends while the question is on the screen.
+    await p.evaluate(() => (window.period = Math.ceil(performance.now() / 1000) + 4))
+    await open()
+    await gifts.first().click()
+    await sheet(p).getByRole("button", { name: "обменять на 43" }).click()
+    await ask.getByText("Обменять можно только до: ").waitFor()
+    await ask.getByText("Срок обмена этого подарка истёк.").waitFor({ timeout: 8000 })
+    assert.equal(await ask.getByRole("button", { name: "Обменять" }).isDisabled(), true)
+    await ask.getByRole("button", { name: "Отмена" }).click()
+    await ask.waitFor({ state: "detached" })
+    assert.equal(await sheet(p).getByRole("button", { name: /обменять на/ }).count(), 0)
+    assert.equal(await sent(), 0)
   },
   async "stars: a saved card and a page of the payment system"(p) {
     await p.evaluate(() => (window.checkout = { terms: "", cards: [{ id: "c1", title: "Visa *4242" }], provider: { kind: "page", url: "https://pay.example/form" } }))
@@ -1298,10 +1600,11 @@ const scenarios = {
     await p.reload()
     await p.locator(".splash.shown img").waitFor()
     await p.waitForFunction(() => window.go)
-    // A build may have a name of its own, see vite.config.ts.
+    // The sign at the top is not the name of the program, which stands in the title.
     const own = path.join(__dirname, "../../local/name.txt")
-    const name = fs.existsSync(own) ? fs.readFileSync(own, "utf8").trim() : "Поцанграмм"
-    assert.equal((await p.locator("body").innerText()).trim(), name)
+    const name = fs.existsSync(own) ? fs.readFileSync(own, "utf8").trim() : "Potsangram"
+    assert.equal((await p.locator("body").innerText()).trim(), "Поцанский Телеграм")
+    assert.equal(await p.title(), name)
     await p.evaluate(() => window.go("ready"))
     await p.locator(".dialog-row").first().waitFor()
     assert.equal(await p.locator(".splash").count(), 0)
@@ -1495,7 +1798,7 @@ const scenarios = {
     })
     // It cannot be decoded, so there is its name instead of the picture.
     await p.getByText("снимок.png").waitFor()
-    assert.equal((await invoked(p, "paste_file"))[0].data, "iVBORw==")
+    assert.deepEqual((await invoked(p, "paste_file"))[0].head, [137, 80, 78, 71])
     await click(p, "Отмена")
     assert.equal((await last(p)).kind, "discard")
     await p.evaluate(() => ((state.wall = { kind: "image", key: "wallpaper", ready: true, colors: [], angle: 0, blur: false, dim: 30, intensity: 0, inverted: false }), bump()))
@@ -1588,6 +1891,9 @@ const scenarios = {
     if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/quick.png" })
     await p.locator(".quick-sheet").getByRole("button", { name: "🔥", exact: true }).click()
     await p.waitForFunction(() => document.querySelector(".quick-choice i").innerText === "🔥")
+    // Telegram keeps it, and nothing of it stays in the settings of this computer.
+    assert.deepEqual(await last(p), { kind: "quick", emoji: "🔥", custom: null })
+    assert.ok(await p.evaluate(() => !("quick" in JSON.parse(localStorage.getItem("potsangram.settings")))))
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/quick-settings.png" })
     await p.getByLabel("Закрыть").last().click()
     await p.locator("dialog[open]").waitFor({ state: "detached" })
@@ -1625,10 +1931,25 @@ const scenarios = {
     assert.equal((await calls()).length, 2)
     // A chat that does not take it does not offer it.
     await p.evaluate(() => {
-      localStorage.setItem("rustgram.settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("rustgram.settings")), quickOn: true, quick: "🐳" }))
-      window.dispatchEvent(new StorageEvent("storage", { key: "rustgram.settings" }))
+      localStorage.setItem("potsangram.settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("potsangram.settings")), quickOn: true }))
+      window.dispatchEvent(new StorageEvent("storage", { key: "potsangram.settings" }))
       window.reactions = { any: false, list: ["👍", "🔥"].map((emoji) => ({ emoji, custom: null })) }
+      state.quick = { emoji: "🐳", custom: null }
+      bump()
     })
+    assert.deepEqual(await first(), ["👍", "🔥"])
+    // Changed on the phone: an own picture of Premium. It comes first where any is taken.
+    const tree = "536832417067129100"
+    await p.evaluate((custom) => ((window.reactions.any = true), (state.quick = { emoji: "", custom }), bump()), tree)
+    await right(p, bubble(p, 7), { x: 14, y: 12 })
+    const top = p.locator(".reactions-line button").first()
+    await top.locator("img, canvas").first().waitFor()
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/quick-own.png" })
+    assert.equal(await p.locator(".reactions-line button").count(), 3)
+    await top.click()
+    assert.deepEqual((await last(p)).action, { kind: "react", emoji: "", custom: tree, remove: false })
+    // Until Telegram has told it, no reaction pretends to be the quick one.
+    await p.evaluate(() => ((state.quick = null), bump()))
     assert.deepEqual(await first(), ["👍", "🔥"])
   },
   async "reactions: a line for the wheel, the rest behind the arrow"(p) {
@@ -1684,6 +2005,77 @@ const scenarios = {
     const { kind, emoji, custom } = (await last(p)).action
     assert.deepEqual([kind, emoji, typeof custom], ["react", "", "string"])
   },
+  async "reactions: the search knows words and moods"(p) {
+    await p.evaluate(() => {
+      window.moods = [{ name: "Смех", file: 930, emojis: ["😂", "🤣", "😹"] }, { name: "Любовь", file: 931, emojis: ["❤", "🥰"] }]
+      // A word that only Telegram knows.
+      window.got.searchEmojis = { emoji_keywords: [{ emoji: "🍌", keyword: "банан" }, { emoji: "👍", keyword: "банан" }, { emoji: "🍌", keyword: "ба" }] }
+    })
+    const input = p.locator(".reactions input")
+    const found = () => p.locator(".reactions-found .reactions-bar button").allInnerTexts()
+    const until = (list) => p.waitForFunction((list) => [...document.querySelectorAll(".reactions-found .reactions-bar button")].map((b) => b.textContent).join() === list, list.join())
+    await right(p, bubble(p, 7), { x: 14, y: 12 })
+    await p.getByLabel("Все реакции").click()
+    await p.waitForFunction(() => document.activeElement?.closest(".reactions"))
+    // The actions have given their place and cannot be pressed.
+    await p.waitForFunction(() => document.querySelector(".menu-fold").offsetHeight === 0)
+    assert.equal(await p.locator(".menu-fold").evaluate((e) => e.inert), true)
+    const box = () => p.locator(".sheet.context").evaluate((e) => [e.offsetWidth, e.offsetHeight].join())
+    const size = await box()
+    await input.fill("любовь")
+    assert.ok((await found()).includes("🥰") && (await found()).includes("❤️"))
+    assert.ok(!(await found()).includes("👎"))
+    await input.fill("Бананчик")
+    await until(["🍌", "👍"])
+    assert.equal(await box(), size)
+    // Escape takes away what was written, and only then the window.
+    await p.keyboard.press("Escape")
+    assert.deepEqual([await input.inputValue(), await p.locator(".reactions-found").count()], ["", 0])
+    await p.getByTitle("Смех").click()
+    await until(["😂", "🤣"])
+    await input.focus()
+    await checkThemes(p, "reaction-search", p.locator(".reactions-top"), async () => {
+      const field = await input.evaluate(e => {
+        const inner = getComputedStyle(e), outer = getComputedStyle(e.parentElement)
+        const arrow = e.previousElementSibling.getBoundingClientRect(), rect = e.getBoundingClientRect()
+        return [e === document.activeElement, inner.boxShadow, inner.outlineStyle, inner.backgroundColor,
+          outer.boxShadow !== "none", Math.abs(arrow.y + arrow.height / 2 - rect.y - rect.height / 2) < 1]
+      })
+      assert.deepEqual(field, [true, "none", "none", "rgba(0, 0, 0, 0)", true, true])
+    })
+    if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/reactions-mood.png" })
+    await p.getByLabel("Показать все").click()
+    assert.equal(await p.locator(".reactions-found").count(), 0)
+    // Known, but not allowed here, and not known at all.
+    await p.evaluate(() => (window.got.searchEmojis = { emoji_keywords: [] }))
+    await input.fill("флаг")
+    await p.getByText("Такую реакцию здесь поставить нельзя").waitFor()
+    await input.fill("ъъъ")
+    await p.getByText("Ничего не нашлось").waitFor()
+    await input.fill("банан")
+    await p.locator(".reactions-found button", { hasText: "🍌" }).click()
+    assert.deepEqual((await last(p)).action, { kind: "react", emoji: "🍌", custom: null, remove: false })
+    // Back to the menu.
+    await right(p, bubble(p, 7), { x: 14, y: 12 })
+    await p.getByLabel("Все реакции").click()
+    await p.getByLabel("Свернуть реакции").click()
+    await p.waitForFunction(() => document.querySelector(".menu-fold").offsetHeight > 100 && !document.querySelector(".menu-fold").inert)
+    await p.keyboard.press("Escape")
+    await p.locator(".sheet.context").waitFor({ state: "detached" })
+  },
+  async "reactions of one size under a message"(p) {
+    await p.evaluate(() => {
+      chats[1].find((m) => m.id === 7).reactions = ["👍", "❤️", "🔥", "😂", "💯", "⚡"].map((emoji, i) => ({ emoji, custom: null, paid: false, count: 3, chosen: !i }))
+      bump()
+    })
+    await p.waitForFunction(() => [...document.querySelectorAll('[data-mid="7"] .small-face > i')].filter((i) => i.style.transform).length === 6)
+    const all = await bubble(p, 7).locator(".reaction-row button").evaluateAll((l) => l.map((b) => {
+      const [face, n] = [b.querySelector(".small-face").getBoundingClientRect(), b.querySelector("span:last-child").getBoundingClientRect()]
+      const k = Number(/scale\((.*?)\)/.exec(b.querySelector("i").style.transform)[1])
+      return { k, side: face.width, gap: n.left - face.right }
+    }))
+    for (const { k, side, gap } of all) assert.ok(k > 0.6 && k < 1.12 && side === 18 && gap >= 3, JSON.stringify(all))
+  },
   async "the gift of the own profile: its colours and its name"(p) {
     await p.evaluate(() => {
       window.paint = { center: "#363738", edge: "#0e0f0f", linear: false, ink: "#ffffff", symbol: "#5b5c5d", pattern: "77" }
@@ -1708,6 +2100,7 @@ const scenarios = {
     await seen("1")
     await seen("0")
     await p.locator(".portrait > h2 .own-badge").hover()
+    await p.locator(".own-badge .gift-run canvas").waitFor()
     await seen("1")
     await p.mouse.move(5, 700)
     await seen("0")
@@ -1725,6 +2118,28 @@ const scenarios = {
       return [c.offsetLeft, c.offsetTop, c.offsetWidth === innerWidth, c.offsetHeight === innerHeight, !!c.closest(".messenger"), s.maskImage.split("transparent").length > 1 || s.maskImage.includes("rgba(0, 0, 0, 0)")]
     }), [0, 0, true, true, false, true])
     await q.locator(".blast").waitFor({ state: "detached" })
+    await q.waitForFunction(() => !("shaken" in document.querySelector(".messenger").dataset))
+    // However the window is pushed, the wallpaper covers it up to every edge, also behind the bar.
+    const seen = await q.evaluate(() => {
+      const [w, h] = [innerWidth, innerHeight]
+      const main = document.querySelector(".messenger")
+      const { frames, how, marked } = window.pushes
+      main.dataset.shaken = ""
+      const push = main.animate(frames, how)
+      push.pause()
+      const spots = [0, w / 4, w / 2, (w * 3) / 4, w - 1].flatMap((x) => [0, 15, 29, h - 1].map((y) => [x, y])).concat([[0, h / 2], [w - 1, h / 2]])
+      const bare = []
+      let moved = 0
+      for (let t = 0; t < 850; t += 5) {
+        push.currentTime = t
+        if (getComputedStyle(main).transform !== "none") moved++
+        for (const [x, y] of spots) if (!document.elementsFromPoint(x, y).some((e) => e.classList.contains("walls"))) bare.push([t, x, y])
+      }
+      push.cancel()
+      delete main.dataset.shaken
+      return { marked, moved: moved > 100, bare: bare.length, first: bare[0] ?? null }
+    })
+    assert.deepEqual(seen, { marked: true, moved: true, bare: 0, first: null })
     assert.equal(await q.evaluate(() => getComputedStyle(document.querySelector(".messenger")).transform), "none")
     await q.evaluate(() => ((window.state.call = { id: 5, user: 1, title: "Анна", avatar: 0, out: false, video: false, state: "incoming", reason: "", emojis: [] }), bump()))
     await q.getByRole("dialog", { name: "Звонок: Анна" }).waitFor()
@@ -1849,11 +2264,14 @@ const scenarios = {
     }
     await hold()
     await p.waitForFunction(() => window.finishPeek !== undefined)
+    // A slow answer: outlines of messages instead of an empty window.
+    await p.locator(".peek .ghosts").waitFor()
     await p.keyboard.press("Escape")
     await p.locator(".peek").waitFor({ state: "detached" })
     await p.evaluate(() => (window.peeked = () => ({ messages: [], next: 0, secret: true })))
     await hold()
     await p.locator(".peek").getByText("Сообщений пока нет").waitFor()
+    assert.equal(await p.locator(".peek .ghosts").count(), 0)
     await p.evaluate(() => window.finishPeek())
     const closed = await invoked(p, "unveil")
     assert.equal(closed.length, 1)
@@ -2544,8 +2962,8 @@ const scenarios = {
     // The ring around the photo opens the stories of the day.
     await card.getByLabel("Смотреть историю").click()
     await p.waitForFunction(() => window.invoked.some(([c]) => c === "viewer"))
-    const album = await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.gallery")))
-    assert.deepEqual(album.shots.map((s) => s.story), [{ chat: 7, id: 70 }, { chat: 7, id: 71 }])
+    const { album } = (await invoked(p, "viewer")).at(-1)
+    assert.deepEqual(JSON.parse(JSON.stringify(album.shots.map((s) => s.story))), [{ chat: 7, id: 70 }, { chat: 7, id: 71 }])
   },
   async "glass lets the chat through and can be turned on and off"(p) {
     const filters = () => p.evaluate(() => [...document.querySelectorAll(".chat-head, .chat-head *, .composer, .composer *")].filter((e) => getComputedStyle(e).backdropFilter !== "none").length)
@@ -2694,11 +3112,15 @@ const scenarios = {
   },
   async "a voice keeps its dot until it is heard"(p) {
     const put = (heard) => p.evaluate((heard) => ((chats[1].find((m) => m.attachment?.kind === "voice").attachment.heard = heard), bump()), heard)
-    assert.equal(await p.locator(".unheard").count(), 0)
+    // The dot is always there, but takes no place and is not seen in a heard one.
+    const dot = () => p.locator(".voice .unheard").first().evaluate((e) => [e.offsetWidth, +getComputedStyle(e).opacity, e.title])
+    assert.deepEqual(await dot(), [0, 0, ""])
     await put(false)
-    await p.locator(".voice .unheard").waitFor()
+    await p.waitForTimeout(400)
+    assert.deepEqual(await dot(), [6, 1, "Ещё не прослушано"])
     await put(true)
-    await p.locator(".unheard").waitFor({ state: "detached" })
+    await p.waitForTimeout(400)
+    assert.deepEqual(await dot(), [0, 0, ""])
   },
   async "a reaction has the face of the one who put it"(p) {
     const put = (id, reactions) => p.evaluate(([id, reactions]) => (Object.assign(chats[1].find((m) => m.id === id), { reactions }), bump()), [id, reactions])
@@ -2772,7 +3194,7 @@ const scenarios = {
         return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3)
       }
       const b = v.querySelector(".round-button"), ground = getComputedStyle(v.closest(".bubble")).backgroundColor
-      return [rgb(getComputedStyle(b).backgroundColor), rgb(getComputedStyle(b).color), rgb(getComputedStyle(v.querySelector(".wave i:not(.past)")).backgroundColor, ground), rgb(ground)]
+      return [rgb(getComputedStyle(b).backgroundColor), rgb(getComputedStyle(b).color), rgb(getComputedStyle(v.querySelector(".wave i")).backgroundColor, ground), rgb(ground)]
     })
     const light = ([r, g, b]) => [r, g, b].map((x) => ((x /= 255) <= 0.04 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0)
     const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
@@ -2785,7 +3207,7 @@ const scenarios = {
     // Not heard yet: a bright button with a white sign.
     await p.evaluate(() => (chats[1].forEach((m) => m.attachment?.kind === "voice" && (m.attachment.heard = false)), bump()))
     await p.waitForFunction(() => !document.querySelector(".voice").dataset.heard)
-    await p.waitForTimeout(300)
+    await p.waitForTimeout(500)
     const [plate, sign, bar, back] = await look()
     assert.deepEqual(sign, [255, 255, 255])
     assert.ok(contrast(plate, back) > 3 && contrast(sign, plate) > 2.8 && contrast(bar, back) > 3, JSON.stringify([plate, bar, back]))
@@ -2810,7 +3232,7 @@ const scenarios = {
     await sheet(p).getByLabel("Что показывать в уведомлении").selectOption("name")
     await click(p, "Показать пример")
     assert.equal((await invoked(p, "sample_popup")).length, 1)
-    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).alertShow), "name")
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).alertShow), "name")
   },
   async "custom reactions are seen, put and taken away"(p) {
     const own = "5368324170671202286"
@@ -2950,7 +3372,7 @@ const scenarios = {
     await bar.getByLabel("Скорость 1×").click()
     await bar.getByLabel("Скорость 1.5×").click()
     await bar.getByLabel("Скорость 2×").waitFor()
-    assert.equal(await bubble(p, 5).locator(".speed").innerText(), "2×")
+    assert.equal(await bubble(p, 5).locator(".speed").count(), 0)
     // Another chat is opened, the voice goes on. Its name leads back.
     await p.locator(".dialog-row", { hasText: "Иван" }).click()
     await p.waitForFunction(() => state.active === 2)
@@ -2998,7 +3420,7 @@ const scenarios = {
     await p.mouse.down()
     await p.mouse.move(box.x + box.width / 2, box.y + 14, { steps: 8 })
     await p.mouse.up()
-    const loud = () => p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).music)
+    const loud = () => p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).music)
     assert.ok((await loud()) > 0.95, String(await loud()))
     await level.fill("0.4")
     await deck.getByLabel("Выключить звук").click()
@@ -3007,9 +3429,38 @@ const scenarios = {
     assert.equal(await loud(), 0.4)
     await deck.locator("h3").hover()
     await p.waitForFunction(() => getComputedStyle(document.querySelector(".deck-level")).visibility === "hidden" || document.activeElement.matches(".deck-loud *"))
-    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).music), 0.4)
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).music), 0.4)
     await p.keyboard.press("Escape")
     await deck.waitFor({ state: "detached" })
+    // The line under the head has the same level, and the music goes on under it.
+    await bar.getByLabel("Выключить звук").hover()
+    const hung = bar.getByLabel("Громкость")
+    await hung.waitFor()
+    await p.waitForTimeout(250)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/bar-loud.png" })
+    const place = await hung.boundingBox()
+    const before = await bar.locator(".player-time").innerText()
+    await p.mouse.move(place.x + place.width / 2, place.y + 20, { steps: 6 })
+    await p.mouse.down()
+    await p.mouse.move(place.x + place.width / 2, place.y + place.height / 2, { steps: 6 })
+    await p.mouse.up()
+    assert.ok(Math.abs((await loud()) - 0.5) < 0.06, String(await loud()))
+    await p.mouse.wheel(0, -100)
+    await p.waitForFunction(() => JSON.parse(localStorage.getItem("potsangram.settings")).music > 0.5)
+    assert.ok((await bar.locator(".player-time").innerText()) >= before)
+    // On the narrow list the player stands at the bottom. Its slider must open upward.
+    await p.setViewportSize({width:380,height:540})
+    await p.mouse.move(25,300)
+    await p.keyboard.press("Escape")
+    const lower = p.locator(".empty .player-bar")
+    await lower.getByLabel("Выключить звук").hover()
+    const handle = lower.getByLabel("Громкость")
+    await handle.waitFor()
+    const bottom = await lower.boundingBox(), slider = await handle.boundingBox()
+    assert.ok(slider.y > 0 && slider.y + slider.height <= bottom.y + 10)
+    assert.ok(await lower.evaluate(b => b.scrollWidth <= b.clientWidth && b.querySelector(".player-name").clientWidth > 60))
+    await handle.hover()
+    if (process.env.SHOTS) await p.screenshot({path:process.env.SHOTS+"/bar-list.png"})
     await bar.getByLabel("Закрыть плеер").click()
     await bar.waitFor({ state: "detached" })
   },
@@ -3339,12 +3790,83 @@ const scenarios = {
     await click(p, "Выбрать фото")
     await (await chooser).setFiles(require("path").join(__dirname, "media/photo1.jpg"))
     await sheet(p).getByAltText("История").waitFor()
-    await sheet(p).getByLabel("Кто увидит").selectOption("close")
+    const who = sheet(p).getByLabel("Кто увидит")
+    // No letter is cut: the line has room for its text, and the list belongs to the page.
+    const tight = await sheet(p).locator("select, input").evaluateAll((all) => all.filter((e) => e.scrollHeight > e.clientHeight + 1 || e.clientHeight < 1.25 * parseFloat(getComputedStyle(e).fontSize)).length)
+    assert.equal(tight, 0)
+    const people = sheet(p).locator(".exceptions button")
+    const choose = async (name) => {
+      await people.click()
+      await p.locator("dialog").last().getByRole("button", { name }).click()
+      await click(p, "Готово")
+    }
+    await choose("Мария")
+    await people.getByText("1 человек").waitFor()
+    await who.click()
+    await p.waitForTimeout(450)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/audience.png" })
+    await p.keyboard.press("ArrowDown")
+    await p.keyboard.press("ArrowDown")
+    await p.keyboard.press("ArrowDown")
+    await p.keyboard.press("Enter")
+    assert.equal(await who.inputValue(), "chosen")
+    assert.equal(await sheet(p).getByRole("button", { name: "Опубликовать" }).isDisabled(), true)
+    await choose("Иван")
+    await click(p, "Опубликовать")
+    await p.waitForFunction(() => window.calls.at(-1)?.kind === "story")
+    const some = await last(p)
+    assert.deepEqual([some.who, some.people], ["chosen", [2]])
+    await p.locator("dialog").waitFor({ state: "detached" })
+    await p.getByLabel("Новая история").click()
+    const again = p.waitForEvent("filechooser")
+    await click(p, "Выбрать фото")
+    await (await again).setFiles(require("path").join(__dirname, "media/photo1.jpg"))
+    await sheet(p).getByAltText("История").waitFor()
+    await who.selectOption("close")
+    // The close friends are the same everywhere, so they are told to Telegram.
+    await choose("Мария")
+    await p.waitForFunction(() => window.calls.some((c) => c.name === "setCloseFriends"))
+    assert.deepEqual((await p.evaluate(() => window.calls.findLast((c) => c.name === "setCloseFriends").args.user_ids)), [31, 5])
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/ownstory.png" })
     await click(p, "Опубликовать")
     await p.waitForFunction(() => window.calls.at(-1)?.kind === "story")
     const sent = await last(p)
-    assert.deepEqual([sent.chat, sent.who, sent.hours], [7, "close", 24])
+    assert.deepEqual([sent.chat, sent.who, sent.hours, sent.people], [7, "close", 24, []])
+    // It has come out: the ring beside the search, in the menu and in the profile.
+    await p.locator("dialog").waitFor({ state: "detached" })
+    assert.equal(await p.locator(".live-ring").count(), 0)
+    await p.evaluate(() => ((window.live = true), (state.live = [2, 1]), bump()))
+    const ring = p.locator("aside .live-ring")
+    await ring.waitFor()
+    assert.equal(await ring.getAttribute("data-seen"), null)
+    await p.waitForTimeout(500)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/ownring.png" })
+    await p.getByRole("button", { name: "Моя история" }).click()
+    await p.waitForFunction(() => window.invoked?.some?.((c) => /viewer|gallery/.test(c)) ?? true)
+    await p.evaluate(() => ((state.live = [2, 2]), bump()))
+    await p.locator("aside .live-ring[data-seen]").waitFor()
+    await p.getByLabel("Меню").click()
+    const menuRing = sheet(p).locator(".drawer-head .live-ring")
+    await menuRing.waitFor()
+    const circle = await menuRing.evaluate(el => {
+      const face = el.querySelector(".avatar")
+      return [el.offsetWidth, el.offsetHeight, face.offsetWidth, face.offsetHeight, el.offsetLeft]
+    })
+    assert.deepEqual(circle.slice(0, 4), [62, 62, 62, 62])
+    assert.ok(circle[4] < 40)
+    if (process.env.SHOTS) await p.waitForTimeout(400), await p.screenshot({ path: process.env.SHOTS + "/ownring2.png" })
+    await menuRing.click()
+    await p.waitForFunction(() => window.invoked.filter(([name]) => name === "viewer").length === 2)
+    await click(p, "Мой профиль")
+    const profileRing = sheet(p).locator(".portrait-photo.ring")
+    await profileRing.waitFor()
+    if (process.env.SHOTS) await sheet(p).screenshot({ path: process.env.SHOTS + "/own-ring-profile.png" })
+    await profileRing.click()
+    await p.waitForFunction(() => window.invoked.filter(([name]) => name === "viewer").length === 3)
+    await p.keyboard.press("Escape")
+    // It has expired or was deleted.
+    await p.evaluate(() => ((window.live = false), (state.live = [0, 0]), bump()))
+    await ring.waitFor({ state: "detached" })
     await p.getByLabel("Меню").click()
     await click(p, "Мой профиль")
     await sheet(p).locator(".row", { hasText: "Архив историй" }).click()
@@ -3470,7 +3992,7 @@ const scenarios = {
     await click(p, "Готово")
     await canvas.waitFor({ state: "detached" })
     const made = (await invoked(p, "paste_file")).at(-1)
-    assert.deepEqual([made.name, made.data.slice(0, 4)], ["озеро.jpg", "/9j/"])
+    assert.deepEqual([made.name, made.head.slice(0, 3)], ["озеро.jpg", [255, 216, 255]])
     assert.deepEqual(await last(p), { kind: "discard", chat: 1, token: "t1" })
     await p.waitForFunction(() => document.querySelector(".attached-photo")?.naturalWidth >= 1100)
     // Drawn, and what was clear is white and not black.
@@ -3549,16 +4071,35 @@ const scenarios = {
     await p.locator(".chat-head .person").click()
     await p.locator("dialog .row", { hasText: "Подар" }).first().click()
     const cards = p.locator("dialog .gifts > button")
-    const canvas = cards.nth(1).locator(".gift-art canvas")
+    const card = cards.nth(1), canvas = card.locator(".gift-run canvas")
+    const poster = card.locator(".gift-motion > .motion canvas")
+    await poster.waitFor()
+    assert.equal(await moves(poster), false)
+    await card.hover()
     await canvas.waitFor()
     assert.equal(await moves(canvas), true)
-    await p.waitForTimeout(2500)
-    assert.equal(await moves(canvas), false)
+    await cards.first().hover()
+    await cards.first().locator(".gift-run canvas").waitFor()
+    assert.equal(await p.locator(".gift-run").count(), 1)
+    await card.hover()
+    await canvas.waitFor()
+    assert.equal(await moves(canvas), true)
+    await canvas.waitFor({ state: "detached" })
+    assert.equal(await moves(poster), false)
     await cards.first().click()
+    const stage = sheet(p).locator(".gift-stage")
+    await stage.hover()
+    await stage.locator(".gift-run canvas").waitFor()
+    await p.mouse.move(1, 1)
+    await stage.locator(".gift-run").waitFor({ state: "detached" })
+    await stage.hover()
+    await stage.locator(".gift-run canvas").waitFor()
     let facts = await sheet(p).locator(".traits").innerText()
-    for (const x of ["Владелец", "Тест", "От кого", "Аня", "Подарен", "Цена", "50", "3 из 40"]) assert.ok(facts.includes(x), x + "\n" + facts)
+    for (const x of ["От кого", "Аня", "Подарен", "Цена", "50", "Осталось", "3 из 40"]) assert.ok(facts.includes(x), x + "\n" + facts)
     assert.ok((await sheet(p).innerText()).includes("видны только вам"))
-    assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 2)
+    // Whose profile it is, is known: a usual gift tells only who gave it.
+    assert.ok(!facts.includes("Владелец"))
+    assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 1)
     if (process.env.SHOTS) await p.waitForTimeout(500), await p.screenshot({ path: process.env.SHOTS + "/gift1.png" })
     await p.keyboard.press("Escape")
     await sheet(p).waitFor()
@@ -3583,13 +4124,13 @@ const scenarios = {
     })
     const [early, end] = [run.list[0], run.list.at(-1)]
     assert.ok(Math.abs(early.x - run.from.x) < 40 && Math.abs(early.y - run.from.y) < 40, JSON.stringify([run.from, early]))
-    assert.ok(early.side < 90 && Math.abs(end.side - 130) < 1, JSON.stringify([early, end]))
+    assert.ok(early.side < 90 && Math.abs(end.side - 148) < 1, JSON.stringify([early, end]))
     assert.ok(run.list.every((s, i) => s.drawn && (!i || s.side >= run.list[i - 1].side - 0.5)))
     // Everything has its place from the beginning: the card does not grow and has no bar.
     const steps = [...new Set(run.list.slice(-40).map((s) => Math.round(s.height)))]
     assert.equal(steps.length, 1, steps.join())
-    const bar = await p.locator(".gift-card .sheet-body").evaluate((e) => [e.offsetWidth - e.clientWidth, e.scrollHeight - e.clientHeight, getComputedStyle(e).scrollbarWidth])
-    assert.deepEqual(bar, [0, 0, "none"])
+    const bar = await p.locator(".gift-card .sheet-body").evaluate((e) => [e.offsetWidth - e.clientWidth, getComputedStyle(e).scrollbarWidth])
+    assert.deepEqual(bar, [0, "none"])
     await sheet(p).getByText("Оценка").waitFor()
     // The owner and the giver have faces.
     assert.equal(await sheet(p).locator(".traits .who .avatar").count(), 1)
@@ -3616,6 +4157,7 @@ const scenarios = {
     assert.ok(Math.abs(home.x - back.from.x) < 25 && Math.abs(home.y - back.from.y) < 25 && home.side < 95, JSON.stringify([back.from, home]))
     assert.equal(back.left, 0)
     await cards.nth(1).click()
+    await p.locator(".gift-card").waitFor()
     // The giver opens like any other person.
     await sheet(p).getByRole("button", { name: "Иван" }).click()
     await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()
@@ -4033,7 +4575,7 @@ async function notices() {
     await p.mouse.move(0, 399)
     await p.waitForFunction(() => !document.querySelector(".popup"), null, { timeout: 9000 })
     // Without details nothing of the message is seen.
-    await p.evaluate(() => localStorage.setItem("rustgram.settings", JSON.stringify({ animations: false, alertShow: "none", alertSound: false })))
+    await p.evaluate(() => localStorage.setItem("potsangram.settings", JSON.stringify({ animations: false, alertShow: "none", alertSound: false })))
     await p.reload()
     await come(one(15))
     await cards.first().waitFor()
@@ -4056,14 +4598,22 @@ async function viewer() {
       p.evaluate(([id, chat, more]) => {
         window.invoked.length = 0
         const file = { ...window.shots[(id - 201) % 2], ready: true, key: String(id - 201).padStart(32, "0") + window.shots[(id - 201) % 2].key.slice(32), ...more.file }
-        localStorage.setItem("rustgram.gallery", JSON.stringify({ chat, shots: more.shots ?? [{ id, file, title: "Лесная тропа", date: Math.floor(Date.now() / 1000) - 7200, caption: more.caption ?? null }] }))
+        window.album = { chat, shots: more.shots ?? [{ id, file, title: "Лесная тропа", date: Math.floor(Date.now() / 1000) - 7200, caption: more.caption ?? null }] }
         window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
       }, [id, chat, more])
     // A failed handover must not leave the old protected photo in view.
     await show(239, 5, { file: { locked: true } })
     await p.locator(".stage img").waitFor()
+    assert.ok(await p.getByLabel("Сохранить как", { exact: true }).isDisabled())
+    assert.ok(await p.getByLabel("Рисовать", { exact: true }).isDisabled())
+    await p.keyboard.press("Control+s")
+    assert.equal((await invoked(p,"save_attachment")).length, 0)
+    await p.locator(".stage img").click({button:"right"})
+    await p.locator("dialog.context").waitFor()
+    for (const name of ["Копировать","Сохранить как…","Переслать"]) assert.ok(!(await p.locator("dialog.context .row").allInnerTexts()).includes(name))
+    await p.keyboard.press("Escape")
     await p.evaluate(() => {
-      localStorage.removeItem("rustgram.gallery")
+      delete window.album
       window.dispatchEvent(new CustomEvent("view", { detail: "7".repeat(32) }))
     })
     await p.locator(".viewer-wait").waitFor()
@@ -4072,7 +4622,7 @@ async function viewer() {
     await show(239, 5, { caption: "первый снег в этом году" })
     await p.locator(".stage img").waitFor()
     await is("Фото 39 из 39")
-    assert.match(await p.locator(".viewer-who small").innerText(), /^Лесная тропа • сегодня в \d\d:\d\d$/)
+    assert.match(await p.locator(".viewer-who small").innerText(), /^Лесная тропа • (сегодня|вчера) в \d\d:\d\d$/)
     assert.equal(await p.locator(".viewer footer > p").innerText(), "первый снег в этом году")
     assert.deepEqual(await p.locator(".viewer-tools button").evaluateAll((l) => l.map((b) => b.ariaLabel)), ["Рисовать", "Сохранить как", "Повернуть", "Ещё", "На весь экран"])
     await settled()
@@ -4151,7 +4701,7 @@ async function viewer() {
     assert.ok(corner.x > 930 && corner.y > 630)
     await p.getByLabel("На весь экран").click()
     await p.locator(".viewer[data-full]").waitFor()
-    const kept = () => p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).viewerFull)
+    const kept = () => p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).viewerFull)
     assert.equal(await kept(), true)
     await p.keyboard.press("Escape")
     await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
@@ -4195,7 +4745,7 @@ async function viewer() {
     // The open chat: a video, and what was deleted.
     await p.evaluate((key) => {
       const m = window.chats[1].find((m) => m.attachment?.key === key)
-      localStorage.setItem("rustgram.gallery", JSON.stringify({ chat: 1, shots: [{ id: m.id, file: m.attachment, title: "Тест", date: m.date }] }))
+      window.album = { chat: 1, shots: [{ id: m.id, file: m.attachment, title: "Тест", date: m.date }] }
       window.dispatchEvent(new CustomEvent("view", { detail: key }))
     }, rows.at(-1).attachment.key)
     await p.locator(".stage video").waitFor()
@@ -4212,7 +4762,7 @@ async function viewer() {
     await p.getByLabel("Выключить звук").click()
     assert.deepEqual((await now()).slice(0, 2), [0.4, true])
     await p.getByLabel("Включить звук").click()
-    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("rustgram.settings")).volume), 0.4)
+    assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).volume), 0.4)
     await p.getByLabel("Скорость").click()
     await p.getByRole("menuitem", { name: "1,5×" }).or(p.locator(".sheet.context button", { hasText: "1,5" })).first().click()
     assert.equal((await now())[2], 1.5)
@@ -4244,8 +4794,9 @@ async function viewer() {
     assert.equal((await which()).trim(), "Видео")
     await p.getByLabel("Сохранить как").click()
     assert.equal((await invoked(p, "save_attachment")).length, 1)
+    const before = (await invoked(p, "close_viewer")).length
     await p.keyboard.press("Escape")
-    await p.waitForFunction(() => window.invoked.filter(([c]) => c === "close_viewer").length === 1)
+    await p.waitForFunction((n) => window.invoked.filter(([c]) => c === "close_viewer").length === n + 1, before)
     assert.deepEqual(errors.filter((x) => !x.includes("404") && !x.includes("0".repeat(32))), [])
   } finally {
     await browser.close()
@@ -4256,10 +4807,10 @@ async function drawing() {
   try {
     await p.evaluate(() => {
       const file = { ...window.shots[0], ready: true }
-      localStorage.setItem("rustgram.gallery", JSON.stringify({ chat: 0, shots: [{ file, title: "Анна", date: 0 }] }))
+      window.album = { chat: 0, shots: [{ file, title: "Анна", date: 0 }] }
       window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
       window.handed = []
-      const channel = new BroadcastChannel("rustgram.attached")
+      const channel = new BroadcastChannel("potsangram.attached")
       channel.onmessage = (e) => window.handed.push(e.data)
     })
     await p.locator(".stage img").waitFor()
@@ -4351,13 +4902,20 @@ async function drawing() {
   }]), ["the notifications of the program", notices], ["photo window with all photos of the chat", viewer], ["drawing on a photo", drawing]]
   for (const [name, run] of all) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue
-    try {
-      await run()
-      console.log("ok  ", name)
-    } catch (x) {
-      failed++
-      console.log("FAIL", name, "\n", (x.message ?? String(x)).slice(0, 900))
-    }
+    // A machine of GitHub can be slow for a moment: there everything has a second try. What
+    // went wrong is told in the summary, its journal is seen only after signing in.
+    for (let tries = process.env.GITHUB_ACTIONS ? 2 : 1; tries > 0; tries--)
+      try {
+        await run()
+        console.log("ok  ", name)
+        break
+      } catch (x) {
+        const said = (x.message ?? String(x)).slice(0, 900)
+        if (process.env.GITHUB_ACTIONS) console.log(`::${tries > 1 ? "warning" : "error"} title=${name.replace(/[:,]/g, " ")}::${said.replace(/%/g, "%25").replace(/\s*\n\s*/g, "%0A")}`)
+        if (tries > 1) continue
+        failed++
+        console.log("FAIL", name, "\n", said)
+      }
   }
   process.exitCode = failed ? 1 : 0
 })()

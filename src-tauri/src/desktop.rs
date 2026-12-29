@@ -1,8 +1,8 @@
 use crate::{
     accounts::{Hub, Mine, Service},
-    guard,
+    guard, handed,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::OnceLock};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 // Created here and not from the configuration: pasting from the menu needs the clipboard.
@@ -16,10 +16,38 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
         .ok_or(tauri::Error::WindowNotFound)?;
     let window = WebviewWindowBuilder::from_config(app, &config)?
         .title(NAME)
+        .data_directory(profile(app)?)
         .enable_clipboard_access()
         .build()?;
     dress(&window);
+    handed::listen(&window);
     Ok(())
+}
+
+// Where everything of the user lies, the browser of the window included. A profile from
+// before 0.8.0 stays in its folder: TDLib remembers whole paths of what was downloaded, in
+// another place all of it would be lost.
+const FORMER: &str = "dev.rustgram.desktop";
+pub fn profile(app: &AppHandle) -> tauri::Result<PathBuf> {
+    static PLACE: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(place) = PLACE.get() {
+        return Ok(place.clone());
+    }
+    let own = app.path().app_local_data_dir()?;
+    let place = match option_env!("APP_COPY") {
+        None if cfg!(windows) => settled(own),
+        _ => own,
+    };
+    Ok(PLACE.get_or_init(|| place).clone())
+}
+fn settled(own: PathBuf) -> PathBuf {
+    let former = own.with_file_name(FORMER);
+    // Whoever has begun with the new folder does not leave it when the old one appears.
+    if !own.join("session.dpapi").is_file() && former.is_dir() {
+        former
+    } else {
+        own
+    }
 }
 
 fn dress(window: &WebviewWindow) {
@@ -32,7 +60,15 @@ fn dress(window: &WebviewWindow) {
     let _ = window;
 }
 
-// "Rustgram.exe --exit" ends the program that is running, as its own menu would.
+// A build for a check may have another name, together with another identifier in TAURI_CONFIG.
+// Then it runs beside the real program and never stands in its place. The copies of the
+// program find each other by this name, those from before 0.8.0 as well, so it stays.
+#[cfg(windows)]
+const COPY: &str = match option_env!("APP_COPY") {
+    Some(name) => name,
+    None => "dev.rustgram.desktop",
+};
+// "Potsangram.exe --exit" ends the program that is running, as its own menu would.
 // It is for the build and for tests: nothing has to be killed half-way.
 const EXIT: &str = "--exit";
 #[cfg(windows)]
@@ -42,7 +78,11 @@ pub fn asked_to_exit() -> bool {
         return false;
     }
     unsafe {
-        let event = OpenEventW(EVENT_MODIFY_STATE, 0, wide(EXIT_EVENT).as_ptr());
+        let event = OpenEventW(
+            EVENT_MODIFY_STATE,
+            0,
+            wide(&format!("Local\\{COPY}.exit")).as_ptr(),
+        );
         if !event.is_null() {
             SetEvent(event);
         }
@@ -50,15 +90,18 @@ pub fn asked_to_exit() -> bool {
     true
 }
 #[cfg(windows)]
-const EXIT_EVENT: &str = "Local\\dev.rustgram.desktop.exit";
-#[cfg(windows)]
 pub fn listen_for_exit(app: AppHandle) {
     use windows_sys::Win32::{
         Foundation::WAIT_OBJECT_0,
         System::Threading::{CreateEventW, WaitForSingleObject, INFINITE},
     };
     std::thread::spawn(move || unsafe {
-        let event = CreateEventW(std::ptr::null(), 0, 0, wide(EXIT_EVENT).as_ptr());
+        let event = CreateEventW(
+            std::ptr::null(),
+            0,
+            0,
+            wide(&format!("Local\\{COPY}.exit")).as_ptr(),
+        );
         if !event.is_null() && WaitForSingleObject(event, INFINITE) == WAIT_OBJECT_0 {
             app.exit(0)
         }
@@ -83,7 +126,7 @@ pub fn first_copy(closing: bool) -> bool {
         },
     };
     unsafe {
-        let name = wide("Local\\dev.rustgram.desktop");
+        let name = wide(&format!("Local\\{COPY}"));
         let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if mutex.is_null() {
             return true;
@@ -97,7 +140,12 @@ pub fn first_copy(closing: bool) -> bool {
             ) {
                 return true;
             }
-            let window = FindWindowW(wide("RustgramMain").as_ptr(), std::ptr::null());
+            // An earlier version may be the one that is running.
+            let window = ["PotsangramMain", "RustgramMain"]
+                .map(|class| FindWindowW(wide(class).as_ptr(), std::ptr::null()))
+                .into_iter()
+                .find(|w| !w.is_null())
+                .unwrap_or(std::ptr::null_mut());
             if !closing && !window.is_null() {
                 let how = if IsIconic(window) != 0 {
                     SW_RESTORE
@@ -126,6 +174,8 @@ pub async fn viewer(
     app: AppHandle,
     service: Mine,
     key: String,
+    // What the page shows beside it. It only passes through: nothing of it is written down.
+    album: serde_json::Value,
     full: bool,
     secret: bool,
 ) -> Result<(), ()> {
@@ -136,7 +186,7 @@ pub async fn viewer(
         guard::picture(&w, &key, secret)?;
         let _ = undock(&w);
         w.eval(format!(
-            "window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
+            "window.album={album};window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
         ))
         .map_err(|_| ())?;
         let _ = w.unminimize();
@@ -149,6 +199,7 @@ pub async fn viewer(
         // The window asks for more of the same account, whichever is shown in the main one.
         WebviewUrl::App(format!("index.html#view={key}&account={}", service.slot).into()),
     )
+    .data_directory(profile(&app).map_err(|_| ())?)
     // Only the taskbar shows it: the window has no frame, everything is drawn by the page.
     .title(NAME)
     .decorations(false)
@@ -156,7 +207,9 @@ pub async fn viewer(
     .transparent(true)
     .background_color(tauri::window::Color(0, 0, 0, 0))
     // Known before the first drawing, so that nothing dark flashes.
-    .initialization_script("document.documentElement.dataset.view = ''")
+    .initialization_script(format!(
+        "document.documentElement.dataset.view = '';window.album={album}"
+    ))
     .min_inner_size(SMALLEST.width, SMALLEST.height)
     .theme(Some(tauri::Theme::Dark))
     .enable_clipboard_access();
@@ -302,7 +355,7 @@ pub async fn summon(app: AppHandle) -> Result<(), ()> {
     w.set_focus().map_err(|_| ())
 }
 
-// "Поцанграмм", or the name in local/name.txt, see build.rs.
+// "Potsangram", or the name in local/name.txt, see build.rs.
 pub const NAME: &str = env!("APP_NAME");
 
 pub fn show(app: &AppHandle) {
@@ -312,34 +365,66 @@ pub fn show(app: &AppHandle) {
         let _ = w.set_focus();
     }
 }
+// Tells the page about something that was done past it. Only fixed words come here.
+#[cfg(windows)]
+pub fn tell(app: &AppHandle, what: &'static str, word: &'static str) {
+    if let Some(w) = app.get_webview_window("main") {
+        let detail = serde_json::json!(word);
+        let _ = w.eval(format!(
+            "window.dispatchEvent(new CustomEvent('{what}',{{detail:{detail}}}))"
+        ));
+    }
+}
 // The icon near the clock is there while the program works. Closing the window only hides
 // it, as in Telegram, and messages keep coming.
 pub fn tray(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::{
-        menu::{Menu, MenuItem},
-        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    };
-    let open = MenuItem::with_id(app, "open", "Открыть", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "exit", "Выйти", true, None::<&str>)?;
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let mut icon = TrayIconBuilder::with_id("main")
         .tooltip(NAME)
-        .menu(&Menu::with_items(app, &[&open, &exit])?)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show(app),
-            "exit" => app.exit(0),
-            _ => {}
-        })
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
+            let TrayIconEvent::Click {
+                button,
                 button_state: MouseButtonState::Up,
+                rect: _place,
                 ..
             } = event
-            {
-                show(tray.app_handle())
+            else {
+                return;
+            };
+            match button {
+                MouseButton::Left => show(tray.app_handle()),
+                #[cfg(windows)]
+                MouseButton::Right => {
+                    let at = _place.position.to_physical::<i32>(1.0);
+                    let size = _place.size.to_physical::<i32>(1.0);
+                    crate::traymenu::open(
+                        tray.app_handle(),
+                        windows::Win32::Foundation::RECT {
+                            left: at.x,
+                            top: at.y,
+                            right: at.x + size.width,
+                            bottom: at.y + size.height,
+                        },
+                    )
+                }
+                _ => {}
             }
         });
+    // On Windows the program draws the menu itself, see traymenu.rs.
+    #[cfg(not(windows))]
+    {
+        use tauri::menu::{Menu, MenuItem};
+        let open = MenuItem::with_id(app, "open", "Открыть", true, None::<&str>)?;
+        let exit = MenuItem::with_id(app, "exit", "Выйти", true, None::<&str>)?;
+        icon = icon
+            .menu(&Menu::with_items(app, &[&open, &exit])?)
+            .show_menu_on_left_click(false)
+            .on_menu_event(|app, event| match event.id().as_ref() {
+                "open" => show(app),
+                "exit" => app.exit(0),
+                _ => {}
+            });
+    }
     #[cfg(windows)]
     let sharp = crate::icon::tray(app);
     #[cfg(not(windows))]
@@ -443,6 +528,25 @@ fn copy_picture(path: &std::path::Path, target: &std::path::Path) -> Result<(), 
     std::fs::copy(path, target).map(|_| ()).map_err(|_| ())
 }
 
+#[test]
+fn an_earlier_profile_stays_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = dir.path().join("dev.potsangram.desktop");
+    let former = dir.path().join(FORMER);
+    let begin = |at: &PathBuf| {
+        std::fs::create_dir_all(at).unwrap();
+        std::fs::write(at.join("session.dpapi"), b"x").unwrap();
+    };
+    // Nobody has been here: the new name. Whoever was here before stays with the old one.
+    assert_eq!(settled(own.clone()), own);
+    begin(&former);
+    assert_eq!(settled(own.clone()), former);
+    // An empty folder is not a profile.
+    std::fs::create_dir(&own).unwrap();
+    assert_eq!(settled(own.clone()), former);
+    begin(&own);
+    assert_eq!(settled(own.clone()), own);
+}
 #[test]
 fn wallpaper_accepts_only_pictures() {
     let dir = tempfile::tempdir().unwrap();

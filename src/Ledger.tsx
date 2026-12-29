@@ -8,7 +8,7 @@ import { quietly } from "./native"
 import { Icon } from "./icons"
 import { Sheet } from "./Picker"
 import { StarIcon } from "./Shapes"
-import { Star3D } from "./Star3D"
+import { BigStar } from "./Star3D"
 import { TopUp } from "./Stars"
 import { useNear, type Sticker } from "./Stickers"
 import { moment, plural } from "./when"
@@ -85,6 +85,8 @@ const deposits =
   /^(PremiumBot|AppStore|GooglePlay|Fragment|User|Giveaway)Deposit$/
 const told = (n: number) =>
   Math.abs(n).toLocaleString("ru", { maximumFractionDigits: 2 })
+// Not known yet is something else than none.
+const owned = (n: number | null) => (n === null ? "…" : told(n))
 // Shown at once the next time, until Telegram answers.
 const known = new Map<Way, Page>()
 onLeave(() => known.clear())
@@ -95,7 +97,7 @@ export function StarsHome({
   person,
   close,
 }: {
-  balance: number
+  balance: number | null
   person: (id: number) => void
   close: () => void
 }) {
@@ -158,32 +160,7 @@ export function StarsHome({
       kind="light card stars-home"
     >
       <div className="stars-hero">
-        <i aria-hidden>
-          <Star3D />
-          {sparks.map(([x, y, size], i) => (
-            <svg
-              key={i}
-              viewBox="0 0 10 10"
-              width={size}
-              height={size}
-              style={
-                {
-                  "--x": x + "px",
-                  "--y": y + "px",
-                  "--wait": i * 22 + "ms",
-                } as React.CSSProperties
-              }
-            >
-              <path
-                d={
-                  i % 3
-                    ? "M5 0 6 4 10 5 6 6 5 10 4 6 0 5 4 4Z"
-                    : "M5 .6 6.300 3.600 9.600 3.900 7.100 6 7.900 9.200 5 7.500 2.100 9.200 2.900 6 .4 3.900 3.700 3.600Z"
-                }
-              />
-            </svg>
-          ))}
-        </i>
+        <BigStar />
         <h3>Звёзды Telegram</h3>
         <p>Ими платят за подарки, реакции и покупки в мини-приложениях</p>
         <button className="primary" onClick={() => setBuying(true)}>
@@ -192,7 +169,7 @@ export function StarsHome({
         </button>
         <span className="stars-balance">
           Ваш баланс: <StarIcon size={18} />
-          <b>{told(page?.balance ?? balance)}</b>
+          <b>{owned(page?.balance ?? balance)}</b>
         </span>
       </div>
       <button className="row stars-give" onClick={() => setGiving("choose")}>
@@ -249,7 +226,7 @@ export function StarsHome({
               <span className="ledger-text">
                 <b dir="auto">{name}</b>
                 <span>
-                  {t.sticker && <Art file={t.sticker.file} still />}
+                  {t.sticker && <Art file={t.sticker.file} />}
                   {note.join(" · ")}
                 </span>
                 <small>{moment(t.date)}</small>
@@ -275,14 +252,3 @@ export function StarsHome({
     </Sheet>
   )
 }
-// Where the sparks around the star stop, and how large they are.
-const sparks = [
-  [-104, -22, 12],
-  [-84, 34, 10],
-  [-74, -46, 9],
-  [-120, 12, 7],
-  [76, -46, 10],
-  [102, -12, 13],
-  [82, 38, 11],
-  [122, 26, 7],
-]

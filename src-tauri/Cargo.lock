@@ -2356,6 +2356,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "potsangram"
+version = "0.9.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "imagesize",
+ "libloading 0.8.9",
+ "miniz_oxide 0.8.9",
+ "mp4",
+ "percent-encoding",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sqlx",
+ "tauri",
+ "tauri-build",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "webview2-com",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "windows-sys 0.61.2",
+ "zeroize",
+]
+
+[[package]]
 name = "powerfmt"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2537,32 +2566,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92"
 dependencies = [
  "semver",
-]
-
-[[package]]
-name = "rustgram"
-version = "0.7.0"
-dependencies = [
- "base64 0.22.1",
- "getrandom 0.3.4",
- "imagesize",
- "libloading 0.8.9",
- "miniz_oxide 0.8.9",
- "mp4",
- "rfd",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "sqlx",
- "tauri",
- "tauri-build",
- "tempfile",
- "tokio",
- "tracing",
- "webview2-com",
- "windows-core",
- "windows-sys 0.61.2",
- "zeroize",
 ]
 
 [[package]]

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { invoke, onLeave } from "./ipc"
 import { quietly } from "./native"
 import { calm, poster, project } from "./reel"
+import { useGiftHover } from "./giftHover"
 import { bytes } from "./tgs"
 
 export function StickerArt({
@@ -9,6 +10,8 @@ export function StickerArt({
   alt,
   still,
   once,
+  full,
+  front,
   played,
   ready,
   onError,
@@ -18,6 +21,10 @@ export function StickerArt({
   // Moves one time, when it is first seen, and then stands.
   once?: boolean
   played?: () => void
+  // Every picture of a second also when it is small.
+  full?: boolean
+  // Drawn before all others.
+  front?: boolean
   // Only the first frame, for long lists.
   still?: boolean
   // The first picture is on the screen.
@@ -42,6 +49,8 @@ export function StickerArt({
     return project(place, src, {
       still: still || calm(),
       once,
+      full,
+      front,
       ready: () => calls.current.ready?.(),
       played: () => calls.current.played?.(),
       fail: () => {
@@ -109,6 +118,37 @@ function Film({
     />
   ) : null
 }
+// Keep the poster visible until the very first moving frame is ready.
+export function GiftMotion({
+  src,
+  alt = "",
+  fail,
+}: {
+  src: string
+  alt?: string
+  fail?: () => void
+}) {
+  const box = useRef<HTMLSpanElement>(null)
+  const { live, played } = useGiftHover(box, /^(tint:)?(tgs|webm):/.test(src))
+  return (
+    <span ref={box} className="gift-motion">
+      <StickerArt src={src} alt={alt} still onError={fail} />
+      {live && (
+        <span className="gift-run">
+          <StickerArt
+            src={src}
+            alt=""
+            once
+            full
+            front
+            played={played}
+            onError={played}
+          />
+        </span>
+      )}
+    </span>
+  )
+}
 export function Animation({
   file,
   once,
@@ -134,14 +174,12 @@ export function Animation({
   }, [file])
   return (
     <div className="sticker-art">
-      {src && (
-        <StickerArt
-          src={src}
-          alt="Анимированный стикер"
-          once={once}
-          onError={fail}
-        />
-      )}
+      {src &&
+        (once ? (
+          <GiftMotion src={src} alt="Анимированный подарок" fail={fail} />
+        ) : (
+          <StickerArt src={src} alt="Анимированный стикер" onError={fail} />
+        ))}
     </div>
   )
 }
@@ -250,10 +288,19 @@ export function CustomEmoji(props: {
   id: string
   alt: string
   still?: boolean
+  gift?: boolean
 }) {
   return props.still ? <StillEmoji {...props} /> : <LiveEmoji {...props} />
 }
-function LiveEmoji({ id, alt }: { id: string; alt: string }) {
+function LiveEmoji({
+  id,
+  alt,
+  gift,
+}: {
+  id: string
+  alt: string
+  gift?: boolean
+}) {
   const [src, setSrc] = useState("")
   useEffect(() => {
     let live = true
@@ -268,7 +315,15 @@ function LiveEmoji({ id, alt }: { id: string; alt: string }) {
   }, [id])
   return (
     <span className="custom-emoji">
-      {src ? <StickerArt src={src} alt={alt} /> : alt}
+      {src ? (
+        gift ? (
+          <GiftMotion src={src} alt={alt} />
+        ) : (
+          <StickerArt src={src} alt={alt} />
+        )
+      ) : (
+        alt
+      )}
     </span>
   )
 }

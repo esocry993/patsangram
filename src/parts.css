@@ -269,7 +269,6 @@
   }
 }
 .history[data-picking] .entry {
-  position: relative;
   cursor: pointer;
   user-select: none;
 }
@@ -280,6 +279,16 @@
   position: absolute;
   bottom: 6px;
   left: clamp(10px, 2vw, 22px);
+  pointer-events: none;
+}
+.history:not([data-picking]) .entry > .tick {
+  opacity: 0;
+  scale: 0.6;
+}
+:root:not([data-still]) .entry > .tick {
+  transition:
+    opacity 0.16s,
+    scale 0.2s var(--ease);
 }
 .entry:not([aria-selected="true"]) > .tick {
   background: rgb(0 0 0 / 22%);
@@ -303,12 +312,34 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 46px;
+  /* As high as the line for a message, or the chat would jump when they change places. */
+  height: 44px;
   margin: 2px 10px 10px;
   padding: 0 8px;
-  border-radius: 23px;
+  border-radius: 22px;
   background: var(--side);
   box-shadow: var(--lift);
+}
+:root:not([data-still]) .pick-bar {
+  animation: rise 0.22s var(--ease);
+}
+/* It goes away over the message line, which is there again already. */
+.pick-bar.leaving {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+}
+:root:not([data-still]) .pick-bar.leaving {
+  animation: sink 0.18s ease-in forwards;
+}
+:root:not([data-still]) :has(> .pick-bar.leaving) > :is(.composer, .read-only) {
+  animation: fade 0.18s;
+}
+@keyframes sink {
+  to {
+    opacity: 0;
+    translate: 0 10px;
+  }
 }
 .pick-bar > b {
   flex: 1;
@@ -418,7 +449,24 @@
 .attached-list .attached-file {
   grid-column: 1 / -1;
   position: relative;
-  padding: 6px 4px;
+  padding: 9px 12px 9px 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--field) 62%, transparent);
+}
+.attached-file b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.attached-file small {
+  margin-top: 1px;
+}
+.attached-file .tile-close {
+  background: none;
+  color: var(--dim);
+}
+.attached-file .tile-close:hover {
+  background: var(--press);
+  color: var(--text);
 }
 .attached-file > span {
   flex: 1;
@@ -532,20 +580,52 @@ button.primary.wide:hover:enabled {
   font-size: 27px;
 }
 /* The ways to a mention and to a new reaction */
-.unseen {
+/* In the corner over the message line, and higher while the round arrow is there. */
+.ways-up {
   position: absolute;
   right: 12px;
   bottom: calc(var(--low, 0px) + 8px);
   display: grid;
-  gap: 12px;
 }
-.unseen.raised {
-  bottom: calc(var(--low, 0px) + 60px);
+.ways-up.raised {
+  transform: translateY(-52px);
 }
-.unseen .jump {
+.ways-up .jump {
   position: relative;
   right: auto;
   bottom: auto;
+}
+.ways-up .jump + .jump {
+  margin-top: 12px;
+}
+/* The lower one comes and goes without a jump of the one above it. */
+.ways-up .jump + .jump:disabled {
+  margin: -20px 0;
+}
+@starting-style {
+  .ways-up .jump {
+    opacity: 0;
+    scale: 0.7;
+  }
+  .ways-up .jump + .jump {
+    margin: -20px 0;
+  }
+}
+.ways-up .jump:disabled {
+  opacity: 0;
+  scale: 0.7;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-still]) .ways-up {
+    transition: transform 0.24s var(--ease);
+  }
+  :root:not([data-still]) .ways-up .jump {
+    animation: none;
+    transition:
+      opacity 0.18s,
+      scale 0.2s var(--ease),
+      margin 0.2s var(--ease);
+  }
 }
 .last-words .draft {
   color: var(--danger);
@@ -654,15 +734,100 @@ button.primary.wide:hover:enabled {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
 }
-em.role {
+/* The title of a member: the owner, the administrators and all others have own colours. */
+.crewman {
+  position: relative;
+  display: grid;
   flex: none;
-  max-width: 40%;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* A long name gives way to the title and to the button over it. */
+.people .crewman > button > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.crewman .with-badge > span:first-child,
+.crewman small {
+  display: block;
   overflow: hidden;
-  color: var(--dim);
-  font-size: 12.5px;
-  font-style: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.crewman .rank {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  max-width: 42%;
+}
+.crewman[data-kick] .rank {
+  min-width: 66px;
+}
+.crewman em.role {
+  --rank: var(--dim);
+  padding: 0 8px;
+  overflow: hidden;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--rank) 15%, transparent);
+  color: var(--rank);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crewman em.role[data-role="admin"] {
+  --rank: var(--good);
+}
+.crewman em.role[data-role="owner"] {
+  --rank: #a78bfa;
+}
+/* On a white ground they are deeper, small letters have to be read. */
+[data-theme="light"] .crewman em.role {
+  --rank: #5f6a75;
+}
+[data-theme="light"] .crewman em.role[data-role="admin"] {
+  --rank: #1d7a37;
+}
+[data-theme="light"] .crewman em.role[data-role="owner"] {
+  --rank: #6a3fd0;
+}
+.crewman[data-kick]:is(:hover, :focus-within) em.role {
+  transform: translateY(10px);
+}
+/* It lies over the line, so the line keeps its height. */
+.people .crewman .kick {
+  position: absolute;
+  top: calc(50% - 9px);
+  right: 10px;
+  padding: 0 8px;
+  border-radius: 9px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(5px);
+}
+.people .crewman .kick:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.people .crewman[data-kick]:is(:hover, :focus-within) .kick {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+.people .crewman[data-kick]:is(:hover, :focus-within):has(.role) .kick {
+  transform: translateY(-11px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-still]) .crewman :is(.role, .kick) {
+    transition:
+      transform 0.2s var(--ease),
+      opacity 0.16s,
+      background 0.16s;
+  }
 }
 .asking {
   display: flex;

@@ -29,6 +29,8 @@ type Form = {
   cards: { id: string; title: string }[]
   save: boolean
   terms: string
+  // The terms of a subscription that goes on by itself.
+  renews?: string
   test: boolean
 }
 type Refusal = { error: string; code: string }
@@ -47,7 +49,7 @@ const reasons: Record<string, string> = {
   limit: "Telegram просит подождать. Попробуйте позже.",
   wrong: "Пароль не подошёл.",
   paid: "Этот счёт уже оплачен.",
-  expired: "Счёт устарел. Выберите количество звёзд ещё раз.",
+  expired: "Счёт устарел. Откройте его ещё раз.",
   card: "Карта не прошла. Проверьте данные или возьмите другую.",
   network: "Платёжная система не ответила. Деньги не списаны.",
   page: "Не удалось открыть страницу оплаты. Деньги не списаны.",
@@ -60,21 +62,38 @@ const visit = (url: string) =>
   invoke<Page>("pay_page", { url }).catch(() => Promise.reject("page"))
 const refused = (r: object): r is Refusal => "error" in r
 
-export const Stars = ({ n, size = 14 }: { n: number; size?: number }) => (
+// The own balance is not known in the first moment.
+export const Stars = ({
+  n,
+  size = 14,
+}: {
+  n: number | null
+  size?: number
+}) => (
   <span className="stars">
     <StarIcon size={size + 3} />
-    {n.toLocaleString("ru")}
+    {n?.toLocaleString("ru") ?? "…"}
   </span>
 )
 
-// Buying stars from Telegram. Money moves only with the button that names the sum.
+// A term of Telegram Premium and the invoice for it.
+export type Plan = {
+  name: string
+  months: number
+  amount: number
+  currency: string
+}
+// Buying stars or Premium from Telegram. Money moves only with the button that names the sum.
 export function TopUp({
   balance,
   need = 0,
   friend,
+  plan,
   close,
 }: {
-  balance: number
+  balance: number | null
+  // Premium for this account instead of the stars.
+  plan?: Plan
   // Who gets the stars, when it is not the user.
   friend?: { id: number; title: string; avatar: number }
   // How many stars the next purchase takes.
@@ -94,26 +113,36 @@ export function TopUp({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   // The balance before the payment, while its result is awaited.
-  const [before, setBefore] = useState<number>()
+  const [before, setBefore] = useState<number | null>()
   const [slow, setSlow] = useState(false)
   // The page of the bank was closed by hand.
   const [left, setLeft] = useState(false)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
-    quietly<Offer[] | Refusal>({ kind: "offers", friend: friend?.id ?? 0 })
-      .then((r) => {
-        if (!alive.current) return
-        if (refused(r)) setError(explain(r))
-        else setOffers(r)
+    if (plan)
+      void open({
+        stars: 0,
+        currency: plan.currency,
+        amount: plan.amount,
+        more: false,
       })
-      .catch(() => setError(reasons.rejected))
+    else
+      quietly<Offer[] | Refusal>({ kind: "offers", friend: friend?.id ?? 0 })
+        .then((r) => {
+          if (!alive.current) return
+          if (refused(r)) setError(explain(r))
+          else setOffers(r)
+        })
+        .catch(() => setError(reasons.rejected))
     return () => {
       alive.current = false
     }
   }, [])
   // The stars of a friend are not seen in the own balance.
-  const arrived = before !== undefined && (friend ? !left : balance > before)
+  const more =
+    typeof before === "number" && balance !== null && balance > before
+  const arrived = before !== undefined && (friend || plan ? !left : more)
   useEffect(() => {
     if (before === undefined || arrived) return
     const timer = setTimeout(() => setSlow(true), 40_000)
@@ -121,7 +150,7 @@ export function TopUp({
   }, [before, arrived])
   // Back to the gift that was waiting for the stars.
   useEffect(() => {
-    if (!arrived || !need || balance < need) return
+    if (!arrived || !need || (balance ?? 0) < need) return
     const timer = setTimeout(close, 1200)
     return () => clearTimeout(timer)
   }, [arrived])
@@ -131,17 +160,21 @@ export function TopUp({
     setForm(undefined)
     setError("")
     try {
-      const r = await inspect<Form | Refusal>({
-        kind: "checkout",
-        friend: friend?.id ?? 0,
-        stars: next.stars,
-        currency: next.currency,
-        amount: next.amount,
-      })
+      const r = await inspect<Form | Refusal>(
+        plan
+          ? { kind: "subscribe", name: plan.name }
+          : {
+              kind: "checkout",
+              friend: friend?.id ?? 0,
+              stars: next.stars,
+              currency: next.currency,
+              amount: next.amount,
+            },
+      )
       if (!alive.current) return
       if (refused(r)) return setError(explain(r))
       setForm(r)
-      setAgreed(!r.terms)
+      setAgreed(!r.terms && !r.renews)
       setWay(ways(r)[0])
     } catch {
       if (alive.current) setError(reasons.rejected)
@@ -220,7 +253,8 @@ export function TopUp({
     } catch (e) {
       setError(
         reasons[String(e)] ??
-          "Ответа нет. Прежде чем платить ещё раз, проверьте баланс.",
+          "Ответа нет. Прежде чем платить ещё раз, проверьте " +
+            (plan ? "подписку." : "баланс."),
       )
     } finally {
       if (alive.current) setBusy(false)
@@ -229,7 +263,7 @@ export function TopUp({
 
   const list = offers?.filter((o) => all || !o.more || o.stars < need)
   // With a price in mind only the packs that cover it make sense.
-  const fits = list?.filter((o) => balance + o.stars >= need)
+  const fits = list?.filter((o) => (balance ?? 0) + o.stars >= need)
   const shown = fits?.length ? fits : list
   const sum = form && price(form.total, form.currency)
   const ready =
@@ -242,12 +276,12 @@ export function TopUp({
         : !!way)
   return (
     <Sheet
-      title={friend ? "Подарить звёзды" : "Звёзды"}
+      title={plan ? "Telegram Premium" : friend ? "Подарить звёзды" : "Звёзды"}
       busy={busy}
-      close={() => (offer && before === undefined ? back() : close())}
+      close={() => (offer && before === undefined && !plan ? back() : close())}
       kind="light card"
     >
-      {friend ? (
+      {plan ? null : friend ? (
         <div className="stars-for">
           <Avatar chat={friend} />
           <span>
@@ -267,20 +301,27 @@ export function TopUp({
           <b>
             {!arrived
               ? "Ждём Telegram"
-              : friend
-                ? "Звёзды подарены"
-                : "Звёзды на балансе"}
+              : plan
+                ? "Подписка оплачена"
+                : friend
+                  ? "Звёзды подарены"
+                  : "Звёзды на балансе"}
           </b>
           {arrived && friend && (
             <p>В чате с этим человеком появится сообщение о подарке.</p>
+          )}
+          {arrived && plan && (
+            <p>Premium включится, как только Telegram проведёт платёж.</p>
           )}
           {!arrived && (
             <p>
               {left
                 ? "Страница банка закрыта. Если вы не подтвердили платёж, деньги не спишутся."
                 : slow
-                  ? "Подтверждения пока нет. Если банк списал деньги, звёзды придут сами. Второй раз не платите."
-                  : "Обычно звёзды приходят за несколько секунд."}
+                  ? `Подтверждения пока нет. Если банк списал деньги, ${plan ? "Premium включится сам" : "звёзды придут сами"}. Второй раз не платите.`
+                  : plan
+                    ? "Обычно это занимает несколько секунд."
+                    : "Обычно звёзды приходят за несколько секунд."}
             </p>
           )}
           <button className="primary" onClick={close}>
@@ -289,7 +330,7 @@ export function TopUp({
         </div>
       ) : !offer ? (
         <>
-          {need > balance && (
+          {balance !== null && need > balance && (
             <p>
               Не хватает {plural(need - balance, "звезды", "звёзд", "звёзд")}.
             </p>
@@ -331,7 +372,11 @@ export function TopUp({
           }}
         >
           <div className="bill">
-            <Stars n={offer.stars} size={26} />
+            {plan ? (
+              <b>Premium на {plan.months} мес.</b>
+            ) : (
+              <Stars n={offer.stars} size={26} />
+            )}
             <span>{sum}</span>
           </div>
           {form.test && <p className="note">Тестовый платёж.</p>}
@@ -396,7 +441,7 @@ export function TopUp({
               Запомнить карту в Telegram
             </label>
           )}
-          {form.terms && (
+          {(form.terms || form.renews) && (
             <label className="check">
               <input
                 type="checkbox"
@@ -405,9 +450,15 @@ export function TopUp({
               />
               <span>
                 Принимаю{" "}
-                <a href={form.terms} target="_blank" rel="noopener noreferrer">
+                <a
+                  href={form.renews || form.terms}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
                   условия Telegram
                 </a>
+                {form.renews &&
+                  " и то, что подписка продлевается сама, пока её не отменить"}
               </span>
             </label>
           )}

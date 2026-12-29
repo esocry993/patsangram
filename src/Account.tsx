@@ -1,6 +1,7 @@
 import { ChannelBox } from "./ChannelBox"
 import { useEffect, useState, type ReactNode } from "react"
 import { command, explain, type Account as Edit } from "./inbox"
+import { LeaveRow } from "./AccountList"
 import { Avatar } from "./Avatar"
 import { Backdrop } from "./Backdrop"
 import { Badge } from "./Badge"
@@ -393,10 +394,9 @@ function BirthdayBox({ card, ...rest }: Props) {
 }
 
 // The own account in the settings: every line opens its own small window.
-export function Account({ me, logout }: { me: number; logout: () => void }) {
+export function Account({ me }: { me: number }) {
   const [card, setCard] = useState<Card>()
   const [failed, setFailed] = useState(false)
-  const [sure, setSure] = useState(false)
   const [source, setSource] = useState("")
   const [error, setError] = useState("")
   const [box, setBox] = useState<
@@ -500,21 +500,7 @@ export function Account({ me, logout }: { me: number; logout: () => void }) {
           </button>
         ))}
       </div>
-      <div className="part">
-        {sure ? (
-          <div className="buttons">
-            <button onClick={() => setSure(false)}>Отмена</button>
-            <button className="danger" onClick={logout}>
-              Точно выйти
-            </button>
-          </div>
-        ) : (
-          <button className="row danger" onClick={() => setSure(true)}>
-            <Icon name="logout" size={24} />
-            <span>Выйти из аккаунта</span>
-          </button>
-        )}
-      </div>
+      <LeaveRow />
       {source && (
         <Photo
           src={source}

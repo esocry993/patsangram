@@ -5,7 +5,7 @@ use crate::{
     alerts::{Listener, Origin},
     auth::{self, Action, Step, View},
     messages::{Inbox, Model, Task},
-    session::Session,
+    session::{program, Session},
     telegram::Telegram,
 };
 use serde_json::{json, Value};
@@ -61,6 +61,7 @@ struct Core {
     // What to say on the next screen.
     note: Option<&'static str>,
     unread: i64,
+    badge: u8,
 }
 impl Core {
     fn new(slot: u32, root: &std::path::Path) -> (Self, Arc<Service>) {
@@ -109,6 +110,7 @@ impl Core {
             twin: None,
             note: None,
             unread: 0,
+            badge: 0,
         };
         (core, Arc::new(service))
     }
@@ -135,7 +137,15 @@ impl Core {
         self.alive = false;
         self.model = Model::default();
         match Session::load(&self.dir) {
-            Ok(session) => {
+            Ok(mut session) => {
+                // The first start: the program knows itself, nobody is asked for anything.
+                // The key is kept before TDLib locks anything with it.
+                if session.api_id == 0
+                    && session.adopt(program())
+                    && session.save(&self.dir).is_err()
+                {
+                    return self.fail("storage");
+                }
                 self.restore = session.api_id > 0;
                 self.session = Some(session);
                 self.client = lib.client();
@@ -147,6 +157,7 @@ impl Core {
     fn forget(&mut self) {
         self.owner = None;
         self.unread = 0;
+        self.badge = 0;
         self.model = Model::default();
         self.revision += 1;
         let empty = self.model.snapshot(self.revision);
@@ -191,6 +202,10 @@ impl Core {
                 if self.entering {
                     self.entering = false;
                     self.again = false;
+                    // Another ID would not help, and the user does not have one.
+                    if program().is_some() {
+                        return self.fail("storage");
+                    }
                     self.view.step = Step::Setup;
                 }
                 // A logout that has not reached Telegram is asked for again by the user.
@@ -217,6 +232,10 @@ impl Core {
                     _ => "connecting",
                 };
                 self.show();
+                // The first try may have failed without the network.
+                if self.view.network == "online" && self.ready() && !self.model.counted() {
+                    self.count(lib)
+                }
             }
             _ => {}
         }
@@ -257,6 +276,24 @@ impl Core {
         self.alive |= next != Step::Setup;
         if next == Step::Closing && self.again {
             return;
+        }
+        // It was to be left before it was known that nobody is there.
+        if self.leaving && next.entering() && next != Step::Setup {
+            lib.send(self.client, json!({"@type":"destroy"}));
+            return;
+        }
+        // Nobody is entered yet, but the numbers are those that somebody had to type in an
+        // earlier version. They may be wrong, so the entrance starts again with the right ones.
+        if next == Step::Phone {
+            let dir = &self.dir;
+            let old = |s: &mut Session| s.adopt(program()) && s.save(dir).is_ok();
+            if self.session.as_mut().is_some_and(old) {
+                self.again = true;
+                self.view.busy = true;
+                self.show();
+                lib.send(self.client, json!({"@type":"destroy"}));
+                return;
+            }
         }
         if next == Step::Ready && !self.ready() {
             self.view.step = next;
@@ -316,9 +353,15 @@ impl Core {
             return false;
         }
         lib.send(self.client, self.model.dialogs.own(id));
+        self.count(lib);
         self.model.dirty = true;
         self.model.archive = Some(crate::archive::Archive::start(self.root.clone(), id));
         true
+    }
+    fn count(&mut self, lib: Telegram) {
+        if let Some(q) = self.model.balance() {
+            lib.send(self.client, q)
+        }
     }
     fn ask(&mut self, mut request: Value, lib: Telegram) {
         self.serial += 1;
@@ -386,6 +429,7 @@ impl Core {
             }
             self.model.published();
             self.unread = self.model.dialogs.waiting();
+            self.badge = self.model.dialogs.badge();
             self.last = Instant::now();
             self.model.dirty = false;
         }
@@ -428,6 +472,7 @@ impl Core {
             photo: me.map_or(0, |(_, u)| u.photo),
             step: self.view.step,
             unread: if self.ready() { self.unread } else { 0 },
+            badge: if self.ready() { self.badge } else { 0 },
         }
     }
 }
@@ -589,31 +634,67 @@ impl Desk {
                 answer(tx, result)
             }
             Order::Drop(slot, tx) => {
-                let step = self.core(slot).map(|c| c.view.step);
-                let result = match step {
-                    Some(step)
-                        if self.book.slots.contains(&slot)
-                            && (step.entering() || step == Step::Failed) =>
-                    {
-                        if self.leave(slot, lib) {
-                            let core = self.core(slot).unwrap();
-                            core.leaving = true;
-                            if core.client != 0 {
-                                lib.send(core.client, json!({"@type":"destroy"}))
-                            } else {
-                                core.closed = true
-                            }
-                            Ok(self.book.active)
-                        } else {
-                            Err("last")
-                        }
-                    }
+                let result = match self.step(slot) {
+                    Some(step) if step.entering() || step == Step::Failed => self.drop(slot, lib),
                     _ => Err("busy"),
                 };
                 self.report();
                 answer(tx, result)
             }
+            Order::Leave(slot, tx) => {
+                let result = match self.step(slot) {
+                    None => Err("gone"),
+                    Some(_) if slot == self.book.active && calling(self) => Err("call"),
+                    Some(step) if step.entering() || step == Step::Failed => self.drop(slot, lib),
+                    Some(step) => {
+                        let core = self.core(slot).unwrap();
+                        if step == Step::Ready {
+                            core.act(Action::Logout, lib, &[]);
+                        } else {
+                            // It is still on its way in: see Core::turn.
+                            core.leaving = true;
+                            if core.opened.is_none() {
+                                core.open(&lib)
+                            }
+                        }
+                        self.settle(lib);
+                        Ok(self.book.active)
+                    }
+                };
+                self.report();
+                answer(tx, result)
+            }
+            Order::Arrange(order, tx) => {
+                let result = if self.book.arrange(order) {
+                    self.save();
+                    Ok(self.book.active)
+                } else {
+                    Err("gone")
+                };
+                self.report();
+                answer(tx, result)
+            }
         }
+    }
+    // Only of an account in the list.
+    fn step(&self, slot: u32) -> Option<Step> {
+        let core = self.cores.iter().find(|c| c.slot == slot);
+        core.filter(|_| self.book.slots.contains(&slot))
+            .map(|c| c.view.step)
+    }
+    // Nobody is entered there: nothing to tell Telegram about.
+    fn drop(&mut self, slot: u32, lib: Telegram) -> Result<u32, &'static str> {
+        if !self.leave(slot, lib) {
+            return Err("last");
+        }
+        let core = self.core(slot).unwrap();
+        core.leaving = true;
+        if core.client != 0 {
+            lib.send(core.client, json!({"@type":"destroy"}))
+        } else {
+            core.closed = true
+        }
+        Ok(self.book.active)
     }
     fn add(&mut self, lib: Telegram) -> Result<u32, &'static str> {
         // An entrance that was begun and left is continued.
@@ -626,11 +707,12 @@ impl Desk {
             return Err("many");
         }
         // The program is known to Telegram already, only the key of the database is its own.
-        let mut known = self.cores.iter().filter_map(|c| c.session.as_ref());
-        let known = known.find(|s| s.api_id > 0).ok_or("closed")?;
         let mut session = Session::new().map_err(|_| "storage")?;
-        session.api_id = known.api_id;
-        session.api_hash = known.api_hash.clone();
+        if !session.adopt(program()) {
+            let mut known = self.cores.iter().filter_map(|c| c.session.as_ref());
+            let known = known.find(|s| s.api_id > 0).ok_or("closed")?;
+            session.adopt(Some((known.api_id, &known.api_hash)));
+        }
         let slot = self.book.add();
         let dir = folder(&self.root, slot);
         if session.save(&dir).is_err() {
@@ -908,7 +990,7 @@ mod tests {
         // Two accounts: the second has its own folder, key and look.
         let mut book = Book::default();
         assert_eq!(book.add(), 1);
-        book.active = 1;
+        assert!(book.arrange(vec![1, 0]));
         book.save(&root).unwrap();
         let mut second = Session::new().unwrap();
         second.api_id = 1;
@@ -922,8 +1004,15 @@ mod tests {
         assert!(root.join("accounts/1/td/td.binlog").is_file());
         assert_eq!(order(&hub, |tx| Order::Switch(0, tx)), Ok(0));
         assert_eq!(hub.roster.borrow().active, 0);
+        // Their order is kept, and which of them is shown does not depend on it.
+        let list = || -> Vec<u32> { hub.roster.borrow().list.iter().map(|r| r.slot).collect() };
+        assert_eq!(list(), [1, 0]);
+        assert_eq!(order(&hub, |tx| Order::Arrange(vec![0], tx)), Err("gone"));
+        assert_eq!(order(&hub, |tx| Order::Arrange(vec![0, 1], tx)), Ok(0));
+        assert_eq!((list(), Book::load(&root).slots), (vec![0, 1], vec![0, 1]));
+        assert_eq!(order(&hub, |tx| Order::Leave(7, tx)), Err("gone"));
         // The entrance is cancelled: back to the other one, and nothing is left of it.
-        assert_eq!(order(&hub, |tx| Order::Drop(1, tx)), Ok(0));
+        assert_eq!(order(&hub, |tx| Order::Leave(1, tx)), Ok(0));
         wait("the end of the second", || {
             hub.service(1).is_none() && !root.join("accounts/1").exists()
         });

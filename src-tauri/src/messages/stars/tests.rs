@@ -426,13 +426,119 @@ fn hidden_gifts_are_seen_only_by_their_owner() {
                 {"received_gift_id":"c","is_saved":false,"was_refunded":true,"date":60,"gift":gift}]}),
         );
         let list = answer(rx)["items"].clone();
-        let hidden: Vec<_> = (0..3).map(|i| list[i]["hidden"] == true).collect();
+        let hidden: Vec<_> = (0..3).map(|i| list[i]["own"]["hidden"] == true).collect();
         // What was given back cannot be shown or hidden any more.
         assert_eq!(hidden, [mine, false, false]);
-        assert_eq!(list[0]["id"], if mine { json!("a") } else { Value::Null });
+        assert_eq!(
+            list[0]["own"]["id"],
+            if mine { json!("a") } else { Value::Null }
+        );
         assert_eq!(list[1]["pinned"], true);
-        assert!(list[2]["id"].is_null());
+        assert!(list[2]["own"].is_null());
     }
+}
+#[test]
+fn a_gift_goes_only_for_the_price_that_was_shown() {
+    let mut m = Model::default();
+    let day = 86_400;
+    m.event(
+        &json!({"@type":"updateOption","name":"gift_sell_period","value":{"@type":"optionValueInteger","value":(90 * day).to_string()}}),
+        |_| {},
+    );
+    m.event(
+        &json!({"@type":"updateUser","user":{"id":9,"first_name":"Я","is_contact":false,"type":{"@type":"userTypeRegular"}}}),
+        |_| {},
+    );
+    m.dialogs.own(9);
+    let run = |m: &mut Model, cmd: Command| {
+        let mut sent = vec![];
+        m.command((cmd, oneshot::channel().0), |q| sent.push(q));
+        sent.pop()
+    };
+    let sell = |id: &str, stars| Command::SellGift {
+        id: id.into(),
+        stars,
+    };
+    let drop = |id: &str| Command::DropGift { id: id.into() };
+    // Nothing was shown yet.
+    assert!(run(&mut m, sell("new", 13)).is_none());
+    assert!(run(&mut m, drop("new")).is_none());
+    let (sent, rx) = inspect(&mut m, json!({"kind":"received","id":9,"offset":""}));
+    let now = crate::archive::now();
+    let gift = |id: &str, age: i64, stars: i64, drop: bool| {
+        json!({"received_gift_id":id,"is_saved":true,"date":now - age * day,"sell_star_count":stars,"can_be_deleted":drop,
+            "gift":{"@type":"sentGiftRegular","gift":{"id":"1","star_count":15,"sticker":{"sticker":{"id":3}}}}})
+    };
+    let gifts = [
+        gift("new", 3, 13, true),
+        gift("old", 91, 13, true),
+        gift("kept", 3, 0, false),
+    ];
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"receivedGifts","total_count":3,"next_offset":"","gifts":gifts}),
+    );
+    let list = answer(rx)["items"].clone();
+    let own = |i: usize| (num(&list[i]["own"]["sell"]), list[i]["own"]["drop"] == true);
+    // After ninety days Telegram gives nothing for it, but it can still be deleted.
+    assert_eq!(
+        [own(0), own(1), own(2)],
+        [(13, true), (0, true), (0, false)]
+    );
+    assert_eq!(num(&list[0]["own"]["until"]), now + 87 * day);
+    assert!(run(&mut m, sell("new", 500)).is_none());
+    assert!(run(&mut m, sell("old", 13)).is_none());
+    assert!(run(&mut m, sell("kept", 0)).is_none());
+    assert!(run(&mut m, drop("kept")).is_none());
+    let q = run(&mut m, sell("new", 13)).unwrap();
+    assert_eq!(
+        (&q["@type"], &q["received_gift_id"]),
+        (&json!("sellGift"), &json!("new"))
+    );
+    // Until Telegram has answered nothing else is asked about it.
+    assert!(run(&mut m, sell("new", 13)).is_none());
+    assert!(run(&mut m, drop("new")).is_none());
+    let mut refusal = json!({"@type":"error","code":400,"message":"NO"});
+    refusal["@extra"] = q["@extra"].clone();
+    m.event(&refusal, |_| {});
+    // It was refused, so it can be tried again.
+    let q = run(&mut m, sell("new", 13)).unwrap();
+    m.event(&json!({"@type":"ok","@extra":q["@extra"]}), |_| {});
+    assert!(run(&mut m, sell("new", 13)).is_none());
+    assert!(run(&mut m, drop("new")).is_none());
+    let q = run(&mut m, drop("old")).unwrap();
+    assert_eq!(
+        (&q["@type"], &q["received_gift_id"]),
+        (&json!("deleteGift"), &json!("old"))
+    );
+    // Telegram may send an old copy of the message about it: it is not offered again.
+    let message = |id: &str| {
+        json!({"@type":"messageGift","received_gift_id":id,"is_saved":true,"sell_star_count":13,"can_be_deleted":true,
+            "gift":{"id":"1","star_count":15,"sticker":{}}})
+    };
+    let told = |m: &Model, id: &str| {
+        serde_json::to_value(Present::parse(&message(id), false, now, &m.dialogs)).unwrap()
+    };
+    let sold = told(&m, "new");
+    assert!(sold["own"].is_null() && sold["converted"] == true);
+    // This one is only on its way.
+    assert_eq!(told(&m, "old")["own"]["id"], "old");
+}
+#[test]
+fn the_time_to_sell_a_gift_ends_in_an_open_window() {
+    let own = |until: i64| Own {
+        id: "a".into(),
+        hidden: false,
+        sell: 13,
+        until,
+        drop: true,
+    };
+    let now = crate::archive::now();
+    assert_eq!(
+        [own(0).price(), own(now + 60).price(), own(now - 1).price()],
+        [13, 13, 0]
+    );
 }
 fn list_of<'a>(v: &'a Value, key: &str) -> Vec<&'a str> {
     list(v).iter().map(|x| string(&x[key])).collect()
@@ -492,4 +598,59 @@ fn stars_for_a_friend_are_another_purchase() {
     assert_eq!(purpose["@type"], "telegramPaymentPurposeGiftedStars");
     assert_eq!(purpose["user_id"], 5);
     assert_eq!(purpose["star_count"], 500);
+}
+#[test]
+fn premium_is_bought_with_an_invoice_that_was_offered() {
+    let mut m = Model::default();
+    let ask = json!({"kind":"subscribe","name":"slug"});
+    assert!(inspect(&mut m, ask.clone()).0.is_empty());
+    let (sent, rx) = inspect(&mut m, json!({"kind":"premium"}));
+    assert_eq!(sent[0]["@type"], "getPremiumState");
+    let option = |months: i64, link: Value| {
+        json!({"@type":"premiumStatePaymentOption","is_current":months == 1,"is_upgrade":months == 12,
+        "payment_option":{"currency":"EUR","amount":months * 399,"discount_percentage":0,"month_count":months,"payment_link":link}})
+    };
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"premiumState","state":{"text":"Подписка активна","entities":[]},"payment_options":[
+            option(12, json!({"@type":"internalLinkTypeInvoice","invoice_name":"slug"})),
+            option(6, json!({"@type":"internalLinkTypeBotStart","bot_username":"PremiumBot","start_parameter":"half"})),
+            option(3, json!({"@type":"internalLinkTypeBotStart","bot_username":"stranger","start_parameter":"x"})),
+            option(1, Value::Null)]}),
+    );
+    let shown = answer(rx);
+    let ways: Vec<_> = list(&shown["options"])
+        .iter()
+        .map(|o| (string(&o["way"]), string(&o["name"]), o["now"] == true))
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            ("invoice", "slug", false),
+            ("bot", "half", false),
+            ("", "", false),
+            ("", "", true)
+        ]
+    );
+    assert_eq!(shown["options"][0]["change"], true);
+    // An invoice that nobody has offered is not opened.
+    let other = json!({"kind":"subscribe","name":"other"});
+    assert!(inspect(&mut m, other).0.is_empty());
+    let (sent, rx) = inspect(&mut m, ask);
+    assert_eq!(
+        sent[0]["input_invoice"],
+        json!({"@type":"inputInvoiceName","name":"slug"})
+    );
+    let mut bill = form(
+        json!({"@type":"paymentProviderSmartGlocal","public_token":"pub","tokenize_url":"https://tgb.smart-glocal.com/cds/v1/tokenize/card"}),
+    );
+    bill["type"]["invoice"]["recurring_payment_terms_of_service_url"] =
+        json!("https://telegram.org/tos");
+    reply(&mut m, &sent[0], bill);
+    // The user is told that the subscription goes on by itself.
+    assert_eq!(answer(rx)["renews"], "https://telegram.org/tos");
+    let (sent, _rx) = inspect(&mut m, pay(json!({"credentials":"{}"})));
+    assert_eq!(sent[0]["@type"], "sendPaymentForm");
+    assert_eq!(sent[0]["input_invoice"]["name"], "slug");
 }

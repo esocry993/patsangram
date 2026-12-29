@@ -8,7 +8,6 @@ const GET: &[&str] = &[
     "getBlockedMessageSenders",
     "getReadDatePrivacySettings",
     "getAccountTtl",
-    "getPremiumState",
     "getMessageStatistics",
     "getChatStatistics",
     "getStatisticalGraph",
@@ -22,6 +21,7 @@ const GET: &[&str] = &[
     "getAvailableChatBoostSlots",
     "getChatBoostLink",
     "canPostStory",
+    "getCloseFriends",
     "getSuitablePersonalChats",
     "getPhoneNumberInfo",
     "getChatFolder",
@@ -62,6 +62,9 @@ const SET: &[&str] = &[
     // Telegram counts a view only when it is told about it.
     "openStory",
     "closeStory",
+    // Telegram tells about new stories only after their list was asked for.
+    "loadActiveStories",
+    "setCloseFriends",
     "createChatFolder",
     "editChatFolder",
     "deleteChatFolder",
@@ -74,6 +77,8 @@ const SET: &[&str] = &[
     "setChatMemberStatus",
     "setChatMemberTag",
     "banChatMember",
+    // The button "Start" of a bot, with what the link has told it.
+    "sendBotStartMessage",
     "setChatPermissions",
     "setChatSlowModeDelay",
     "createChatInviteLink",
@@ -148,13 +153,17 @@ pub enum Who {
     All,
     Contacts,
     Close,
+    Chosen,
 }
 impl Who {
-    fn rule(self) -> Value {
+    fn rule(self, people: &[i64]) -> Value {
         match self {
-            Who::All => json!({"@type":"storyPrivacySettingsEveryone","except_user_ids":[]}),
-            Who::Contacts => json!({"@type":"storyPrivacySettingsContacts","except_user_ids":[]}),
+            Who::All => json!({"@type":"storyPrivacySettingsEveryone","except_user_ids":people}),
+            Who::Contacts => {
+                json!({"@type":"storyPrivacySettingsContacts","except_user_ids":people})
+            }
             Who::Close => json!({"@type":"storyPrivacySettingsCloseFriends"}),
+            Who::Chosen => json!({"@type":"storyPrivacySettingsSelectedUsers","user_ids":people}),
         }
     }
 }
@@ -225,6 +234,14 @@ impl Model {
                 }
                 named(SET, &name, args)?
             }
+            Command::SellGift { id, stars }
+                if stars > 0 && self.own_gift(&id)?.price() == stars =>
+            {
+                json!({"@type":"sellGift","received_gift_id":id})
+            }
+            Command::DropGift { id } if self.own_gift(&id)?.drop => {
+                json!({"@type":"deleteGift","received_gift_id":id})
+            }
             Command::ChatPhoto { chat, image } if self.dialogs.rights(chat).info => {
                 let photo = match image {
                     Some(image) => {
@@ -242,14 +259,19 @@ impl Model {
                 hours,
                 keep,
                 who,
+                people,
             } if self.dialogs.rights(chat).story
+                // A story for nobody would be a mistake, and a stranger is one as well.
+                && !(people.is_empty() && matches!(who, Who::Chosen))
+                && people.len() <= 1000
+                && people.iter().all(|id| self.dialogs.users.contains_key(id))
                 && [6, 12, 24, 48].contains(&hours)
                 && short(&caption, 2048) =>
             {
                 let path = self.hold(picture(&image)?)?;
                 json!({"@type":"postStory","chat_id":chat,"content":{"@type":"inputStoryContentPhoto","photo":input(path),"added_sticker_file_ids":[]},
                     "caption":{"@type":"formattedText","text":caption.trim(),"entities":[]},
-                    "privacy_settings":who.rule(),
+                    "privacy_settings":who.rule(&people),
                     "album_ids":[],"active_period":hours * 3600,"is_posted_to_chat_page":keep,"protect_content":false})
             }
             _ => return None,
@@ -422,7 +444,7 @@ impl Model {
 #[test]
 fn only_listed_methods_are_called() {
     let mut m = Model::default();
-    assert!(m.read("getPremiumState", json!({})).is_some());
+    assert!(m.read("getPremiumFeatures", json!({})).is_some());
     for name in ["deleteAccount", "setPersonalChat", "getMe"] {
         assert!(m.read(name, json!({})).is_none());
     }
@@ -578,8 +600,34 @@ fn own_stories_and_public_shares() {
     let mut m = Model::default();
     m.dialogs.own(7);
     assert!(m.dialogs.rights(7).story && !m.dialogs.rights(8).story && !m.dialogs.rights(7).info);
-    let close = serde_json::to_value(Who::Close.rule()).unwrap();
-    assert_eq!(close["@type"], "storyPrivacySettingsCloseFriends");
+    assert_eq!(
+        Who::Close.rule(&[5])["@type"],
+        "storyPrivacySettingsCloseFriends"
+    );
+    assert_eq!(Who::Contacts.rule(&[5])["except_user_ids"], json!([5]));
+    let chosen = Who::Chosen.rule(&[5]);
+    assert_eq!(chosen["@type"], "storyPrivacySettingsSelectedUsers");
+    assert_eq!(chosen["user_ids"], json!([5]));
+    let post = |who: &str, people: Value| {
+        serde_json::from_value::<Command>(json!({"kind":"story","chat":7,"who":who,"people":people,
+            "image":"","caption":"","hours":24,"keep":false}))
+        .unwrap()
+    };
+    // Nobody is chosen, or somebody unknown.
+    assert!(m.manage(post("chosen", json!([]))).is_none());
+    assert!(m.manage(post("all", json!([404]))).is_none());
+    // The ring around the own picture: two stories, one of them was seen.
+    let mut ring = |chat: i64, read: i64, ids: &[i64]| {
+        let stories: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"story_id":id,"is_live":false}))
+            .collect();
+        m.dialogs.update(&json!({"@type":"updateChatActiveStories","active_stories":{"chat_id":chat,"max_read_story_id":read,"stories":stories}}))
+    };
+    assert!(ring(7, 3, &[3, 4]) && !ring(7, 3, &[3, 4]) && !ring(8, 0, &[1]));
+    assert_eq!(m.dialogs.live, [2, 1]);
+    m.dialogs.update(&json!({"@type":"updateChatActiveStories","active_stories":{"chat_id":7,"max_read_story_id":4,"stories":[]}}));
+    assert_eq!(m.dialogs.live, [0, 0]);
     m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":-1_000_000_000_050i64,"title":"Сосед","type":{"@type":"chatTypeSupergroup","supergroup_id":50,"is_channel":true},"positions":[]}}));
     let v = json!({"@type":"publicForwards","total_count":2,"next_offset":"more","forwards":[
         {"@type":"publicForwardMessage","message":{"id":31,"chat_id":-1_000_000_000_050i64,"date":5,"interaction_info":{"view_count":12}}},
@@ -640,7 +688,7 @@ fn the_page_is_understood() {
     ));
     let inspect = |v: Value| serde_json::from_value::<super::Inspect>(v).is_ok();
     assert!(inspect(
-        json!({"kind":"get","name":"getPremiumState","args":{}})
+        json!({"kind":"get","name":"getPremiumFeatures","args":{}})
     ));
     assert!(inspect(json!({"kind":"tools","chat":1})));
     assert!(inspect(json!({"kind":"names","ids":[1,-2]})));
@@ -652,7 +700,7 @@ fn the_page_is_understood() {
         json!({"kind":"forwards","chat":1,"id":2,"offset":""})
     ));
     assert!(command(
-        json!({"kind":"story","chat":1,"who":"close","image":"","caption":"","hours":24,"keep":false})
+        json!({"kind":"story","chat":1,"who":"chosen","people":[1],"image":"","caption":"","hours":24,"keep":false})
     ));
     assert!(command(
         json!({"kind":"act","chat":1,"id":2,"action":{"kind":"react","emoji":"","custom":"5","remove":false}})

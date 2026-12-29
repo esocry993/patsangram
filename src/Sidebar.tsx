@@ -10,17 +10,19 @@ import {
 import { Virtuoso } from "react-virtuoso"
 import { useAccounts } from "./roster"
 import { account, onLeave } from "./ipc"
-import { command, type Dialog, type View } from "./inbox"
+import { command, set, type Dialog, type View } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { more as moreOf, Tabs } from "./Folders"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Shape } from "./Shapes"
+import { known, profile } from "./Profile"
+import { openOwn, Ring } from "./Stories"
 import { Update } from "./Update"
 import { quietly } from "./native"
 import { plural, stamp } from "./when"
-import { change, clean, settings } from "./settings"
+import { change, clean, settings, useSettings } from "./settings"
 
 // Tiny pictures come with the messages, so they are at hand at once.
 const shots = new Map<string, string>()
@@ -69,6 +71,25 @@ const words = (chat: Dialog) =>
       : chat.preview,
   ) || "Нет сообщений"
 
+function DocumentName({ name }: { name: string }) {
+  // Keep a few characters before the extension when there is room.
+  const chars = Array.from(clean(name))
+  const dot = chars.lastIndexOf(".")
+  const suffix = dot > 0 ? chars.length - dot : 0
+  const cut = Math.max(
+    1,
+    chars.length -
+      Math.min(14, Math.max(suffix, Math.min(8, Math.floor(chars.length / 2)))),
+  )
+  return (
+    <span className="document-name" dir="ltr" title={name}>
+      <Icon name="file" size={16} />
+      <span dir="auto">{chars.slice(0, cut).join("")}</span>
+      <span>{chars.slice(cut).join("")}</span>
+    </span>
+  )
+}
+
 type Calls = {
   open: (id: number) => void
   menu: (id: number, at: Point) => void
@@ -78,17 +99,24 @@ type Calls = {
 // The height of a row in chat.css.
 const ROW = 72
 const HOLD = 380
+// The list with pictures only, the narrowest one with words and the widest one.
+const [SLIM, LEAST, MOST] = [80, 250, 520]
+const NONE: View["live"] = [0, 0]
+const fold = (width: number) =>
+  Math.max(0, Math.min(1, (LEAST - 20 - width) / (LEAST - 20 - SLIM - 30)))
 const REST = 120
 // Drawn again only when something in this very chat changes.
 const DialogRow = memo(function DialogRow({
   chat,
   selected,
   pinned,
+  slim,
   calls,
 }: {
   chat: Dialog
   selected: boolean
   pinned: boolean
+  slim: boolean
   calls: Calls
   // Changes at midnight, the times are written anew then.
   today: string
@@ -114,6 +142,7 @@ const DialogRow = memo(function DialogRow({
   return (
     <button
       className="dialog-row"
+      title={slim ? clean(chat.title) : undefined}
       data-held={held || undefined}
       aria-current={selected}
       onClick={() => {
@@ -193,10 +222,14 @@ const DialogRow = memo(function DialogRow({
           ) : (
             <span dir="auto">
               {chat.by && <i>{clean(chat.by)}</i>}
-              <span>
-                {chat.thumb > 0 && <Shot chat={chat} />}
-                {words(chat)}
-              </span>
+              {chat.document ? (
+                <DocumentName name={chat.document} />
+              ) : (
+                <span>
+                  {chat.thumb > 0 && <Shot chat={chat} />}
+                  {words(chat)}
+                </span>
+              )}
             </span>
           )}
           {!!chat.hearts && (
@@ -222,6 +255,28 @@ const DialogRow = memo(function DialogRow({
           ) : null}
         </span>
       </span>
+      {/* Seen only while there is no room for the words. */}
+      {(chat.unread > 0 || chat.marked || !!chat.hearts || !!chat.mentions) && (
+        <span
+          className={
+            "spot" +
+            (chat.muted && !chat.mentions && !chat.hearts ? " quiet" : "")
+          }
+          aria-hidden
+        >
+          {chat.mentions ? (
+            <Icon name="at" size={13} />
+          ) : chat.unread > 0 ? (
+            chat.unread > 999 ? (
+              "999+"
+            ) : (
+              chat.unread
+            )
+          ) : chat.hearts ? (
+            <Icon name="heart" size={12} />
+          ) : null}
+        </span>
+      )}
     </button>
   )
 })
@@ -229,7 +284,7 @@ const DialogRow = memo(function DialogRow({
 function ArchiveRow({ chats, open }: { chats: Dialog[]; open: () => void }) {
   const unread = chats.reduce((n, d) => n + d.unread, 0)
   return (
-    <button className="archive-head" onClick={open}>
+    <button className="archive-head" title="Архив чатов" onClick={open}>
       <Icon name="box" />
       <b>Архив чатов</b>
       {unread > 0 && <em>{unread > 999 ? "999+" : unread}</em>}
@@ -422,7 +477,55 @@ export function Sidebar({
   const today = new Date().toDateString()
   const side = useRef<HTMLElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(settings().side)
+  const { side: width, slim: folded } = useSettings()
+  // At this breakpoint the list occupies the entire window. Keep its desktop
+  // preference untouched so widening the window brings the avatars back.
+  const single = useMemo(() => matchMedia("(max-width: 720px)"), [])
+  const [alone, setAlone] = useState(single.matches)
+  useEffect(() => {
+    const resize = () => setAlone(single.matches)
+    single.addEventListener("change", resize)
+    resize()
+    return () => single.removeEventListener("change", resize)
+  }, [single])
+  const slim = folded && !alone
+  // While it is dragged the width follows the pointer past React, so nothing is late.
+  const lay = (to: number) => {
+    const { style } = side.current!
+    style.width = to + "px"
+    style.setProperty("--fold", String(fold(to)))
+  }
+  const settle = (to: { side?: number; slim: boolean }) => {
+    const own = side.current!
+    own.dataset.settling = ""
+    setTimeout(() => {
+      delete own.dataset.settling
+      own
+        .querySelector(".folders [aria-current]")
+        ?.scrollIntoView({ block: "nearest", inline: "center" })
+    }, 400)
+    if (to.slim) setQuery("")
+    lay(to.slim ? SLIM : (to.side ?? width))
+    change(to)
+  }
+  const seek = useRef<HTMLInputElement>(null)
+  const me = data?.me ?? 0
+  const mine = data?.live ?? NONE
+  const [own, setOwn] = useState(known(me))
+  // Telegram tells about stories only after their list was asked for.
+  useEffect(() => {
+    if (me)
+      void set("loadActiveStories", {
+        story_list: { "@type": "storyListMain" },
+      }).catch(() => {})
+  }, [me])
+  useEffect(() => {
+    if (me && mine[0])
+      void profile(me)
+        .then(setOwn)
+        .catch(() => {})
+  }, [me, mine[0]])
+  const pull = useRef<{ from: number; width: number; to: number }>(undefined)
   useEffect(() => {
     // Scrolling near the end brings the next chats by itself.
     if (folder) {
@@ -449,7 +552,16 @@ export function Sidebar({
     if (!put.length) stowed()
   }, [data?.dialogs.length])
   return (
-    <aside ref={side} style={{ width }}>
+    <aside
+      ref={side}
+      data-slim={slim || undefined}
+      style={
+        {
+          width: slim ? SLIM : width,
+          "--fold": slim ? 1 : 0,
+        } as React.CSSProperties
+      }
+    >
       <header>
         <button
           className="flat"
@@ -462,8 +574,9 @@ export function Sidebar({
             <i className="dot" aria-label="Новое в другом аккаунте" />
           )}
         </button>
-        <span className="seeker">
+        <span className="seeker" inert={slim}>
           <input
+            ref={seek}
             type="search"
             placeholder="Поиск"
             aria-label="Поиск по чатам"
@@ -476,10 +589,29 @@ export function Sidebar({
           />
           <Icon name="search" size={17} />
         </span>
+        {mine[0] > 0 && (
+          <button
+            className="flat own-live"
+            inert={slim}
+            aria-label="Моя история"
+            onClick={() => openOwn(me)}
+          >
+            <Ring live={mine} me={me}>
+              <Avatar
+                chat={{
+                  id: me,
+                  title: own?.title ?? "",
+                  avatar: own?.avatar ?? 0,
+                }}
+              />
+            </Ring>
+          </button>
+        )}
         <button
           className="flat"
           title="Новая история"
           aria-label="Новая история"
+          inert={slim}
           disabled={!data}
           onClick={story}
         >
@@ -547,6 +679,7 @@ export function Sidebar({
               chat={d}
               selected={data?.active === d.id}
               pinned={folder && !text ? pinned.has(d.id) : d.pinned}
+              slim={slim}
               calls={calls}
               today={today}
             />
@@ -574,19 +707,58 @@ export function Sidebar({
           )}
         </small>
       )}
+      <button
+        className="slim-seek"
+        title="Поиск"
+        aria-label="Развернуть список и искать"
+        inert={!slim}
+        onClick={() => {
+          settle({ slim: false })
+          requestAnimationFrame(() => seek.current?.focus())
+        }}
+      >
+        <Icon name="search" size={19} />
+      </button>
       <Update report={report} />
       <div
         className="grip"
         role="separator"
         aria-orientation="vertical"
         aria-label="Ширина списка чатов"
-        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-        onPointerMove={(e) => {
-          if (e.buttons !== 1) return
-          const left = side.current!.getBoundingClientRect().left
-          setWidth(Math.min(520, Math.max(250, Math.round(e.clientX - left))))
+        title={slim ? "Потяните, чтобы развернуть" : undefined}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          const own = side.current!
+          delete own.dataset.settling
+          pull.current = {
+            from: e.clientX,
+            width: own.offsetWidth,
+            to: own.offsetWidth,
+          }
         }}
-        onPointerUp={() => change({ side: width })}
+        onPointerMove={(e) => {
+          const p = pull.current
+          if (!p) return
+          p.to = Math.min(
+            MOST,
+            Math.max(SLIM, Math.round(p.width + e.clientX - p.from)),
+          )
+          lay(p.to)
+        }}
+        onLostPointerCapture={() => {
+          const p = pull.current
+          pull.current = undefined
+          if (!p || p.to === p.width) return
+          // It gives way at different places there and back, so it never trembles between.
+          const narrow = p.to < (slim ? SLIM + 45 : LEAST - 70)
+          settle(
+            narrow
+              ? { slim: true }
+              : { slim: false, side: Math.max(LEAST, p.to) },
+          )
+        }}
+        onDoubleClick={() => settle({ slim: !slim })}
       />
     </aside>
   )

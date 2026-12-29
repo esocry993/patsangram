@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { invoke } from "./ipc"
 import { Forward } from "./Actions"
 import { gallery, type Shot } from "./gallery"
-import type { Upload } from "./Composer"
+import { preview, stage } from "./paste"
 import { command, set, useInbox } from "./inbox"
 import { source, type Attachment } from "./Media"
 import { Menu } from "./Menu"
@@ -14,7 +14,7 @@ import { Icon } from "./icons"
 import { Ring } from "./player"
 import { change, settings } from "./settings"
 import { Thumb, type Page } from "./Shared"
-import { day, time } from "./when"
+import { day, plural, time } from "./when"
 
 // One of the photos that are looked through. The number of a message, or the place in a list.
 type Look = Shot & { id: number; deleted?: boolean }
@@ -24,7 +24,7 @@ const names: Record<string, string> = {
   video: "Видео",
   gif: "GIF",
 }
-export const HANDOVER = "rustgram.attached"
+export const HANDOVER = "potsangram.attached"
 
 // A separate window. It has all photos and videos of the chat, from the first to the last.
 export function Viewer({ first }: { first: string }) {
@@ -45,7 +45,9 @@ export function Viewer({ first }: { first: string }) {
   const [mode, setMode] = useState<"look" | "edit" | "forward">("look")
   const chat = album.chat
   const origin = place(album.shots, start)
-  const items = useMemo(() => {
+  // Own stories that were deleted here.
+  const [gone, setGone] = useState<string[]>([])
+  const every = useMemo(() => {
     const given = album.shots.map((s, i): Look => ({ ...s, id: s.id ?? i }))
     if (!chat) return given
     const all = new Map<number, Look>()
@@ -74,6 +76,11 @@ export function Viewer({ first }: { first: string }) {
     }
     return [...all.values()].sort((a, b) => a.id - b.id)
   }, [album, found, data?.messages, data?.active, chat, origin])
+  const items = useMemo(
+    () =>
+      gone.length ? every.filter((s) => !gone.includes(s.file.key)) : every,
+    [every, gone],
+  )
   const index = items.findIndex((s) => s.id === at)
   const last = useRef<Look>(undefined)
   if (items[index]) last.current = items[index]
@@ -190,6 +197,20 @@ export function Viewer({ first }: { first: string }) {
     setError("")
     setCame(by > 0 ? " from-right" : " from-left")
     setAt(next.id)
+  }
+  const erase = () => {
+    const { story, file } = shot!
+    const next = items[index + 1] ?? items[index - 1]
+    void set("deleteStory", {
+      story_poster_chat_id: story!.chat,
+      story_id: story!.id,
+    })
+      .then(() => {
+        if (!next) return close()
+        setAt(next.id)
+        setGone((old) => [...old, file.key])
+      })
+      .catch(() => setNote("Telegram не дал удалить историю"))
   }
   // A video that goes on in the corner of the screen, over all programs.
   const [small, setSmall] = useState(false)
@@ -339,13 +360,8 @@ export function Viewer({ first }: { first: string }) {
   // The photo goes to the open chat, where a caption is written and it is sent.
   async function hand(picture: Blob) {
     if (!target) return
-    const data = await base64(picture)
-    const file = await invoke<Upload>("paste_file", {
-      chat: target.id,
-      name: "photo.jpg",
-      data,
-    })
-    file.preview = "data:image/jpeg;base64," + data
+    const file = await stage(target.id, "photo.jpg", picture)
+    file.preview = await preview(picture, false)
     const channel = new BroadcastChannel(HANDOVER)
     channel.postMessage({ chat: target.id, file })
     channel.close()
@@ -362,6 +378,8 @@ export function Viewer({ first }: { first: string }) {
   return (
     <main
       ref={frame}
+      onDragStart={file?.locked ? (e) => e.preventDefault() : undefined}
+      onCopy={file?.locked ? (e) => e.preventDefault() : undefined}
       className={"viewer" + (leaving ? " leaving-view" : "")}
       data-full={(full && !small) || undefined}
       data-small={small || undefined}
@@ -388,7 +406,7 @@ export function Viewer({ first }: { first: string }) {
           setMenu({ x: e.clientX, y: e.clientY })
       }}
     >
-      {mode === "edit" ? (
+      {mode === "edit" && !file?.locked ? (
         <PhotoEditor
           src={src}
           ready={
@@ -482,6 +500,13 @@ export function Viewer({ first }: { first: string }) {
                       shot.title,
                       shot.date > 0 &&
                         day(shot.date).toLowerCase() + " в " + time(shot.date),
+                      !!shot.story?.views &&
+                        plural(
+                          shot.story.views,
+                          "просмотр",
+                          "просмотра",
+                          "просмотров",
+                        ),
                     ]
                       .filter(Boolean)
                       .join(" • ")}
@@ -568,6 +593,7 @@ export function Viewer({ first }: { first: string }) {
                 run: copy,
               },
             mine &&
+              !file?.locked &&
               !shot?.deleted && {
                 icon: "forward",
                 label: "Переслать",
@@ -580,10 +606,16 @@ export function Viewer({ first }: { first: string }) {
               run: save,
             },
             { icon: "close", label: "Закрыть", run: close },
+            shot?.story?.erase && {
+              icon: "trash",
+              label: "Удалить историю",
+              danger: true,
+              run: erase,
+            },
           ]}
         />
       )}
-      {mode === "forward" && (
+      {mode === "forward" && !file?.locked && (
         <Forward
           dialogs={data?.dialogs ?? []}
           close={() => setMode("look")}

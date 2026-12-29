@@ -5,10 +5,12 @@ import { Sheet } from "./Picker"
 
 export function Contact({
   user,
+  back,
   report,
   close,
 }: {
   user: number
+  back?: () => void
   report: (text: string) => void
   close: () => void
 }) {
@@ -45,7 +47,9 @@ export function Contact({
     <Sheet
       title={card?.contact ? "Изменить контакт" : "Новый контакт"}
       busy={busy}
-      close={close}
+      back={back}
+      dismiss={close}
+      close={back ?? close}
     >
       <form
         className="stack"

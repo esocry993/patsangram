@@ -19,6 +19,115 @@ pub struct Present {
     facts: Value,
     giver: Value,
     owner: Value,
+    pub own: Option<Own>,
+    converted: bool,
+    dropped: bool,
+}
+// What the receiver may do with a gift. The window shows it, and what it asks for is
+// compared with the same numbers.
+#[derive(Clone, Serialize)]
+pub struct Own {
+    pub id: String,
+    hidden: bool,
+    // So many stars Telegram gives for it, 0 if it cannot be changed for them.
+    pub sell: i64,
+    // The last moment for that, 0 if it is not known.
+    until: i64,
+    pub drop: bool,
+}
+impl Own {
+    // The time for it may have come to an end since it was shown.
+    pub fn price(&self) -> i64 {
+        let late = self.until > 0 && crate::archive::now() >= self.until;
+        if late {
+            0
+        } else {
+            self.sell
+        }
+    }
+}
+// What becomes of an own gift.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Fate {
+    Sold,
+    Dropped,
+    Shown(bool),
+}
+impl Fate {
+    pub fn of(q: &Value) -> Option<Self> {
+        Some(match kind(q) {
+            "sellGift" => Self::Sold,
+            "deleteGift" => Self::Dropped,
+            "toggleGiftIsSaved" => Self::Shown(q["is_saved"] == true),
+            _ => return None,
+        })
+    }
+}
+impl Model {
+    // Only what was shown can be sold or deleted, for the price that was shown, and once.
+    pub(super) fn own_gift(&self, id: &str) -> Option<&Own> {
+        let going = |(one, fate): &(String, Fate)| one == id && !matches!(fate, Fate::Shown(_));
+        if self.parting.values().any(going) || self.dialogs.spent.contains_key(id) {
+            return None;
+        }
+        let mut told = self.thread.rows.values().filter_map(|m| m.gift.as_ref());
+        self.owned
+            .get(id)
+            .or_else(|| told.find_map(|g| g.own.as_ref().filter(|o| o.id == id)))
+    }
+    // Telegram has done it: the list and the message in the open chat know that at once.
+    pub(super) fn settled(&mut self, id: &str, fate: Fate) {
+        if let Fate::Shown(shown) = fate {
+            if let Some(o) = self.owned.get_mut(id) {
+                o.hidden = !shown;
+            }
+        } else {
+            self.owned.remove(id);
+            self.dialogs.spent.insert(id.into(), fate == Fate::Sold);
+        }
+        for g in self
+            .thread
+            .rows
+            .values_mut()
+            .filter_map(|m| m.gift.as_mut())
+        {
+            let Some(o) = g.own.as_mut().filter(|o| o.id == id) else {
+                continue;
+            };
+            match fate {
+                Fate::Shown(shown) => o.hidden = !shown,
+                _ => {
+                    g.converted = fate == Fate::Sold;
+                    g.dropped = fate == Fate::Dropped;
+                    g.own = None;
+                }
+            }
+            self.dirty = true;
+        }
+    }
+}
+pub fn own(r: &Value, date: i64, dialogs: &Dialogs) -> Option<Own> {
+    let id = string(&r["received_gift_id"]);
+    let gone = ["was_refunded", "was_converted", "was_upgraded"]
+        .iter()
+        .any(|was| r[was] == true);
+    if id.is_empty() || gone || dialogs.spent.contains_key(id) {
+        return None;
+    }
+    let sell = num(&r["sell_star_count"]);
+    let until = match dialogs.sell_period {
+        period if period > 0 && sell > 0 => date + period,
+        _ => 0,
+    };
+    let mut own = Own {
+        id: id.into(),
+        hidden: r["is_saved"] != true,
+        sell,
+        until,
+        drop: r["can_be_deleted"] == true,
+    };
+    own.sell = own.price();
+    Some(own)
 }
 // Somebody who has a profile here. Without a name there is nobody to show.
 pub fn someone(sender: &Value, dialogs: &Dialogs) -> Value {
@@ -71,7 +180,7 @@ pub fn facts(g: &Value, unique: bool, dialogs: &Dialogs) -> Value {
             "date":first["date"],"text":first["text"]["text"]}))})
 }
 impl Present {
-    pub fn parse(c: &Value, out: bool, dialogs: &Dialogs) -> Option<Self> {
+    pub fn parse(c: &Value, out: bool, date: i64, dialogs: &Dialogs) -> Option<Self> {
         let g = &c["gift"];
         let kind = match kind(c) {
             "messageGift" => "gift",
@@ -88,6 +197,7 @@ impl Present {
                 dialogs.name(&json!({"user_id":num(&c[id])}))
             }
         };
+        let went = |sold| dialogs.spent.get(string(&c["received_gift_id"])).copied() == Some(sold);
         Some(Self {
             kind,
             title: if kind == "unique" {
@@ -118,6 +228,9 @@ impl Present {
             },
             giver: someone(&c["sender_id"], dialogs),
             owner: someone(&c["receiver_id"], dialogs),
+            own: own(c, date, dialogs),
+            converted: c["was_converted"] == true || went(true),
+            dropped: went(false),
             refunded: c["was_refunded"] == true || super::kind(c) == "messageRefundedUpgradedGift",
         })
     }
@@ -229,6 +342,22 @@ impl Model {
                     Step::Checkout(invoice, amount),
                 ))
             }
+            Inspect::Premium => Some(Query::Ask(
+                json!({"@type":"getPremiumState"}),
+                Step::Premium,
+            )),
+            // Only an invoice that Telegram itself has offered.
+            Inspect::Subscribe { name } => {
+                let price = *self.plans.get(&name)?;
+                if self.checkout.as_ref().is_some_and(|c| c.paying) {
+                    return None;
+                }
+                let invoice = json!({"@type":"inputInvoiceName","name":name});
+                Some(Query::Ask(
+                    json!({"@type":"getPaymentForm","input_invoice":invoice,"theme":null}),
+                    Step::Checkout(invoice, price),
+                ))
+            }
             Inspect::Pay {
                 form,
                 credentials,
@@ -321,6 +450,33 @@ impl Model {
                     .collect();
                 offers.into()
             }
+            Step::Premium => {
+                let options: Vec<_> = list(&v["payment_options"])
+                    .iter()
+                    .map(|o| {
+                        let p = &o["payment_option"];
+                        let link = &p["payment_link"];
+                        // Without a link the option is sold only by a store of applications.
+                        let (way, name) = match kind(link) {
+                            "internalLinkTypeInvoice" => ("invoice", string(&link["invoice_name"])),
+                            "internalLinkTypeBotStart"
+                                if string(&link["bot_username"]).eq_ignore_ascii_case("PremiumBot") =>
+                            {
+                                ("bot", string(&link["start_parameter"]))
+                            }
+                            _ => ("", ""),
+                        };
+                        if way == "invoice" && !name.is_empty() {
+                            self.plans.insert(name.into(), num(&p["amount"]));
+                        }
+                        json!({"months":p["month_count"],"currency":p["currency"],"amount":p["amount"],
+                            "discount":p["discount_percentage"],"now":o["is_current"]==true,"change":o["is_upgrade"]==true,
+                            "way":way,"name":name})
+                    })
+                    .collect();
+                let state = &v["state"];
+                json!({"text":string(&state["text"]),"entities":list(&state["entities"]),"options":options})
+            }
             Step::Checkout(invoice, price) => {
                 let t = &v["type"];
                 let bill = &t["invoice"];
@@ -328,6 +484,8 @@ impl Model {
                 if kind(t) != "paymentFormTypeRegular" || form.is_empty() {
                     return Some(Query::Ready(json!({"error":"rejected","code":kind(t)})));
                 }
+                // A subscription goes on by itself, the user has to agree to that.
+                let renews = string(&bill["recurring_payment_terms_of_service_url"]).to_owned();
                 // Telegram does not ask for these when it sells stars, and there is no form for them.
                 let extra = [
                     "need_name",
@@ -338,7 +496,7 @@ impl Model {
                 ]
                 .iter()
                 .any(|k| bill[*k] == true)
-                    || !string(&bill["recurring_payment_terms_of_service_url"]).is_empty();
+                    || !renews.is_empty() && kind(&invoice) != "inputInvoiceName";
                 if extra {
                     return Some(Query::Ready(
                         json!({"error":"rejected","code":"ORDER_INFO"}),
@@ -372,7 +530,7 @@ impl Model {
                         .map(|o|json!({"title":o["title"],"url":o["url"]})).collect::<Vec<_>>(),
                     "cards":list(&t["saved_credentials"]).iter().map(|c|json!({"id":c["id"],"title":c["title"]})).collect::<Vec<_>>(),
                     "save":t["can_save_credentials"]==true && t["need_password"]!=true,
-                    "terms":bill["terms_of_service_url"],"test":bill["is_test"]==true})
+                    "terms":bill["terms_of_service_url"],"renews":renews,"test":bill["is_test"]==true})
             }
             Step::Pay => {
                 // A form is good for one payment.
@@ -397,7 +555,13 @@ fn amount(v: &Value) -> f64 {
     num(&v["star_count"]) as f64 + num(&v["nanostar_count"]) as f64 / 1e9
 }
 impl Model {
+    pub(super) fn own_stars(&mut self, v: &Value) {
+        let stars = Some(num(&v["star_amount"]["star_count"]));
+        self.dirty |= self.stars != stars;
+        self.stars = stars;
+    }
     fn ledger(&mut self, v: &Value) -> Value {
+        self.own_stars(v);
         let rows: Vec<_> = list(&v["transactions"])
             .iter()
             .map(|t| {

@@ -90,9 +90,8 @@ impl Book {
         if book.slots.is_empty() {
             book.add();
         }
-        if !book.slots.contains(&book.active) {
-            book.active = book.slots[0];
-        }
+        // Whichever was seen last, the program starts with the one that stands first.
+        book.active = book.slots[0];
         book
     }
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
@@ -110,6 +109,19 @@ impl Book {
         self.next += 1;
         self.slots.push(slot);
         slot
+    }
+    // Only the same accounts in another order: the list may have changed under the pointer.
+    pub fn arrange(&mut self, order: Vec<u32>) -> bool {
+        let sorted = |list: &[u32]| {
+            let mut list = list.to_vec();
+            list.sort_unstable();
+            list
+        };
+        let same = sorted(&order) == sorted(&self.slots);
+        if same {
+            self.slots = order;
+        }
+        same
     }
     // The account is out of the list at once, what is left of it goes later.
     pub fn leave(&mut self, slot: u32) {
@@ -149,6 +161,9 @@ pub struct Row {
     pub photo: i64,
     pub step: Step,
     pub unread: i64,
+    // For the icons of the program, see icon.rs.
+    #[serde(skip)]
+    pub badge: u8,
 }
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct Roster {
@@ -174,8 +189,11 @@ pub type Answer = oneshot::Sender<Result<u32, &'static str>>;
 pub enum Order {
     Switch(u32, Answer),
     Add(Answer),
-    // An account that is not entered. An entered one is left with Action::Logout.
+    // An account that is not entered.
     Drop(u32, Answer),
+    // Logs out of any of them, whichever is shown.
+    Leave(u32, Answer),
+    Arrange(Vec<u32>, Answer),
 }
 
 pub struct Hub {
@@ -265,7 +283,7 @@ pub async fn roster(hub: tauri::State<'_, Hub>, after: Option<u64>) -> Result<Ro
     Ok(result)
 }
 // The photo window shows files of the account that is left.
-fn close_viewer(app: &tauri::AppHandle) {
+pub fn close_viewer(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("viewer") {
         let _ = w.close();
     }
@@ -293,6 +311,26 @@ pub async fn account_add(
 pub async fn account_drop(hub: tauri::State<'_, Hub>, slot: u32) -> Result<u32, &'static str> {
     hub.order(|tx| Order::Drop(slot, tx)).await
 }
+#[tauri::command]
+pub async fn account_leave(
+    app: tauri::AppHandle,
+    hub: tauri::State<'_, Hub>,
+    slot: u32,
+) -> Result<u32, &'static str> {
+    let shown = hub.roster.borrow().active;
+    let done = hub.order(|tx| Order::Leave(slot, tx)).await?;
+    if shown == slot {
+        close_viewer(&app);
+    }
+    Ok(done)
+}
+#[tauri::command]
+pub async fn account_arrange(
+    hub: tauri::State<'_, Hub>,
+    order: Vec<u32>,
+) -> Result<u32, &'static str> {
+    hub.order(|tx| Order::Arrange(order, tx)).await
+}
 
 #[test]
 fn the_list_of_accounts_survives() {
@@ -312,7 +350,16 @@ fn the_list_of_accounts_survives() {
         std::fs::write(folder(root, n).join("td/td.binlog"), b"x").unwrap();
     }
     book.save(root).unwrap();
+    // The one that stands first is shown, not the one that was seen last.
+    book.active = 0;
     assert_eq!(Book::load(root), book);
+    assert!(!book.arrange(vec![2, 0]) && !book.arrange(vec![2, 2, 0]));
+    assert!(!book.arrange(vec![2, 0, 1, 3]) && book.slots == [0, 1, 2]);
+    assert!(book.arrange(vec![2, 0, 1]));
+    book.save(root).unwrap();
+    let there = Book::load(root);
+    assert_eq!((there.slots, there.active), (vec![2, 0, 1], 2));
+    assert!(book.arrange(vec![0, 1, 2]));
 
     // One is left: it is not shown, its folder goes, its number is not given again.
     book.leave(1);

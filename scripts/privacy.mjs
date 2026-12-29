@@ -17,7 +17,7 @@ const git = (...args) =>
 
 // Where the program and TDLib keep what belongs to the user, and what opens an account.
 const names = [
-  /(^|\/)(dev\.rustgram\.desktop|EBWebView|WebKit|saved|td)\//i,
+  /(^|\/)(dev\.(rustgram|potsangram)\.desktop|EBWebView|WebKit|saved|td)\//i,
   /(^|\/)archive-\d+/i,
   /\.(sqlite|db)(3|-wal|-shm|-journal)?$/i,
   /\.(dpapi|binlog|pem|p8|p12|pfx|mobileprovision|keystore|dmp|log|env)$/i,
@@ -40,7 +40,7 @@ const texts = {
 }
 // Numbers that belong to nobody: placeholders, those kept for films (555-01) and test
 // numbers of the payment systems.
-const harmless = /\+7[ (]{0,2}(900|701)[ )]{0,2}000[ -]?00[ -]?00|\+49[ (]{0,2}151[ )]{0,2}000[ -]?00[ -]?00|\+1[ (]{0,2}(212|242)[ )]{0,2}555[ -]?01 ?\d\d/g
+const harmless = /\+7[ (]{0,2}(900|701)[ )]{0,2}000[ -]?00[ -]?00|\+49[ (]{0,2}(151|170)[ )]{0,2}000[ -]?00[ -]?00|\+1[ (]{0,2}(212|242)[ )]{0,2}555[ -]?01 ?\d\d/g
 
 const own = existsSync(join(root, "local/private-words.txt"))
   ? readFileSync(join(root, "local/private-words.txt"), "utf8").split(/\r?\n/)

@@ -3,7 +3,7 @@ import { Icon } from "./icons"
 import { picture } from "./native"
 import type { Point } from "./Picker"
 import {
-  loud,
+  Loud,
   Ring,
   seek,
   Seek,
@@ -13,7 +13,6 @@ import {
   usePlayer,
   type Sound,
 } from "./player"
-import { useSettings } from "./settings"
 import { useNear } from "./Stickers"
 import { length } from "./when"
 
@@ -65,7 +64,6 @@ export function Deck({
   children?: ReactNode
 }) {
   const now = usePlayer()
-  const { music } = useSettings()
   const at = list.findIndex((s) => s.id === now.id)
   const mine = at >= 0
   // Something else may be heard now: then this one waits for its first press.
@@ -76,9 +74,6 @@ export function Deck({
   const whole = (mine && now.duration) || shown?.duration || 0
   const share = mine && whole ? Math.min(1, now.time / whole) : 0
   const playing = mine && now.playing
-  // What the sound comes back to when it is turned on again.
-  const before = useRef(1)
-  if (music > 0) before.current = music
   const play = (s: Sound) => toggle(s, list)
   const go = (by: number) => {
     // As in every player: back is first of all the start of the same track.
@@ -143,28 +138,7 @@ export function Deck({
             >
               <Icon name="next" size={26} />
             </button>
-            <div className="deck-loud">
-              <button
-                className="flat"
-                aria-label={music ? "Выключить звук" : "Включить звук"}
-                onClick={() => loud(music ? 0 : before.current)}
-              >
-                <Icon name={music ? "volume" : "mute"} size={22} />
-              </button>
-              <div className="deck-level">
-                <input
-                  type="range"
-                  aria-label="Громкость"
-                  aria-orientation="vertical"
-                  min={0}
-                  max={1}
-                  step={0.02}
-                  value={music}
-                  style={{ "--at": music * 100 + "%" } as React.CSSProperties}
-                  onChange={(e) => loud(Number(e.target.value))}
-                />
-              </div>
-            </div>
+            <Loud size={22} />
           </div>
         </section>
       )}

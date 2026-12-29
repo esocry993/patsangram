@@ -161,6 +161,20 @@ fn profile_media_goes_through_the_shelf() {
         page["items"][2]["links"],
         json!([{"url":"https://ex.com","title":"Пример"}])
     );
+    // Bulk operations are tied to the source chat and a real shared photo.
+    assert!(
+        !inspect(&mut m, json!({"kind":"properties","chat":5,"id":1}))
+            .0
+            .is_empty()
+    );
+    let delete = |chat, id| json!({"kind":"many","chat":chat,"ids":[id],"action":{"kind":"delete","revoke":false}});
+    assert!(command(&mut m, delete(6, 1)).0.is_empty());
+    assert!(command(&mut m, delete(5, 2)).0.is_empty());
+    let (sent, _) = command(&mut m, delete(5, 1));
+    assert_eq!(sent[0]["chat_id"], 5);
+    assert!(m.thread.own.is_empty());
+    reply(&mut m, &sent[0], json!({"@type":"ok"}));
+    assert!(command(&mut m, delete(5, 1)).0.is_empty());
     // The file is served only after it has been loaded.
     assert!(m.snapshot(1).resource(&key).is_none());
     let (sent, mut done) = inspect(&mut m, json!({"kind":"fetch","key":key}));
@@ -381,6 +395,35 @@ fn packs_and_statuses() {
         (&list[0]["emoji"], &list[0]["premium"]),
         (&json!("77"), &json!(true))
     );
+}
+
+#[test]
+fn moods_for_the_search_of_emoji() {
+    let mut m = model();
+    let (sent, mut moods) = inspect(&mut m, json!({"kind":"moods"}));
+    assert_eq!(sent[0]["type"]["@type"], "emojiCategoryTypeDefault");
+    let icon = |id: i64| json!({"sticker":{"id":id},"format":{"@type":"stickerFormatTgs"},"full_type":{"custom_emoji_id":"5","needs_repainting":true}});
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"emojiCategories","categories":[
+            {"name":"Любовь","icon":icon(61),"source":{"@type":"emojiCategorySourceSearch","emojis":["❤","😍"]}},
+            {"name":"Premium","icon":icon(62),"source":{"@type":"emojiCategorySourcePremium"}}]}),
+    );
+    assert_eq!(
+        moods.try_recv().unwrap().unwrap(),
+        json!([{"name":"Любовь","file":61,"emojis":["❤","😍"]}])
+    );
+    // Its picture can be asked for like any other.
+    let (sent, _) = inspect(&mut m, json!({"kind":"preview","file":61}));
+    assert_eq!(sent[0]["file_id"], 61);
+    // A few emoji at once, but not a whole book.
+    let ask = |m: &mut Model, n: usize| {
+        let emoji = vec!["😍"; n].join(" ");
+        inspect(m, json!({"kind":"stickers","emoji":emoji,"custom":true})).0
+    };
+    assert_eq!(ask(&mut m, 8)[0]["@type"], "searchStickers");
+    assert!(ask(&mut m, 90).is_empty());
 }
 
 #[test]
@@ -636,4 +679,64 @@ fn the_photo_set_by_the_user_comes_first() {
         (&json!(true), &Value::Null)
     );
     assert!(list[0]["thumb"].is_string() && list[0]["thumb"] != list[0]["key"]);
+}
+#[test]
+fn the_balance_is_unknown_until_telegram_tells_it() {
+    let mut m = model();
+    let shown = |m: &Model| serde_json::to_value(m.snapshot(1)).unwrap()["stars"].clone();
+    // Nothing is known, and that is not zero.
+    assert_eq!(shown(&m), Value::Null);
+    let q = m.balance().unwrap();
+    assert_eq!(q["@type"], "getStarTransactions");
+    assert_eq!((num(&q["owner_id"]["user_id"]), num(&q["limit"])), (9, 1));
+    // One question at a time. After a refusal it can be asked again.
+    assert!(m.balance().is_none());
+    reply(&mut m, &q, json!({"@type":"error","code":500}));
+    assert!(shown(&m).is_null() && !m.counted());
+    let q = m.balance().unwrap();
+    m.dirty = false;
+    let page = |stars: i64| json!({"@type":"starTransactions","star_amount":{"star_count":stars},"transactions":[],"next_offset":""});
+    reply(&mut m, &q, page(63));
+    assert!(m.dirty && m.counted());
+    assert_eq!(shown(&m), 63);
+    // Back to this account: the old number stays until the new one is there.
+    let mut sent = vec![];
+    m.wake(|q| sent.push(q));
+    assert_eq!((sent.len(), shown(&m)), (1, json!(63)));
+    reply(&mut m, &sent[0], page(0));
+    assert_eq!(shown(&m), 0);
+    // Before the account is known there is nobody to ask about.
+    assert!(Model::default().balance().is_none());
+}
+#[test]
+fn the_quick_reaction_is_that_of_the_account() {
+    let mut m = model();
+    let shown = |m: &Model| serde_json::to_value(m.snapshot(1)).unwrap()["quick"].clone();
+    assert_eq!(shown(&m), Value::Null);
+    let told = |t: Value| json!({"@type":"updateDefaultReactionType","reaction_type":t});
+    let tree = json!({"@type":"reactionTypeCustomEmoji","custom_emoji_id":"5368324170671202286"});
+    event(&mut m, told(tree.clone()));
+    assert_eq!(
+        shown(&m),
+        json!({"emoji":"","custom":"5368324170671202286"})
+    );
+    event(
+        &mut m,
+        told(json!({"@type":"reactionTypeEmoji","emoji":"❤"})),
+    );
+    assert_eq!(shown(&m), json!({"emoji":"❤","custom":null}));
+    // A choice made here goes to Telegram, which tells it to all devices.
+    let (sent, _) = command(
+        &mut m,
+        json!({"kind":"quick","emoji":"","custom":"5368324170671202286"}),
+    );
+    assert_eq!(sent[0]["@type"], "setDefaultReactionType");
+    assert_eq!(sent[0]["reaction_type"], tree);
+    for wrong in [
+        json!({"kind":"quick","emoji":"","custom":null}),
+        json!({"kind":"quick","emoji":"","custom":"x"}),
+        json!({"kind":"quick","emoji":"🔥","custom":"5"}),
+    ] {
+        assert!(command(&mut m, wrong).0.is_empty());
+    }
 }

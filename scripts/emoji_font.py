@@ -46,7 +46,7 @@ for c in parts:
 fb.setupGlyf(glyphs)
 fb.setupHorizontalMetrics({g: (widths[g], getattr(glyphs[g], "xMin", 0) or 0) for g in order})
 fb.setupHorizontalHeader(ascent=950, descent=-250)
-fb.setupNameTable({"familyName": "Patsangram Emoji", "styleName": "Regular"})
+fb.setupNameTable({"familyName": "Potsangram Emoji", "styleName": "Regular"})
 fb.setupOS2(sTypoAscender=950, sTypoDescender=-250, usWinAscent=950, usWinDescent=250)
 fb.setupPost()
 font = fb.font

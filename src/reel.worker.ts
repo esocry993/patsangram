@@ -24,6 +24,8 @@ export type Order =
       once: boolean
       // Not more frames in a second than this.
       rate: number
+      // The one that is looked at: it is drawn before the others.
+      front: boolean
     }
   | { kind: "source"; clip: string; src: string }
   | { kind: "seen"; all: [number, boolean][] }
@@ -76,8 +78,10 @@ type Clip = {
   painter?: Painter
   film?: Film
   developing: boolean
-  // Too much for the memory: drawn again and again.
+  // Too much for the memory, or never shown a second time: nothing of it is kept, each
+  // picture is drawn when its time comes.
   loose: boolean
+  front: boolean
 }
 // For all clips of this worker, there are two of them.
 const LIMIT = 32 * 1024 * 1024
@@ -257,8 +261,12 @@ function first(c: Clip) {
     c.at = 0
   }
   for (const s of c.screens) if (!s.drawn) show(c, s)
-  if (!animated(c) || performance.now() - c.since < GLANCE) release(c)
+  // To take it apart a second time is dearer than to wait whether it stays in sight.
+  if (!animated(c)) release(c)
 }
+// Seen since a moment only, and nothing but its first picture is there.
+const flying = (c: Clip, now: number) =>
+  !c.front && c.frames.length === 1 && c.at === 0 && now - c.since < GLANCE
 
 // Videos. Each is decoded once from its beginning to its end, faster than it is played:
 // first the first pictures of all, then those that are seen.
@@ -459,7 +467,7 @@ function tick() {
   // Who waits longest goes first, so that all move when there is too much to draw.
   const moving = [...clips.values()]
     .filter((c) => c.at >= 0 && animated(c))
-    .sort((a, b) => a.due - b.due)
+    .sort((a, b) => Number(b.front) - Number(a.front) || a.due - b.due)
   for (const c of moving) {
     c.used = start
     if (c.due > start + 2) {
@@ -467,12 +475,24 @@ function tick() {
       continue
     }
     if (late()) return wake()
+    if (c.painter && flying(c, start)) {
+      // It has not begun yet, so nothing of it is late.
+      c.due = start
+      soon = Math.min(soon, c.since + GLANCE + 1)
+      continue
+    }
     // All with the same speed change together: one change of the screen for all of them.
     const beat = Math.floor((start + 2) / c.gap) * c.gap
-    const behind = Math.floor((beat - c.due) / c.gap)
+    // But no more than two at once: a short one would be over before it was seen.
+    const behind = Math.min(2, Math.floor((beat - c.due) / c.gap))
     let to = c.at + 1
-    // What is kept can be passed over, what is drawn now goes on without a gap.
-    if (behind > 0 && behind < 30 && to + behind < c.frames.length) to += behind
+    // What is kept or not worth keeping can be passed over: it stays on time with fewer
+    // pictures. What is drawn for the next rounds goes on without a gap.
+    if (behind > 0 && c.due) {
+      if (to + behind < c.frames.length) to += behind
+      else if (c.loose && c.painter && to < c.count)
+        to = Math.min(to + behind, c.count - 1)
+    }
     if (to >= c.count) {
       for (const s of c.screens)
         if (s.once && s.seen && !s.over) {
@@ -511,7 +531,7 @@ function tick() {
   )
   rest.sort((a, b) => b.used - a.used)
   for (const [i, c] of rest.entries()) {
-    if (c.loose || c.still || i >= UNSEEN) release(c)
+    if (c.loose || c.still || c.frames.length < 2 || i >= UNSEEN) release(c)
     while (c.painter && !late()) {
       if (c.frames.length === c.count) release(c)
       else ahead(c)
@@ -555,7 +575,8 @@ function open(o: Extract<Order, { kind: "open" }>) {
       screens: new Set(),
       asked: false,
       developing: false,
-      loose: false,
+      loose: o.once,
+      front: o.front,
     }
     clips.set(o.clip, c)
     if (clips.size > POSTERS)
@@ -615,7 +636,8 @@ host.onmessage = ({ data: o }) => {
     c.asked = false
     waiting.delete(c)
     fresh.delete(c)
-    if (!c.frames.length && !c.developing) drop(c)
+    // One that moves only once has its own name, nobody asks for it again.
+    if ((!c.frames.length || s.once) && !c.developing) drop(c)
   } else if (o.kind === "lift") {
     const [s, c] = screens.get(o.id) ?? []
     if (!s || !c || s.lifted === o.on) return

@@ -4,6 +4,7 @@ import {
   useState,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from "react"
 import { dropAccount, useAccounts } from "./roster"
 import {
@@ -19,11 +20,14 @@ import { Icon } from "./icons"
 import { account } from "./ipc"
 import { forget, Phone } from "./Phone"
 import { qr } from "./qr"
+import { isRenewed, Update } from "./Update"
 
 type Props = { view: View; submit: (action: Action) => Promise<void> }
 
 // The way into an account, one question at a time.
 export function Login({ view, submit }: Props) {
+  // Whoever enters for the first time has no news to read.
+  useEffect(() => void isRenewed(), [])
   const { list } = useAccounts()
   const { step, busy, network } = view
   const [stuck, setStuck] = useState("")
@@ -52,6 +56,8 @@ export function Login({ view, submit }: Props) {
           </p>
         </Question>
       </section>
+      {/* A version that cannot let anybody in has to be replaced from here. */}
+      <Update report={setStuck} />
       <footer>
         {network === "offline" ? (
           <span className="login-net">Нет сети. Ждём подключения.</span>
@@ -368,12 +374,26 @@ function Code({
     : sent(d)
   const send = (value: string) =>
     submit({ kind: mail ? "emailCode" : "code", value: value.trim() })
+  const cells = !words && d.length > 1 && d.length <= 10
+  // The digits that were wrong shake for a moment and go, new ones may be typed at once.
+  const [wrong, setWrong] = useState("")
   // A wrong code is typed again from the beginning.
   useEffect(() => {
     if (!error) return
+    setWrong(value)
     setValue("")
     input.current?.focus()
-  }, [error])
+    const timer = setTimeout(() => setWrong(""), 520)
+    return () => clearTimeout(timer)
+  }, [error, view.revision])
+  const type = (text: string) => {
+    const next = words ? text : text.replace(mail ? /\s/g : /\D/g, "")
+    setWrong("")
+    setValue(next)
+    // The last digit is enough, nothing has to be pressed.
+    if (!words && !busy && d.length > 1 && next.length === d.length)
+      void send(next)
+  }
   return (
     <Form
       title="Введите код"
@@ -383,34 +403,129 @@ function Code({
       after={children}
       more={more}
     >
-      <label className="login-field">
-        <input
-          ref={input}
-          className={words ? "" : "digits"}
-          aria-label="Код"
-          placeholder={words ? "Текст из SMS" : "•".repeat(d.length || 5)}
-          value={value}
-          onChange={(e) => {
-            const next = words
-              ? e.target.value
-              : e.target.value.replace(mail ? /\s/g : /\D/g, "")
-            setValue(next)
-            // The last digit is enough, nothing has to be pressed.
-            if (!words && !busy && d.length > 1 && next.length === d.length)
-              void send(next)
-          }}
-          inputMode={words || mail ? "text" : "numeric"}
-          maxLength={words ? 128 : d.length || 16}
-          autoComplete="one-time-code"
-          spellCheck={false}
-          required
-          autoFocus
+      {cells ? (
+        <Cells
+          input={input}
+          size={d.length}
+          text={value}
+          wrong={wrong}
+          busy={busy}
+          inputMode={mail ? "text" : "numeric"}
+          type={type}
         />
-      </label>
+      ) : (
+        <label className="login-field">
+          <input
+            ref={input}
+            className={words ? "" : "digits"}
+            aria-label="Код"
+            placeholder={words ? "Текст из SMS" : "Код"}
+            value={value}
+            onChange={(e) => type(e.target.value)}
+            inputMode={words || mail ? "text" : "numeric"}
+            maxLength={words ? 128 : 16}
+            autoComplete="one-time-code"
+            spellCheck={false}
+            required
+            autoFocus
+          />
+        </label>
+      )}
       {!mail && d.phone && !about.includes(grouped(d.phone)) && (
         <small className="login-to">{grouped(d.phone)}</small>
       )}
     </Form>
+  )
+}
+
+// A cell for every digit. Under them lies one real field, so a paste, the keyboard and the
+// hints of the system work as they do everywhere. The digit under the caret is always chosen:
+// what is typed next takes its place.
+function Cells({
+  input,
+  size,
+  text,
+  wrong,
+  busy,
+  inputMode,
+  type,
+}: {
+  input: RefObject<HTMLInputElement | null>
+  size: number
+  text: string
+  wrong: string
+  busy: boolean
+  inputMode: "text" | "numeric"
+  type: (text: string) => void
+}) {
+  // Nothing while the field is not in use.
+  const [at, setAt] = useState<number>()
+  const go = (to: number) => {
+    const own = input.current!
+    const from = Math.max(0, Math.min(to, own.value.length))
+    own.setSelectionRange(from, Math.min(from + 1, own.value.length))
+    setAt(Math.min(from, size - 1))
+  }
+  const look = () => {
+    const own = input.current
+    if (!own || document.activeElement !== own) return
+    const [from, to] = [own.selectionStart ?? 0, own.selectionEnd ?? 0]
+    if (from === to && from < own.value.length) return go(from)
+    setAt(Math.min(from, size - 1))
+  }
+  useEffect(look, [text])
+  return (
+    <label
+      className="login-cells"
+      data-wrong={!!wrong || undefined}
+      data-busy={busy || undefined}
+    >
+      <input
+        ref={input}
+        aria-label="Код"
+        value={text}
+        maxLength={size}
+        inputMode={inputMode}
+        autoComplete="one-time-code"
+        spellCheck={false}
+        required
+        autoFocus
+        onChange={(e) => type(e.target.value)}
+        // A code is often copied with spaces, and the length of the field would cut it.
+        onPaste={(e) => {
+          e.preventDefault()
+          const all = e.clipboardData.getData("text").replace(/[\s-]/g, "")
+          const own = e.currentTarget
+          const from = all.length >= size ? 0 : (own.selectionStart ?? 0)
+          type((text.slice(0, from) + all).slice(0, size))
+        }}
+        onSelect={look}
+        onFocus={look}
+        onBlur={() => setAt(undefined)}
+        onKeyDown={(e) => {
+          if (e.shiftKey || e.ctrlKey || e.altKey) return
+          const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+          if (!by) return
+          e.preventDefault()
+          go((e.currentTarget.selectionStart ?? 0) + by)
+        }}
+        onPointerDown={(e) => {
+          e.preventDefault()
+          const own = e.currentTarget
+          const box = own.getBoundingClientRect()
+          own.focus()
+          go(Math.floor(((e.clientX - box.left) / box.width) * size))
+        }}
+      />
+      {Array.from({ length: size }, (_, i) => {
+        const sign = (text || wrong)[i]
+        return (
+          <span key={i} aria-hidden data-on={at === i || undefined}>
+            {sign ? <b key={sign}>{sign}</b> : null}
+          </span>
+        )
+      })}
+    </label>
   )
 }
 

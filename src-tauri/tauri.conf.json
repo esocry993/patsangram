@@ -1,11 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Поцанграмм",
-  "version": "0.7.0",
-  "identifier": "dev.rustgram.desktop",
+  "productName": "Potsangram",
+  "version": "0.9.0",
+  "identifier": "dev.potsangram.desktop",
   "build": { "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
   "app": {
-    "windows": [{"label":"main","windowClassname":"RustgramMain","create":false,"dragDropEnabled":false,"decorations":false,"shadow":true,"title":"Поцанграмм","width":1080,"height":740,"minWidth":380,"minHeight":540,"backgroundColor":"#0e1621","theme":"Dark"}],
+    "windows": [{"label":"main","windowClassname":"PotsangramMain","create":false,"dragDropEnabled":false,"decorations":false,"shadow":true,"title":"Potsangram","width":1080,"height":740,"minWidth":380,"minHeight":540,"backgroundColor":"#0e1621","theme":"Dark"}],
     "security":{"csp":"default-src 'self'; img-src 'self' data: http://rgmedia.localhost rgmedia:; media-src blob: http://rgmedia.localhost rgmedia:; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"}
   },
   "bundle": { "active":false }

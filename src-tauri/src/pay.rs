@@ -201,13 +201,13 @@ enum Step {
     Back,
     Form(Value),
 }
-const RESULT: &str = "result.rustgram.invalid";
+const RESULT: &str = "result.potsangram.invalid";
 // The page reports to Telegram through this object. The window has no access to the
 // application, so the report leaves as an address that is never opened.
 const BRIDGE: &str = r#"(() => {
   const postEvent = (type, data) => {
     if (type === "payment_form_submit")
-      location.href = "https://result.rustgram.invalid/?d=" +
+      location.href = "https://result.potsangram.invalid/?d=" +
         encodeURIComponent(typeof data === "string" ? data : JSON.stringify(data))
   }
   Object.defineProperty(window, "TelegramWebviewProxy", { value: { postEvent } })
@@ -254,7 +254,9 @@ pub async fn pay_page(app: AppHandle, url: String) -> Result<Value, ()> {
     let (tx, rx) = oneshot::channel();
     let answer: Answer = std::sync::Arc::new(Mutex::new(Some(tx)));
     let (moved, closed) = (answer.clone(), answer);
+    let place = crate::desktop::profile(&app).map_err(|_| ())?;
     let window = WebviewWindowBuilder::new(&app, "pay", WebviewUrl::External(url.clone()))
+        .data_directory(place)
         .title(title(&url))
         .inner_size(480.0, 720.0)
         .min_inner_size(360.0, 480.0)
@@ -367,13 +369,13 @@ mod tests {
             "http://bank.example/",
             "file:///c:/windows/",
             "javascript:alert(1)",
-            "https://result.rustgram.invalid/?d=no",
+            "https://result.potsangram.invalid/?d=no",
         ] {
             assert_eq!(at(bad), Step::Refuse, "{bad}");
         }
         let data = encode(r#"{"title":"Visa *4242","credentials":{"type":"card","id":"я"}}"#);
         assert_eq!(
-            at(&format!("https://result.rustgram.invalid/?d={data}")),
+            at(&format!("https://result.potsangram.invalid/?d={data}")),
             Step::Form(json!({"title":"Visa *4242","credentials":r#"{"id":"я","type":"card"}"#}))
         );
     }

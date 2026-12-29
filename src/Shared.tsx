@@ -20,6 +20,7 @@ export type Item = {
   date: number
   out: boolean
   sender: string
+  locked?: boolean
   file: Attachment | null
   thumb: string | null
   text: string
@@ -31,6 +32,7 @@ export type Item = {
   albums?: number[]
   toggle?: boolean
   erase?: boolean
+  views?: number
 }
 export type Page = { items: Item[]; total: number; next: number }
 export const fetchFile = (key: string) => quietly({ kind: "fetch", key })
@@ -71,6 +73,7 @@ export function Shared({
   kind,
   title,
   page,
+  selection,
   note,
   jump,
   report,
@@ -80,6 +83,11 @@ export function Shared({
   kind: Kind | "stories"
   // The stories that everybody sees, all of them or one album.
   page?: { album: number; albums: Album[]; own: boolean }
+  selection?: {
+    picked: Item[]
+    select: (items: Item[]) => void
+    removed: Set<number>
+  }
   // Said above an archive of stories.
   note?: string
   title: string
@@ -121,8 +129,24 @@ export function Shared({
   }, [state, next])
   const grid = ["photos", "videos", "gifs", "stories"].includes(kind)
   const shown = items.filter((m) =>
-    kind === "links" ? m.links.length : m.file,
+    kind === "links" ? m.links.length : m.file && !selection?.removed.has(m.id),
   )
+  const anchor = useRef<number | undefined>(undefined)
+  const selected = new Set(selection?.picked.map((m) => m.id))
+  function choose(item: Item, range = false) {
+    if (!selection) return
+    const from = range ? shown.findIndex((m) => m.id === anchor.current) : -1
+    const to = shown.indexOf(item)
+    const ids = new Set(selected)
+    if (from >= 0) {
+      for (const m of shown.slice(Math.min(from, to), Math.max(from, to) + 1))
+        ids.add(m.id)
+    } else if (ids.has(item.id)) ids.delete(item.id)
+    else ids.add(item.id)
+    if (ids.size > 100) return report("Можно выбрать до 100 фотографий.")
+    anchor.current = item.id
+    selection.select(shown.filter((m) => ids.has(m.id)))
+  }
   function view(item: Item) {
     const shots = shown
       .filter((m) => m.file && m.file.kind !== "voice")
@@ -167,6 +191,10 @@ export function Shared({
         return false
       })
   const context = (item: Item) => ({
+    onDragStart:
+      item.locked || item.file?.locked
+        ? (e: React.DragEvent) => e.preventDefault()
+        : undefined,
     onContextMenu: (e: React.MouseEvent) => {
       e.preventDefault()
       setMenu({ at: { x: e.clientX, y: e.clientY }, item })
@@ -197,10 +225,17 @@ export function Shared({
                   <button
                     key={m.id}
                     aria-label={`${title}, ${day(m.date)}`}
-                    onClick={() => view(m)}
+                    role={selected.size ? "checkbox" : undefined}
+                    aria-checked={
+                      selected.size ? selected.has(m.id) : undefined
+                    }
+                    onClick={(e) =>
+                      selected.size ? choose(m, e.shiftKey) : view(m)
+                    }
                     {...context(m)}
                   >
                     <Thumb file={m.thumb ?? m.file!.key} mini={m.file!.mini} />
+                    {selected.size > 0 && <i className="tick" />}
                     {m.file!.duration > 0 && (
                       <span className="length">
                         {stories && <Icon name="play" size={12} />}
@@ -241,7 +276,8 @@ export function Shared({
                   <button
                     key={m.id}
                     className="line"
-                    onClick={() => void save(m.file!)}
+                    aria-disabled={m.file?.locked}
+                    onClick={() => !m.file?.locked && void save(m.file!)}
                     {...context(m)}
                   >
                     <span className="round-button">
@@ -339,6 +375,11 @@ export function Shared({
               label: "Показать в чате",
               run: () => jump(menu.item.id),
             },
+            !!selection && {
+              icon: "checkbox",
+              label: selected.has(menu.item.id) ? "Снять выбор" : "Выбрать",
+              run: () => choose(menu.item),
+            },
             kind === "stories" &&
               !!menu.item.toggle && {
                 icon: "eye",
@@ -408,14 +449,15 @@ export function Shared({
                     .then(() => copyImage(source(menu.item.file!.key)))
                     .catch(() => report("Не удалось скопировать.")),
               },
-            kind === "links" && {
-              icon: "copy",
-              label: "Копировать ссылку",
-              run: () =>
-                void navigator.clipboard
-                  .writeText(menu.item.links[0].url)
-                  .catch(() => {}),
-            },
+            kind === "links" &&
+              !menu.item.locked && {
+                icon: "copy",
+                label: "Копировать ссылку",
+                run: () =>
+                  void navigator.clipboard
+                    .writeText(menu.item.links[0].url)
+                    .catch(() => {}),
+              },
             !!menu.item.file &&
               !menu.item.file.locked && {
                 icon: "save",

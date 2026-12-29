@@ -3,7 +3,7 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
-Rustgram/
+Potsangram/
 release/
 
 # Инструменты и заметки, которые нужны только на своём компьютере
@@ -23,6 +23,7 @@ Claude outputs/
 # Личное: сессия Telegram, сохранённые сообщения, медиа, кэш, ключи и журналы.
 # Программа хранит их в профиле пользователя, а не здесь. Строки ниже на случай,
 # если кто-то скопирует их в эту папку. То же самое проверяет scripts/privacy.mjs.
+dev.potsangram.desktop/
 dev.rustgram.desktop/
 EBWebView/
 /td/
@@ -56,6 +57,7 @@ notifications.off
 *.ipa
 *.xcarchive
 *.zip
+*.7z
 !src-tauri/src/releases/sample.zip
 
 .DS_Store

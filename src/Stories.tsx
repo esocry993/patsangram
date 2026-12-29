@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { showGallery, type Shot } from "./gallery"
 import { command, explain, set } from "./inbox"
 import { quietly } from "./native"
@@ -19,11 +19,41 @@ export function showLive(chat: number, title: string, { items, read }: Live) {
       title,
       date: m.date,
       caption: m.caption,
-      story: { chat, id: m.id },
+      story: { chat, id: m.id, erase: m.erase, views: m.views },
     }))
   // It goes on after the last one that was seen.
   const next = shots.findIndex((s) => s.story!.id > read)
   return showGallery(shots, Math.max(0, next))
+}
+
+export const openOwn = (me: number) =>
+  void live(me)
+    .then((l) => showLive(me, "Вы", l))
+    .catch(() => {})
+// The ring that says of a story, around any picture of its author.
+export function Ring({
+  live: [all, seen],
+  me,
+  children,
+}: {
+  live: [number, number]
+  me: number
+  children: ReactNode
+}) {
+  if (!all) return children
+  return (
+    <span
+      className="live-ring"
+      data-seen={seen >= all || undefined}
+      title="Моя история"
+      onClick={(e) => {
+        e.stopPropagation()
+        openOwn(me)
+      }}
+    >
+      {children}
+    </span>
+  )
 }
 
 // The stories that a profile shows to everybody, with their albums.

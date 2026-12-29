@@ -105,6 +105,10 @@ impl Model {
                 json!({"@type":name,"sticker":{"@type":"inputFileId","id":file}})
             }
             Command::SaveGif { key, on } => self.keep_gif(&key, on)?,
+            Command::Quick { emoji, custom } => {
+                let kind = super::actions::reaction_type(&emoji, custom.as_deref())?;
+                json!({"@type":"setDefaultReactionType","reaction_type":kind})
+            }
             Command::Song { key, on } => {
                 let mut rows = self.thread.rows.values();
                 let a = rows
@@ -365,6 +369,10 @@ impl Model {
                 Step::Chats,
             ),
             Inspect::Contacts => ask(json!({"@type":"getContacts"}), Step::People),
+            Inspect::Moods => ask(
+                json!({"@type":"getEmojiCategories","type":{"@type":"emojiCategoryTypeDefault"}}),
+                Step::Moods,
+            ),
             Inspect::Packs { custom } => ask(
                 json!({"@type":"getInstalledStickerSets","sticker_type":sticker_type(custom)}),
                 Step::Packs,
@@ -452,7 +460,11 @@ impl Model {
                         let own = self.thread.rows.values().find_map(|m| {
                             let a = m.attachment.as_ref()?;
                             // Archived files are local only. Never download by a past session's id.
-                            let valid = if m.deleted != 0 { a.ready } else { m.eligible };
+                            let valid = if m.deleted != 0 {
+                                a.ready
+                            } else {
+                                m.access == Access::Free
+                            };
                             (valid
                                 && !a.locked
                                 && a.key == key
@@ -579,23 +591,28 @@ impl Model {
             })
             .collect()
     }
-    fn shared(&mut self, chat: i64, v: &Value) -> Value {
-        let open = self
-            .dialogs
-            .items
-            .get(&chat)
-            .is_some_and(|d| !d.protected && d.ttl == 0);
+    pub(super) fn shared(&mut self, chat: i64, v: &Value) -> Value {
+        // What is protected is shown only over its own open chat: that one hides the window
+        // from screenshots.
+        let open = self.thread.chat == chat;
         let items: Vec<_> = list(&v["messages"])
             .iter()
             .map(|m| {
                 let c = &m["content"];
-                let file = Attachment::parse(c)
-                    .filter(|_| open && eligible(m))
+                let access = self.access(chat, m);
+                let file = Attachment::shown(c, access)
+                    .filter(|_| open || access == Access::Free)
                     .map(|a| self.shelf.shared(chat, a));
+                if let Some(a) = file.as_ref().filter(|a| a.kind == "photo") {
+                    self.shelf.photo(chat, num(&m["id"]), a.key.clone());
+                }
                 // A grid needs only small pictures.
-                let thumb = file.as_ref().and_then(|_| small(c)).map(|a| self.shelf.shared(chat, a));
+                let thumb = file.as_ref().and_then(|_| small(c)).map(|mut a| {
+                    a.locked |= access == Access::Seen;
+                    self.shelf.shared(chat, a)
+                });
                 json!({"id":m["id"],"date":m["date"],"out":m["is_outgoing"],"sender":self.dialogs.name(&m["sender_id"]),
-                    "file":file,"thumb":thumb.map(|t|t.key),"text":body(c),"caption":caption(c),"links":links(c)})
+                    "locked":access != Access::Free,"file":file,"thumb":thumb.map(|t|t.key),"text":body(c),"caption":caption(c),"links":links(c)})
             })
             .collect();
         json!({"items":items,"total":v["total_count"],"next":v["next_from_message_id"]})
@@ -617,6 +634,17 @@ impl Model {
                 "tint":s["full_type"]["needs_repainting"]==true}),
         );
         Some(json!({"file":file,"emoji":s["emoji"],"custom":custom}))
+    }
+    fn moods(&mut self, v: &Value) -> Vec<Value> {
+        list(&v["categories"])
+            .iter()
+            .filter_map(|c| {
+                // One of them only tells about Premium and has no emoji.
+                let emojis = list(&c["source"]["emojis"]);
+                let file = self.sticker(&c["icon"])?["file"].clone();
+                (!emojis.is_empty()).then(|| json!({"name":c["name"],"file":file,"emojis":emojis}))
+            })
+            .collect()
     }
     fn packs(&mut self, v: &Value) -> Vec<Value> {
         list(&v["sets"])
@@ -678,9 +706,11 @@ impl Model {
                 let g = &r["gift"]["gift"];
                 let unique = kind(&r["gift"]) == "sentGiftUpgraded";
                 let art = if unique { &g["model"]["sticker"] } else { &g["sticker"] };
-                let id = &r["received_gift_id"];
-                let mine = mine && !string(id).is_empty() && r["was_refunded"] != true;
-                Some(json!({"id":mine.then_some(id),"hidden":mine && r["is_saved"] != true,"pinned":r["is_pinned"] == true,
+                let own = stars::own(r, num(&r["date"]), &self.dialogs).filter(|_| mine);
+                if let Some(o) = &own {
+                    self.owned.insert(o.id.clone(), o.clone());
+                }
+                Some(json!({"own":own,"pinned":r["is_pinned"] == true,
                     "sticker":self.sticker(art)?,"date":r["date"],"from":stars::someone(&r["sender_id"],&self.dialogs),"private":r["is_private"],"refunded":r["was_refunded"],
                     "facts":stars::facts(g,unique,&self.dialogs),
                     "text":r["text"]["text"],"stars":g["star_count"],"title":if unique {json!(format!("{} #{}",string(&g["title"]),num(&g["number"])))}else{Value::Null},
@@ -740,6 +770,7 @@ impl Model {
                 people.sort_by_key(|p| string(&p["title"]).to_lowercase());
                 ready(people.into())
             }
+            Step::Moods => ready(self.moods(v).into()),
             Step::Packs => ready(self.packs(v).into()),
             // Without the full part only the sets of stickers stay unknown.
             Step::Style(chat) => ready(self.dialogs.style(chat, v)?),

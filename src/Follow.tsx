@@ -83,6 +83,8 @@ export function Follow({
     const pressed = (e: MouseEvent) => {
       const a = (e.target as Element).closest?.<HTMLAnchorElement>("a[href]")
       if (!a || a.hasAttribute("download") || !own.test(a.href)) return
+      // The page has its own way to this chat.
+      if (e.defaultPrevented) return
       e.preventDefault()
       void now.current.follow(a.href)
     }

@@ -28,7 +28,7 @@ pub fn send(ask: &Ask, part: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
     let length = u32::try_from(ask.body.len()).ok()?;
     unsafe {
         let session = open(WinHttpOpen(
-            wide("Patsangram").as_ptr(),
+            wide("Potsangram").as_ptr(),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             null(),
             null(),

@@ -60,8 +60,8 @@ const saved = {
   await shot("light")
   // Glass over a photo, with a bot that offers its answers.
   await p.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem("rustgram.settings"))
-    localStorage.setItem("rustgram.settings", JSON.stringify({ ...s, theme: "telegram", glass: true, wallpaper: "own:1", pattern: false, dim: 0 }))
+    const s = JSON.parse(localStorage.getItem("potsangram.settings"))
+    localStorage.setItem("potsangram.settings", JSON.stringify({ ...s, theme: "telegram", glass: true, wallpaper: "own:1", pattern: false, dim: 0 }))
   })
   await p.reload()
   await p.locator('[data-mid="8"]').waitFor()

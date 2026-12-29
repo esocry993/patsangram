@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -11,9 +12,9 @@ import { onLeave } from "./ipc"
 import { Icon } from "./icons"
 import { command } from "./inbox"
 import { picture, quietly } from "./native"
-import { change, settings } from "./settings"
+import { change, settings, useSettings } from "./settings"
 import { length, size } from "./when"
-import { bars } from "./wave"
+import { outline } from "./wave"
 
 // One sound that can be played, wherever it is shown.
 export type Sound = {
@@ -69,6 +70,9 @@ const here = new Set<string>()
 export const isHere = (s: Sound) => s.ready || here.has(s.key)
 const listeners = new Set<() => void>()
 let audio: HTMLAudioElement | undefined
+// A voice keeps playing under the preview. Even if the sound ends, the
+// player and the captured pointer stay alive until release or cancellation.
+let preview: { line: HTMLDivElement; pointer: number } | undefined
 let turn = 0
 let fetching = false
 function set(patch: Partial<Playing>) {
@@ -76,6 +80,7 @@ function set(patch: Partial<Playing>) {
   listeners.forEach((f) => f())
 }
 function release() {
+  preview = undefined
   if (!audio) return
   fetching = false
   audio.ontimeupdate = audio.ondurationchange = audio.onplaying = null
@@ -86,6 +91,7 @@ function release() {
   audio = undefined
 }
 function failed() {
+  preview = undefined
   if (track.sound) here.delete(track.sound.key)
   set({ playing: false, failed: true })
 }
@@ -98,14 +104,19 @@ function element() {
   // Events already queued for the old source must never reach the next track.
   release()
   audio = new Audio()
-  audio.ontimeupdate = () => set({ time: audio!.currentTime })
+  audio.ontimeupdate = () => {
+    if (!preview) set({ time: audio!.currentTime })
+  }
   audio.ondurationchange = () => {
     if (Number.isFinite(audio!.duration)) set({ duration: audio!.duration })
   }
   audio.onplaying = () => set({ playing: true })
-  audio.onpause = () => set({ playing: false })
+  audio.onpause = () => {
+    if (!preview && audio!.paused) set({ playing: false })
+  }
   audio.onerror = failed
   audio.onended = () => {
+    if (preview || !audio!.ended) return
     if (!track.sound?.kind) set({ playing: false, time: 0 })
     // Music goes on with the next track, a voice was all there was to hear.
     else if (track.sound.kind !== "music" || !step(1)) stop()
@@ -116,6 +127,7 @@ function element() {
 const AROUND = 40
 export function toggle(sound: Sound, queue: Sound[] = [sound]) {
   if (audio && track.id === sound.id && !track.failed) {
+    if (preview) return
     if (track.busy) return stop()
     if (audio.paused) play(audio)
     else audio.pause()
@@ -211,6 +223,18 @@ const listen = (f: () => void) => {
 export const useTrack = (id: string) =>
   useSyncExternalStore(listen, () => (track.id === id ? track : idle))
 export const usePlayer = () => useSyncExternalStore(listen, () => track)
+function finishPreview(share?: number) {
+  preview = undefined
+  if (!audio) return
+  if (share === undefined) {
+    if (audio.ended) return stop()
+    set({ time: audio.currentTime })
+  } else if (share === 1) stop()
+  else {
+    seek(share)
+    if (audio.paused) play(audio)
+  }
+}
 // Moves through the sound that is playing now.
 export function Seek({
   id,
@@ -227,10 +251,30 @@ export function Seek({
   const mine = now.id === id
   const line = useRef<HTMLDivElement>(null)
   const whole = (mine && now.duration) || duration
-  function scrub(e: PointerEvent) {
-    if (!mine) return
+  const voice = now.sound?.kind === "voice"
+  const dragged = useRef(false)
+  useEffect(() => {
+    if (!voice) return
+    const node = line.current
+    const cancel = () => {
+      if (preview?.line === node) finishPreview()
+    }
+    window.addEventListener("blur", cancel)
+    return () => {
+      window.removeEventListener("blur", cancel)
+      cancel()
+    }
+  }, [id, voice])
+  function share(e: PointerEvent) {
     const box = line.current!.getBoundingClientRect()
-    seek(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)))
+    return Math.min(1, Math.max(0, (e.clientX - box.left) / box.width))
+  }
+  function held(e: PointerEvent) {
+    return preview?.line === e.currentTarget && preview.pointer === e.pointerId
+  }
+  function scrub(e: PointerEvent) {
+    if (held(e)) set({ time: share(e) * whole })
+    else if (mine && !preview && !dragged.current) seek(share(e))
   }
   return (
     <div
@@ -241,21 +285,78 @@ export function Seek({
       aria-valuenow={mine && whole ? Math.round((now.time / whole) * 100) : 0}
       tabIndex={mine ? 0 : -1}
       onPointerDown={(e) => {
-        if (e.button || !mine) return
+        if (e.button || !e.isPrimary || preview) return
+        dragged.current = false
+        if (!mine || !whole || now.busy || now.failed) return
+        if (voice && !now.playing && className === "wave") return
+        e.preventDefault()
         e.currentTarget.setPointerCapture(e.pointerId)
+        if (voice && now.playing) {
+          preview = { line: e.currentTarget, pointer: e.pointerId }
+          dragged.current = true
+        }
         scrub(e)
       }}
       onPointerMove={(e) => {
-        if (e.buttons === 1) scrub(e)
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) scrub(e)
+      }}
+      onPointerUp={(e) => {
+        if (held(e)) finishPreview(share(e))
+      }}
+      onPointerCancel={(e) => {
+        if (held(e)) finishPreview()
+      }}
+      onLostPointerCapture={(e) => {
+        if (held(e)) finishPreview()
+      }}
+      onClick={(e) => {
+        if (dragged.current) e.stopPropagation()
       }}
       onKeyDown={(e) => {
         const step = e.key === "ArrowRight" ? 5 : e.key === "ArrowLeft" ? -5 : 0
-        if (step && whole)
+        if (mine && step && whole && !preview) {
+          e.preventDefault()
           seek(Math.min(1, Math.max(0, (now.time + step) / whole)))
+        }
       }}
     >
       {children}
     </div>
+  )
+}
+
+// The shape of a voice. What was heard runs over it evenly, though the time is told only
+// a few times in a second.
+export function Wave({
+  sound: { id, duration },
+  raw,
+  count,
+  high,
+}: {
+  sound: Pick<Sound, "id" | "duration">
+  raw: string
+  count: number
+  high: number
+}) {
+  const now = useTrack(id)
+  const whole = now.duration || duration
+  const share = now.id === id && whole ? Math.min(1, now.time / whole) : 0
+  const { width, mask } = useMemo(
+    () => outline(raw, count, high),
+    [raw, count, high],
+  )
+  return (
+    <Seek id={id} duration={duration} className="wave">
+      <i
+        data-live={(now.playing && !preview) || undefined}
+        style={{
+          width,
+          height: high,
+          maskImage: mask,
+          backgroundSize: `${share * 100}% 100%`,
+        }}
+      />
+    </Seek>
   )
 }
 
@@ -277,17 +378,44 @@ export function Voice({
   stop: cancel,
   played,
   heard = true,
-}: Playable & { waveform?: string; heard?: boolean }) {
+  failed = false,
+}: Playable & { waveform?: string; heard?: boolean; failed?: boolean }) {
   const { id, duration } = sound
   const now = useTrack(id)
   const mine = now.id === id
   const busy = loading ?? (mine && now.busy ? 30 : undefined)
   const whole = (mine && now.duration) || duration
-  const share = mine && whole ? Math.min(1, now.time / whole) : 0
-  const count = Math.round(Math.min(56, Math.max(26, 22 + duration * 1.2)))
-  const shape = bars(waveform ?? "", count)
+  const count = Math.round(Math.min(52, Math.max(38, 35 + duration * 0.5)))
+  const pending = useRef<number | undefined>(undefined)
+  // Continue after the chat's download unless another track took over.
+  const listen = () => {
+    if (start && !mine) {
+      pending.current = turn
+      start()
+      return
+    }
+    if (!mine) played?.()
+    toggle(sound)
+  }
+  useEffect(() => {
+    if (pending.current === undefined) return
+    if (failed || mine || pending.current !== turn) pending.current = undefined
+    else if (sound.ready) {
+      pending.current = undefined
+      listen()
+    }
+  }, [sound.ready, failed, mine])
   return (
-    <div className="voice" data-heard={heard || undefined}>
+    <div
+      className="voice"
+      data-heard={heard || undefined}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        if ((e.target as Element).closest("button") || now.playing) return
+        if (loading !== undefined) pending.current = turn
+        else if (!now.busy) listen()
+      }}
+    >
       <button
         className="round-button"
         aria-label={
@@ -298,54 +426,36 @@ export function Voice({
               : "Слушать"
         }
         onClick={() => {
+          pending.current = undefined
           if (mine && now.busy) return stop()
           if (busy !== undefined) return cancel?.()
-          if (start && !mine) return start()
-          if (!mine) played?.()
-          toggle(sound)
+          listen()
         }}
       >
         {busy !== undefined ? (
           <Ring value={busy} />
         ) : (
           <Icon
+            key={now.playing ? "pause" : "play"}
             name={
               start && !mine ? "down" : mine && now.playing ? "pause" : "play"
             }
-            size={24}
+            size={22}
           />
         )}
       </button>
       <div className="voice-body">
-        <Seek id={id} duration={duration} className="wave">
-          {shape.map((h, i) => {
-            // The bar that sounds now is filled only up to its place.
-            const part = share * shape.length - i
-            const now = part > 0 && part < 1
-            return (
-              <i
-                key={i}
-                className={part >= 1 ? "past" : now ? "now" : undefined}
-                style={{
-                  height: 3 + h * 21,
-                  backgroundSize: now ? part * 100 + "%" : undefined,
-                }}
-              />
-            )
-          })}
-        </Seek>
+        <Wave sound={sound} raw={waveform ?? ""} count={count} high={24} />
         <small>
           {mine && now.failed
             ? "Ошибка файла"
-            : length(mine && now.time ? now.time : whole)}
-          {!heard && <i className="unheard" title="Ещё не прослушано" />}
+            : length(mine && (now.time || now.playing) ? now.time : whole)}
+          <i
+            className="unheard"
+            title={heard ? undefined : "Ещё не прослушано"}
+          />
         </small>
       </div>
-      {mine && !now.failed && (
-        <button className="speed" title="Скорость" onClick={speed}>
-          {now.rate}×
-        </button>
-      )}
     </div>
   )
 }
@@ -494,6 +604,50 @@ export function Track({
 }
 
 // How much has come. The cross inside stops it.
+// The level of the music stands over its button, or under it when there is no room above.
+export function Loud({ size, below }: { size: number; below?: boolean }) {
+  const { music } = useSettings()
+  // What the sound comes back to when it is turned on again.
+  const before = useRef(1)
+  if (music > 0) before.current = music
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // React listens to the wheel passively, and the list under it would scroll.
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const to = settings().music + (e.deltaY < 0 ? 0.05 : -0.05)
+      loud(Math.round(Math.min(1, Math.max(0, to)) * 100) / 100)
+    }
+    const box = ref.current!
+    box.addEventListener("wheel", wheel, { passive: false })
+    return () => box.removeEventListener("wheel", wheel)
+  }, [])
+  return (
+    <div className="deck-loud" data-below={below || undefined} ref={ref}>
+      <button
+        className="flat"
+        aria-label={music ? "Выключить звук" : "Включить звук"}
+        onClick={() => loud(music ? 0 : before.current)}
+      >
+        <Icon name={music ? "volume" : "mute"} size={size} />
+      </button>
+      <div className="deck-level">
+        <input
+          type="range"
+          aria-label="Громкость"
+          aria-orientation="vertical"
+          aria-valuetext={Math.round(music * 100) + "%"}
+          min={0}
+          max={1}
+          step={0.01}
+          value={music}
+          style={{ "--at": music * 100 + "%" } as React.CSSProperties}
+          onChange={(e) => loud(Number(e.target.value))}
+        />
+      </div>
+    </div>
+  )
+}
 export function Ring({ value, size = 30 }: { value: number; size?: number }) {
   const around = 2 * Math.PI * 10
   return (

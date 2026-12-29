@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useRef,
   type ReactNode,
@@ -16,23 +18,47 @@ function place({ x, y }: Point) {
   // A menu never lies over the bar of the window.
   const bar = document.querySelector<HTMLElement>(".frame")?.offsetHeight ?? 0
   // For what grows wider later, see the reactions.
-  const edge = { "--left": left + "px" }
-  return y > window.innerHeight / 2
+  const up = y > window.innerHeight / 2
+  const room = up ? y - 8 - bar : window.innerHeight - y - 8
+  const edge = { "--left": left + "px", "--room": room + "px" }
+  return up
     ? {
         ...edge,
         left,
         top: "auto",
         bottom: window.innerHeight - y,
-        maxHeight: y - 8 - bar,
+        maxHeight: room,
       }
     : {
         ...edge,
         left,
         top: y,
         bottom: "auto",
-        maxHeight: window.innerHeight - y - 8,
+        maxHeight: room,
       }
 }
+// A double click belongs to the layer where it began: its second half must not press what
+// has just come, or has just been uncovered, under the pointer.
+let turned = -Infinity
+// A press outside closes only the open list of a choice, not the window under it.
+const choosing = () => {
+  try {
+    return document.querySelector("select:open")
+  } catch {
+    return null
+  }
+}
+const follows = (e: { detail: number }) =>
+  e.detail > 1 && performance.now() - turned < 500
+window.addEventListener(
+  "click",
+  (e) => {
+    if (!follows(e)) return
+    e.stopPropagation()
+    e.preventDefault()
+  },
+  true,
+)
 // With a point the sheet is a context menu, otherwise a centered dialog.
 // A press on the shade: it belongs to the dialog, but lies outside of its window.
 export function beside(e: React.MouseEvent) {
@@ -45,18 +71,25 @@ export function beside(e: React.MouseEvent) {
     e.clientY > box.bottom
   )
 }
+// Sheets are portals. Keep earlier screens mounted with their lists and scroll positions.
+export const Behind = createContext(false)
 export function Sheet({
   title,
   close,
+  dismiss,
+  back,
   busy,
   at,
   kind = "",
   body,
   cover,
+  tools,
   children,
 }: {
   title: string
   close: () => void
+  dismiss?: () => void
+  back?: () => void
   busy: boolean
   at?: Point
   kind?: string
@@ -64,12 +97,29 @@ export function Sheet({
   body?: RefObject<HTMLDivElement | null>
   // The content reaches under the title, which appears only when it is scrolled.
   cover?: { edge?: string; ink?: string }
+  // Beside the cross.
+  tools?: ReactNode
   children: ReactNode
 }) {
+  const behind = useContext(Behind)
   const ref = useRef<HTMLDialogElement>(null)
   useFarewell(ref)
   useEffect(() => {
+    const before = document.activeElement
+    turned = performance.now()
     ref.current?.showModal()
+    return () => {
+      turned = performance.now()
+      // The keyboard goes on from where the window was opened.
+      requestAnimationFrame(() => {
+        if (
+          document.activeElement === document.body &&
+          before instanceof HTMLElement &&
+          before.isConnected
+        )
+          before.focus({ preventScroll: true })
+      })
+    }
   }, [])
   // Another page in the same window begins with its own title.
   useLayoutEffect(() => {
@@ -91,6 +141,7 @@ export function Sheet({
   return createPortal(
     <dialog
       ref={ref}
+      data-behind={behind || undefined}
       className={
         "sheet " +
         (at
@@ -113,6 +164,8 @@ export function Sheet({
         if (
           (at || kind.includes("light")) &&
           !busy &&
+          !e.currentTarget.contains(choosing()) &&
+          !follows(e) &&
           e.target === e.currentTarget
         )
           close()
@@ -129,17 +182,25 @@ export function Sheet({
       onClose={(e) => {
         // A repeated Escape closes the dialog without a cancel event.
         if (e.target !== e.currentTarget) return
-        if (busy) e.currentTarget.showModal()
-        else close()
+        if (busy) return e.currentTarget.showModal()
+        close()
+        // It may have been only a step back inside of the window.
+        requestAnimationFrame(() => {
+          const box = ref.current
+          if (!box || box.open) return
+          box.dataset.again = ""
+          box.showModal()
+        })
       }}
     >
       {!at && (
         <header>
           <strong>{title}</strong>
+          {tools}
           <button
             className="flat"
             disabled={busy}
-            onClick={close}
+            onClick={dismiss ?? close}
             aria-label="Закрыть"
           >
             <Icon name="close" size={20} />
@@ -153,7 +214,19 @@ export function Sheet({
           if (cover && e.target === e.currentTarget) settle(e.currentTarget)
         }}
       >
-        <fieldset disabled={busy}>{children}</fieldset>
+        <fieldset disabled={busy}>
+          {back && (
+            <button
+              type="button"
+              className="flat step-back"
+              aria-label="Назад"
+              onClick={back}
+            >
+              <Icon name="back" />
+            </button>
+          )}
+          {children}
+        </fieldset>
       </div>
     </dialog>,
     document.body,

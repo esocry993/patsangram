@@ -88,7 +88,7 @@ fn a_new_label_is_not_an_edited_message() {
             SqliteConnectOptions::new()
                 .in_memory(true)
                 .foreign_keys(true),
-            std::env::temp_dir().join("rustgram-none"),
+            std::env::temp_dir().join("potsangram-none"),
         )
         .await
         .unwrap();
@@ -143,7 +143,7 @@ fn encrypted_versions_and_cleanup() {
             SqliteConnectOptions::new()
                 .in_memory(true)
                 .foreign_keys(true),
-            std::env::temp_dir().join("rustgram-none"),
+            std::env::temp_dir().join("potsangram-none"),
         )
         .await
         .unwrap();
@@ -240,7 +240,7 @@ fn encrypted_versions_and_cleanup() {
 
 #[test]
 fn worker_reopens_and_ignores_cache_eviction() {
-    let dir = std::env::temp_dir().join(format!("rustgram-test-{}", getrandom::u64().unwrap()));
+    let dir = std::env::temp_dir().join(format!("potsangram-test-{}", getrandom::u64().unwrap()));
     std::fs::create_dir(&dir).unwrap();
     let query = |worker: &Archive, req| {
         let (tx, rx) = oneshot::channel();

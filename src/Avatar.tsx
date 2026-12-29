@@ -20,7 +20,11 @@ function fetch(id: number) {
         if (!src) return
         const image = new Image()
         image.src = src
-        cache.set(id, image)
+        // Unpacked before it is shown: the letters give way to a whole picture.
+        return image
+          .decode()
+          .catch(() => {})
+          .then(() => void cache.set(id, image))
       })
       .catch(() => {})
       .finally(() => coming.delete(id))
@@ -77,7 +81,10 @@ export function Face(props: {
     }
   }, [slot, photo])
   return (
-    <span className={"avatar tone" + Math.abs(id % 7)} aria-hidden>
+    <span
+      className={"avatar " + (src ? "pic" : "tone" + Math.abs(id % 7))}
+      aria-hidden
+    >
       {src ? <img src={src} alt="" /> : letters(title)}
     </span>
   )
@@ -114,7 +121,9 @@ export function Avatar({
   return (
     <span
       className={
-        "avatar tone" + Math.abs(chat.id % 7) + (large ? " large" : "")
+        "avatar " +
+        (src ? "pic" : "tone" + Math.abs(chat.id % 7)) +
+        (large ? " large" : "")
       }
       aria-hidden
     >

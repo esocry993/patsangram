@@ -5,6 +5,7 @@ import {
   countries,
   country,
   find,
+  finished,
   flag,
   group,
   here,
@@ -138,4 +139,36 @@ test("the first country is that of the computer", () => {
   assert.equal(here("de-AT"), "AT")
   assert.equal(here("en-US"), "RU")
   assert.equal(here("?"), "RU")
+})
+test("a whole number is known by its length and its first digits", () => {
+  const is = (code, rest, sure) => assert.equal(finished(code, rest), sure, code + " " + rest)
+  // Russia and Kazakhstan, the United States, Ukraine, Switzerland: one length.
+  is("7", "900000000", "no")
+  is("7", "9000000000", "yes")
+  is("7", "90000000000", "no")
+  is("7", "7010000000", "yes")
+  is("1", "2000000000", "no")
+  is("1", "2002000000", "yes")
+  is("380", "50000000", "no")
+  is("380", "500000000", "yes")
+  is("41", "790000000", "yes")
+  // The code of the Bahamas is typed as one part or as two.
+  is("1242", "2000000", "yes")
+  is("1", "2422000000", "yes")
+  // Germany has both ten and eleven digits after 17, but only eleven after 15.
+  is("49", "170000000", "no")
+  is("49", "1700000000", "maybe")
+  is("49", "17000000000", "yes")
+  is("49", "1510000000", "no")
+  is("49", "15100000000", "yes")
+  // In Austria anything from seven to thirteen digits is right.
+  is("43", "6640000", "no")
+  is("43", "664000000", "no")
+  is("43", "6640000000", "maybe")
+  // Nothing is said about what is no mobile number, no country or not there yet.
+  is("49", "300000000", "no")
+  is("999", "6612345", "no")
+  is("888", "00000000", "no")
+  is("", "", "no")
+  is("7", "", "no")
 })

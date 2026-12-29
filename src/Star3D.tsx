@@ -114,7 +114,7 @@ void main() {
   float w = 1.0 - q.z * 0.16;
   gl_Position = vec4(q.xy * 0.74, -q.z * 0.4 * w, w);
 }`
-const fragment = `
+const gold = `
 precision mediump float;
 varying vec3 n; varying vec3 p;
 const vec3 deep = vec3(0.96, 0.55, 0.09), warm = vec3(1.0, 0.66, 0.12);
@@ -127,8 +127,21 @@ void main() {
   gl_FragColor = vec4(mix(c, pale, smoothstep(0.5, 0.86, lit)), 1.0);
 }`
 
+// The same light on the colours of Premium: from blue below through violet to pink above.
+const premium = `
+precision mediump float;
+varying vec3 n; varying vec3 p;
+void main() {
+  float lit = dot(normalize(n), vec3(-0.77, 0.36, 0.53)) - p.x * 0.1 + p.y * 0.14;
+  float high = 0.5 + p.x * 0.34 + p.y * 0.42;
+  vec3 c = mix(vec3(0.29, 0.49, 1.0), vec3(0.56, 0.37, 1.0), smoothstep(0.05, 0.5, high));
+  c = mix(c, vec3(0.93, 0.40, 0.80), smoothstep(0.5, 1.0, high));
+  c *= mix(0.68, 1.0, smoothstep(-0.8, 0.35, lit));
+  gl_FragColor = vec4(mix(c, vec3(1.0, 0.90, 1.0), smoothstep(0.42, 0.95, lit) * 0.5), 1.0);
+}`
+
 // Draws the star turned by two angles, or nothing where there is no WebGL.
-function painter(canvas: HTMLCanvasElement) {
+function painter(canvas: HTMLCanvasElement, fragment: string) {
   const gl = canvas.getContext("webgl", {
     antialias: true,
     powerPreference: "low-power",
@@ -282,7 +295,52 @@ function motion(
   }
 }
 
-export function Star3D() {
+// Where the sparks around the star stop, and how large they are.
+const sparks = [
+  [-104, -22, 12],
+  [-84, 34, 10],
+  [-74, -46, 9],
+  [-120, 12, 7],
+  [76, -46, 10],
+  [102, -12, 13],
+  [82, 38, 11],
+  [122, 26, 7],
+]
+export const Sparks = () => (
+  <>
+    {sparks.map(([x, y, size], i) => (
+      <svg
+        key={i}
+        viewBox="0 0 10 10"
+        width={size}
+        height={size}
+        style={
+          {
+            "--x": x + "px",
+            "--y": y + "px",
+            "--wait": i * 22 + "ms",
+          } as React.CSSProperties
+        }
+      >
+        <path
+          d={
+            i % 3
+              ? "M5 0 6 4 10 5 6 6 5 10 4 6 0 5 4 4Z"
+              : "M5 .6 6.300 3.600 9.600 3.900 7.100 6 7.900 9.200 5 7.500 2.100 9.200 2.900 6 .4 3.900 3.700 3.600Z"
+          }
+        />
+      </svg>
+    ))}
+  </>
+)
+// The star with its sparks, golden for the stars or in the colours of Premium.
+export const BigStar = ({ premium }: { premium?: boolean }) => (
+  <i className="big-star" data-premium={premium ? "" : undefined} aria-hidden>
+    <Star3D premium={premium} />
+    <Sparks />
+  </i>
+)
+function Star3D({ premium: violet }: { premium?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [flat, setFlat] = useState(false)
   useEffect(() => {
@@ -290,7 +348,7 @@ export function Star3D() {
     if (!canvas) return
     canvas.width = canvas.height =
       SIDE * Math.min(2, Math.max(1, devicePixelRatio || 1))
-    const paint = painter(canvas)
+    const paint = painter(canvas, violet ? premium : gold)
     if (!paint) return setFlat(true)
     const stop = motion(canvas, paint.draw)
     const lost = () => setFlat(true)
@@ -302,7 +360,7 @@ export function Star3D() {
     }
   }, [flat])
   return flat ? (
-    <StarIcon size={104} />
+    <StarIcon size={104} premium={violet} />
   ) : (
     <canvas ref={ref} className="star-3d" />
   )

@@ -1,4 +1,4 @@
-// Drawn for Rustgram. One stroke weight, so that the set looks even.
+// Drawn for Potsangram. One stroke weight, so that the set looks even.
 const paths: Record<string, string> = {
   menu: "M4 7h16M4 12h16M4 17h16",
   search: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13ZM15.5 15.5 20 20",

@@ -15,10 +15,12 @@ import { Shot as Preview } from "./Sidebar"
 import { Songs } from "./Songs"
 import { live, showLive, Stories, type Live } from "./Stories"
 import { OwnActions, OwnBadge } from "./Account"
+import { LeaveRow } from "./AccountList"
 import { Menu, type Item } from "./Menu"
 import { Shape } from "./Shapes"
 import type { BusinessInfo } from "./Business"
 import { Avatar } from "./Avatar"
+import { Crewman, Kick, useFresh, type Rank } from "./Crew"
 import { Badge } from "./Badge"
 import { command, explain, type Dialog } from "./inbox"
 import { Confirm, type Ask } from "./ChatMenu"
@@ -26,18 +28,18 @@ import { showGallery, type Shot } from "./gallery"
 import { ReceivedGifts } from "./Gifts"
 import type { Attachment } from "./Media"
 import { get, inspect, quietly } from "./native"
-import { Common, Shared, type Kind } from "./Shared"
+import { Common, Shared, type Kind, type Item as PhotoItem } from "./Shared"
+import { PickBar } from "./Select"
 import { clean, useSettings } from "./settings"
 import { plural, stamp, status, type Presence } from "./when"
 
-type Person = {
+type Person = Rank & {
   id: number
   title: string
   avatar: number
   status: Presence
   emoji?: string
   premium?: boolean
-  role?: string
 }
 export type Card = Person & {
   kind: "user" | "group" | "channel"
@@ -366,7 +368,9 @@ const titles: Record<Place, string> = {
 export function Profile({
   id,
   chat,
+  dialogs,
   open,
+  back,
   go,
   write,
   call,
@@ -379,19 +383,22 @@ export function Profile({
   jump,
   edit,
   story,
+  lives,
   report,
   close,
 }: {
   id: number
   // The same chat in the list, if it is there.
   chat?: Dialog
+  dialogs: Dialog[]
   // Another profile, from the list of members.
   open: (id: number) => void
+  back?: () => void
   go: (chat: number) => void
   write?: (id: number) => void
   call: (video: boolean) => void
   contact: () => void
-  gift: (title: string) => void
+  gift: (title: string, avatar: number) => void
   wall: () => void
   manage: (kind: string, title: string) => void
   search?: () => void
@@ -400,6 +407,8 @@ export function Profile({
   // Opens the own account in the settings.
   edit: () => void
   story: () => void
+  // Changes together with the own stories.
+  lives?: string
   report: (text: string) => void
   close: () => void
 }) {
@@ -407,17 +416,21 @@ export function Profile({
   const [failed, setFailed] = useState(false)
   const [counts, setCounts] = useState(totals.get(id))
   const [came, setCame] = useState("")
+  const [picked, select] = useState<PhotoItem[]>([])
+  const [removed, setRemoved] = useState<Set<number>>(new Set())
+  const cancel = () => select([])
   const [place, setPlace] = useState<Place>("main")
   const [ask, setAsk] = useState<Ask>()
   const [menu, setMenu] = useState<Point>()
   const [stories, setStories] = useState<Live>()
+  const [out, setOut] = useState<Person>()
   // How many own stories lie in the archive.
   const [stored, setStored] = useState(0)
   const body = useRef<HTMLDivElement>(null)
   const left = useRef(0)
   // A list opens from its top, and the way back leads to the same row.
   function enter(next: Place) {
-    left.current = body.current?.scrollTop ?? 0
+    if (next !== "main") left.current = body.current?.scrollTop ?? 0
     setPlace(next)
     setCame(next === "main" ? " page-back" : " page-in")
   }
@@ -451,6 +464,14 @@ export function Profile({
       live = false
     }
   }, [id])
+  // Titles and rights of the members change while the card is open.
+  useFresh(
+    () =>
+      void profile(id)
+        .then((c) => setCard((old) => (old?.id === c.id ? c : old)))
+        .catch(() => {}),
+    !!card?.members.length,
+  )
   // Groups, bots and the service chat have no stories.
   const alive =
     !!card &&
@@ -459,9 +480,12 @@ export function Profile({
     !card.bot &&
     !card.service
   const mine = !!card?.me
+  const ringed = useRef(id)
   useEffect(() => {
     let here = true
-    setStories(undefined)
+    // Only somebody else's ring goes at once, the own one waits for the news.
+    if (ringed.current !== id || !alive) setStories(undefined)
+    ringed.current = id
     if (!alive) return
     live(id)
       .then((l) => here && setStories(l))
@@ -478,7 +502,7 @@ export function Profile({
     return () => {
       here = false
     }
-  }, [id, alive, mine])
+  }, [id, alive, mine, lives])
   const person = card?.kind === "user" && !card.me && !card.service
   const act = (action: Parameters<typeof command>[0]) =>
     void command(action)
@@ -500,6 +524,12 @@ export function Profile({
           // The chat that is open is under this window already.
           run: () => (write ? write(card.id) : close()),
         },
+        card.kind !== "user" &&
+          write && {
+            icon: "chat",
+            label: card.kind === "channel" ? "Открыть канал" : "Открыть группу",
+            run: () => go(card.id),
+          },
         callable && {
           icon: "phone",
           label: "Звонок",
@@ -550,7 +580,7 @@ export function Profile({
         callable && {
           icon: "gift",
           label: "Подарить подарок",
-          run: () => gift(card.title),
+          run: () => gift(card.title, card.avatar),
         },
         callable &&
           !!card.video && {
@@ -619,7 +649,37 @@ export function Profile({
   return (
     <Sheet
       title={place !== "main" ? titles[place] : (card?.title ?? "Профиль")}
-      close={() => (place === "main" ? close() : enter("main"))}
+      close={() =>
+        picked.length
+          ? cancel()
+          : place === "main"
+            ? (back ?? close)()
+            : enter("main")
+      }
+      tools={
+        card &&
+        picked.length > 0 && (
+          <PickBar
+            chat={
+              chat ?? { id, title: card.title, kind: card.kind, saved: card.me }
+            }
+            dialogs={dialogs}
+            picked={picked}
+            report={report}
+            close={cancel}
+            removed={() => {
+              const ids = new Set(picked.map((m) => m.id))
+              setRemoved((old) => new Set([...old, ...ids]))
+              setCounts((old) =>
+                old?.map((n, i) => (i ? n : Math.max(0, n - ids.size))),
+              )
+              cancel()
+            }}
+          />
+        )
+      }
+      back={place === "main" ? back : undefined}
+      dismiss={close}
       busy={false}
       body={body}
       cover={
@@ -627,7 +687,7 @@ export function Profile({
       }
       kind={"light card profile" + (place === "main" ? "" : " inner")}
     >
-      {place !== "main" && (
+      {place !== "main" && !picked.length && (
         <button
           className="flat step-back"
           aria-label="Назад к профилю"
@@ -667,6 +727,9 @@ export function Profile({
             key={place}
             id={id}
             kind={place}
+            selection={
+              place === "photos" ? { picked, select, removed } : undefined
+            }
             title={titles[place]}
             jump={(m) => jump(id, m)}
             report={report}
@@ -800,19 +863,23 @@ export function Profile({
               <div className="people part">
                 <h4>Участники</h4>
                 {card.members.map((p) => (
-                  <button key={p.id} onClick={() => open(p.id)}>
+                  <Crewman
+                    key={p.id}
+                    who={p}
+                    press={() => open(p.id)}
+                    kick={() => setOut(p)}
+                  >
                     <Avatar chat={p} />
                     <span>
                       <span className="with-badge">
-                        {p.title}
+                        <span dir="auto">{p.title}</span>
                         <Badge who={p} still size={16} />
                       </span>
                       <small className={p.status.kind}>
                         {status(p.status)}
                       </small>
                     </span>
-                    {p.role && <em>{p.role}</em>}
-                  </button>
+                  </Crewman>
                 ))}
               </div>
             )}
@@ -822,6 +889,25 @@ export function Profile({
                 own={card.me}
                 title="История"
                 report={report}
+              />
+            )}
+            {card.me && <LeaveRow />}
+            {out && (
+              <Kick
+                chat={card}
+                who={out}
+                done={() => {
+                  setCard(
+                    (old) =>
+                      old && {
+                        ...old,
+                        members: old.members.filter((m) => m.id !== out.id),
+                      },
+                  )
+                  setTimeout(load, 700)
+                }}
+                report={report}
+                close={() => setOut(undefined)}
               />
             )}
             {menu && (

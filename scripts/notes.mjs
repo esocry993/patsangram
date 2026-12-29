@@ -9,7 +9,7 @@ const places = {
   "package-lock.json": JSON.parse(read("package-lock.json")).version,
   "src-tauri/tauri.conf.json": JSON.parse(read("src-tauri/tauri.conf.json")).version,
   "src-tauri/Cargo.toml": /^version = "(.+)"/m.exec(read("src-tauri/Cargo.toml"))[1],
-  "src-tauri/Cargo.lock": /name = "rustgram"\r?\nversion = "(.+)"/.exec(read("src-tauri/Cargo.lock"))[1],
+  "src-tauri/Cargo.lock": /name = "potsangram"\r?\nversion = "(.+)"/.exec(read("src-tauri/Cargo.lock"))[1],
 }
 const other = Object.entries(places).filter(([, found]) => found !== version)
 const notes = read("CHANGELOG.md")

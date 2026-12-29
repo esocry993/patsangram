@@ -1,3 +1,13 @@
+// CHANGELOG.md by versions, the newest first.
+export const chapters = (markdown: string) =>
+  markdown
+    .split(/^## /m)
+    .slice(1)
+    .map((part) => {
+      const [version, ...rest] = part.split(/\r?\n/)
+      return { version: version.trim(), lines: notes(rest.join("\n")) }
+    })
+
 // The list of changes of a release, as it is written on GitHub: headings, points, text.
 export type Line = { kind: "head" | "point" | "text"; text: string }
 export function notes(markdown: string): Line[] {

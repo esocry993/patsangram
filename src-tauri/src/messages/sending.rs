@@ -161,26 +161,30 @@ impl Model {
             let _ = reply.send(result);
         }
     }
-    // The chosen messages of the open chat.
+    // Selected chat messages or photos from a profile.
     pub(super) fn many(
         &mut self,
+        chat: i64,
         mut ids: Vec<i64>,
         action: Bulk,
         reply: Reply,
         mut send: impl FnMut(Value),
     ) {
-        let chat = self.thread.chat;
+        let active = chat == self.thread.chat;
         ids.sort_unstable();
         ids.dedup();
-        let sent = |m: &Message| m.deleted == 0 && m.state == "sent";
-        let known = |id: &i64| self.thread.rows.get(id);
+        let sent = |m: &Message| {
+            m.deleted == 0 && m.state == "sent" && !m.attachment.as_ref().is_some_and(|a| a.locked)
+        };
+        let known = |id: &i64| self.thread.rows.get(id).filter(|_| active);
+        let photo = |id: &i64| self.shelf.photo_file(chat, *id).is_some();
         let mut requests = vec![];
         match action {
-            Bulk::Delete { revoke } if ids.iter().all(|id| known(id).is_some()) => {
+            Bulk::Delete { revoke } if ids.iter().all(|id| known(id).is_some() || photo(id)) => {
                 // What is kept only here is removed at once.
                 let (kept, live): (Vec<i64>, Vec<i64>) = ids
                     .into_iter()
-                    .partition(|id| self.thread.rows[id].deleted > 0);
+                    .partition(|id| known(id).is_some_and(|m| m.deleted > 0));
                 for id in &kept {
                     self.thread.rows.remove(id);
                     if let Some(a) = &self.archive {
@@ -192,8 +196,14 @@ impl Model {
                     let _ = reply.send(Ok(()));
                     return;
                 }
-                for id in &live {
-                    self.thread.own.insert(*id, self.serial + 1);
+                if active {
+                    for id in &live {
+                        self.thread.own.insert(*id, self.serial + 1);
+                    }
+                }
+                if live.iter().any(photo) {
+                    self.photo_deletes
+                        .insert(self.serial + 1, (chat, live.clone()));
                 }
                 requests.push(json!({"@type":"deleteMessages","chat_id":chat,"message_ids":live,"revoke":revoke}));
             }
@@ -209,7 +219,9 @@ impl Model {
                 && !self.dialogs.items.get(&chat).is_none_or(|d| d.protected)
                 && text.encode_utf16().count() <= 4096
                 && !text.contains('\0')
-                && ids.iter().all(|id| known(id).is_some_and(sent)) =>
+                && ids
+                    .iter()
+                    .all(|id| known(id).map_or_else(|| self.shelf.has_photo(chat, *id), sent)) =>
             {
                 if !text.trim().is_empty() {
                     requests.push(json!({"@type":"sendMessage","chat_id":target,"options":how.options(),
@@ -250,14 +262,9 @@ impl Model {
         if kind(v) != "messages" {
             return None;
         }
-        let open = self
-            .dialogs
-            .items
-            .get(&chat)
-            .is_some_and(|d| !d.protected && d.ttl == 0);
         let mut rows: Vec<(i64, Message)> = vec![];
         for m in list(&v["messages"]) {
-            let mut message = self.build(m, chat, false, eligible(m) && open);
+            let mut message = self.build(m, chat, false, self.access(chat, m));
             message.attachment = message.attachment.map(|a| self.shelf.put(a));
             message.link = self.shelf.link(&m["content"]);
             let at = match kind(&m["scheduling_state"]) {

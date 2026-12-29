@@ -7,6 +7,7 @@ import {
   country,
   digits,
   find,
+  finished,
   flag,
   group,
   here,
@@ -21,8 +22,16 @@ import { Sheet } from "./Picker"
 type Typed = { id: string; code: string; rest: string }
 // "Другой номер" brings back what was typed. It is only in memory and only for this account.
 const kept = new Map<number, Typed>()
+// The last number that was sent from here. The same one is never sent again by itself.
+const sent = new Map<number, string>()
 // Whoever comes to this entrance after a logout does not see the number of the last one.
-export const forget = (slot: number) => void kept.delete(slot)
+export const forget = (slot: number) => {
+  kept.delete(slot)
+  sent.delete(slot)
+}
+// How long a finished number stays on the screen before it goes: a moment to see the last
+// digit, and longer where one more digit may follow.
+const WAIT = { yes: 500, maybe: 3000 }
 function fresh(place: string): Typed {
   const id = country(place)?.id ?? here(navigator.language)
   return { id, code: country(id)!.codes[0], rest: "" }
@@ -40,11 +49,35 @@ export function Phone({ name, place }: { name: string; place: string }) {
   const second = useRef<HTMLInputElement>(null)
   // How many digits are before the caret: the spaces move while the number grows.
   const caret = useRef<number | null>(null)
+  // Only what was typed or pasted goes on by itself, not what was there already.
+  const [typing, setTyping] = useState(false)
+  const value = "+" + code + rest
+  useEffect(() => {
+    const form = second.current!.form!
+    const note = () => {
+      sent.set(account(), value)
+      setTyping(false)
+    }
+    form.addEventListener("submit", note)
+    return () => form.removeEventListener("submit", note)
+  }, [value])
+  // A whole number needs no button. Every further key begins the wait again.
+  useEffect(() => {
+    const sure = finished(code, rest)
+    if (!typing || listed || sure === "no" || sent.get(account()) === value)
+      return
+    const timer = setTimeout(
+      () => second.current?.form?.requestSubmit(),
+      WAIT[sure],
+    )
+    return () => clearTimeout(timer)
+  }, [value, typing, listed])
   function change(code: string, long: string, picked?: string) {
     const rest = long.slice(0, 15)
     const next = { id: picked ?? whose(code, rest, id), code, rest }
     kept.set(account(), next)
     setTyped(next)
+    setTyping(!picked)
   }
   const goOn = (before: number) => {
     caret.current = before
@@ -174,7 +207,7 @@ export function Phone({ name, place }: { name: string; place: string }) {
           />
         </label>
       </div>
-      <input type="hidden" name={name} value={"+" + code + rest} />
+      <input type="hidden" name={name} value={value} />
       {listed && (
         <Lands id={id} choose={choose} close={() => setListed(false)} />
       )}

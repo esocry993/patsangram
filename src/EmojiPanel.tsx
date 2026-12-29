@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import groups from "./assets/emoji.json"
+import { all, SearchLine, useAlike, useEmojiSearch } from "./EmojiSearch"
 import { quietly } from "./native"
 import { counted, often, oftenCustom, parse } from "./often"
 import { change, settings } from "./settings"
@@ -32,23 +32,6 @@ const names = [
   "Флаги",
 ]
 const marks = ["😀", "👋", "🐱", "🍎", "🚗", "⚽️", "💡", "❤️", "🏁"]
-const all = groups as unknown as [string, string][][]
-
-export function search(query: string) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  if (!words.length) return []
-  return all
-    .flat()
-    .filter(([, text]) => words.every((w) => text.includes(w)))
-    .sort(
-      // Names that start with the word are closer than a mention among the tags.
-      ([, a], [, b]) =>
-        Number(b.startsWith(words[0])) - Number(a.startsWith(words[0])),
-    )
-    .slice(0, 160)
-    .map(([e]) => e)
-}
-
 export function EmojiPanel({
   chat,
   insert,
@@ -131,14 +114,16 @@ export function EmojiPanel({
 }
 
 // One ribbon: the most used ones, the usual groups, and further right the packs of Premium.
-function Emoji({
+export function Emoji({
   insert,
   group,
 }: {
   insert: (emoji: string, id?: string) => void
   group?: string
 }) {
-  const [query, setQuery] = useState("")
+  const s = useEmojiSearch()
+  const { found } = s
+  const { alike, done } = useAlike(s)
   const [mine, setPacks] = useState<Pack[]>([])
   const packs = useMemo(
     () =>
@@ -150,7 +135,6 @@ function Emoji({
         : mine,
     [mine, group],
   )
-  const [alike, setAlike] = useState<Sticker[]>([])
   // The order stays put while the panel is open.
   const [lately] = useState(() => {
     const s = settings()
@@ -165,8 +149,6 @@ function Emoji({
       .slice(0, 40)
   })
   const list = useRef<HTMLDivElement>(null)
-  const text = query.trim()
-  const found = useMemo(() => search(query), [query])
   useEffect(() => {
     let live = true
     quietly<Pack[]>({ kind: "packs", custom: true })
@@ -176,21 +158,6 @@ function Emoji({
       live = false
     }
   }, [])
-  useEffect(() => {
-    setAlike([])
-    if (!text || !found.length) return
-    let live = true
-    const timer = setTimeout(() => {
-      const emoji = found.slice(0, 6).join(" ")
-      quietly<Sticker[]>({ kind: "stickers", emoji, custom: true })
-        .then((s) => live && setAlike(onlyCustom(s)))
-        .catch(() => {})
-    }, 300)
-    return () => {
-      live = false
-      clearTimeout(timer)
-    }
-  }, [text])
   function pick(emoji: string, id?: string | null) {
     change(counted(settings(), emoji, id))
     insert(emoji, id ?? undefined)
@@ -250,16 +217,8 @@ function Emoji({
   )
   return (
     <>
-      <div className="panel-search">
-        <Icon name="search" size={18} />
-        <input
-          type="search"
-          placeholder="Поиск эмодзи"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      {!text && (
+      <SearchLine of={s} label="Поиск эмодзи" />
+      {!s.asking && (
         <div className="ribbon" onWheel={sideways}>
           {lately.length > 0 &&
             mark(
@@ -285,9 +244,9 @@ function Emoji({
           frame.current = requestAnimationFrame(look)
         }}
       >
-        {text ? (
+        {s.asking ? (
           !found.length ? (
-            <p>Ничего не найдено</p>
+            s.settled && done && <p>Ничего не нашлось</p>
           ) : (
             <>
               {grid(found)}

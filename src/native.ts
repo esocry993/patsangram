@@ -59,7 +59,7 @@ export async function copyImage(src: string) {
 }
 
 // A name, a tag or a command in a message was pressed. See Follow.tsx.
-export const WORD = "rustgram.word"
+export const WORD = "potsangram.word"
 export const go = (word: string) =>
   window.dispatchEvent(new CustomEvent(WORD, { detail: word }))
 

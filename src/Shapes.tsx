@@ -13,6 +13,33 @@ const line = (d: string, width = 2.1) => (
   />
 )
 const shapes: Record<string, ReactNode> = {
+  bolt: (
+    <path d="M13.700 2.300 5 12.900c-.5.600-.1 1.500.7 1.500h4.700l-1.200 6.600c-.1.900.900 1.300 1.500.600l8.400-10.700c.5-.6.1-1.500-.7-1.500h-4.500l1.300-6.500c.2-.9-.9-1.300-1.500-.6Z" />
+  ),
+  spark: (
+    <>
+      <path d="M10 4.200c.3-.8 1.400-.8 1.700 0l1.400 4c.3.800.9 1.400 1.700 1.700l4 1.400c.8.300.8 1.400 0 1.700l-4 1.400c-.8.300-1.400.9-1.700 1.700l-1.400 4c-.3.800-1.400.8-1.700 0l-1.400-4c-.3-.8-.9-1.400-1.700-1.700l-4-1.400c-.8-.3-.8-1.400 0-1.700l4-1.400c.8-.3 1.400-.9 1.700-1.700Z" />
+      <circle cx="19" cy="5" r="1.900" />
+    </>
+  ),
+  twice: (
+    <>
+      {line("m3.600 8.600 6.400 6.800M10 8.600l-6.400 6.800", 2.5)}
+      {line(
+        "M13.600 9a3 3 0 1 1 5.700 1.500c-.7 1.500-3.700 3.300-5.600 5.700h6.400",
+        2.5,
+      )}
+    </>
+  ),
+  translate: (
+    <>
+      {line(
+        "M3.500 6h9.500M8.200 3.800V6M11 6c-.7 3.600-3.300 6.800-7 8.300M5.600 8.600c1.300 2.500 3.300 4.500 5.700 5.600",
+        1.9,
+      )}
+      {line("m12.400 20.300 4-9.800 4 9.800M13.900 17h5", 2)}
+    </>
+  ),
   pin: (
     <g transform="rotate(40 12 12)">
       <path d="M8.300 2.600h7.400c.8 0 1.200.9.700 1.500l-1 1.300v4.700l2.300 2.200c.6.600.9 1.300.9 2.100 0 .5-.4.900-.9.900H6.300a.9.900 0 0 1-.9-.9c0-.8.300-1.500.9-2.100l2.300-2.200V5.400l-1-1.300c-.5-.6-.1-1.500.7-1.500Z" />
@@ -252,7 +279,14 @@ export const Shape = ({ name, size = 24 }: { name: string; size?: number }) =>
   )
 
 // The star that Telegram counts gifts in.
-export function StarIcon({ size = 16 }: { size?: number }) {
+export function StarIcon({
+  size = 16,
+  premium,
+}: {
+  size?: number
+  // In the colours of Telegram Premium.
+  premium?: boolean
+}) {
   // Every picture has its own colours: a shared one is lost when its owner is hidden.
   const id = "star" + useId().replace(/\W/g, "")
   return (
@@ -272,9 +306,9 @@ export function StarIcon({ size = 16 }: { size?: number }) {
           y2="21"
           gradientUnits="userSpaceOnUse"
         >
-          <stop stopColor="#ffe873" />
-          <stop offset=".48" stopColor="#ffbe1f" />
-          <stop offset="1" stopColor="#f2790a" />
+          <stop stopColor={premium ? "#ee6ccb" : "#ffe873"} />
+          <stop offset=".48" stopColor={premium ? "#9a62ff" : "#ffbe1f"} />
+          <stop offset="1" stopColor={premium ? "#4a7dff" : "#f2790a"} />
         </linearGradient>
       </defs>
       <path

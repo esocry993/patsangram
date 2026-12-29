@@ -2,7 +2,7 @@ import { invoke as call, type InvokeArgs } from "@tauri-apps/api/core"
 
 // Several accounts may be entered, the page shows one of them. Every request names the
 // account it is meant for: a late one must not write from another one. See accounts.rs.
-const KEY = "rustgram.account"
+const KEY = "potsangram.account"
 function first() {
   // The photo window belongs to the account it was opened from.
   const own = /[#&]account=(\d+)/.exec(globalThis.location?.hash ?? "")
@@ -18,8 +18,12 @@ let slot = first()
 let epoch = 0
 export const account = () => slot
 
-export const invokeFor = <T>(account: number, cmd: string, args?: InvokeArgs) =>
-  call<T>(cmd, args, { headers: { account: String(account) } })
+export const invokeFor = <T>(
+  account: number,
+  cmd: string,
+  args?: InvokeArgs,
+  headers?: Record<string, string>,
+) => call<T>(cmd, args, { headers: { ...headers, account: String(account) } })
 
 // An answer for the account that was left never comes: what asked for it is gone.
 const never = new Promise<never>(() => {})

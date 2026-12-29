@@ -1,4 +1,4 @@
-﻿// The first screen, the entrance and several accounts, on invented data. Run by rich.cjs.
+// The first screen, the entrance and several accounts, on invented data. Run by rich.cjs.
 const assert = require("node:assert/strict")
 const shot = (p, name) => process.env.SHOTS && p.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
 const click = (p, name) => p.getByRole("button", { name, exact: true }).last().click()
@@ -10,8 +10,8 @@ async function enter(p, step, more = {}) {
   await p.addInitScript(
     ([step, met]) => {
       window.step = step
-      if (met) localStorage.setItem("rustgram.met", "1")
-      else localStorage.removeItem("rustgram.met")
+      if (met) localStorage.setItem("potsangram.met", "1")
+      else localStorage.removeItem("potsangram.met")
     },
     [step, more.met ?? true],
   )
@@ -37,7 +37,7 @@ module.exports = {
     await click(p, "Начать общение")
     await title(p, "Ваш номер телефона")
     // Never again on this computer.
-    await p.evaluate(() => (window.keep = localStorage.getItem("rustgram.met")))
+    await p.evaluate(() => (window.keep = localStorage.getItem("potsangram.met")))
     assert.equal(await p.evaluate(() => window.keep), "1")
     assert.equal(await p.evaluate(() => document.activeElement.type), "tel")
     await shot(p, "phone")
@@ -76,12 +76,55 @@ module.exports = {
     await p.getByText("продиктует код").waitFor()
     // The last digit is enough.
     const code = p.getByLabel("Код", { exact: true })
-    await code.pressSequentially("12a345")
+    // A cell for every digit of this very code, and nothing in them moves from the pointer.
+    const cell = p.locator(".login-cells > span")
+    assert.equal(await cell.count(), 5)
+    const places = () => p.locator(".login *").evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join() }).join(" "))
+    const active = () => cell.evaluateAll((l) => l.findIndex((e) => e.hasAttribute("data-on")))
+    await p.waitForTimeout(500)
+    const calm = await places()
+    const row_ = await p.locator(".login-cells").boundingBox()
+    for (let i = 0; i <= 12; i++) {
+      await p.mouse.move(row_.x - 30 + (i * (row_.width + 60)) / 12, row_.y + (i % 3) * 25)
+      assert.equal(await places(), calm)
+    }
+    assert.equal(await active(), 0)
+    await code.pressSequentially("12a3")
+    assert.deepEqual(await cell.allInnerTexts(), ["1", "2", "3", "", ""])
+    assert.equal(await active(), 3)
+    // One digit is corrected in its place, by the arrows or by a press.
+    await p.keyboard.press("ArrowLeft")
+    await p.keyboard.press("ArrowLeft")
+    assert.equal(await active(), 1)
+    await p.keyboard.type("9")
+    assert.deepEqual(await cell.allInnerTexts(), ["1", "9", "3", "", ""])
+    const second_ = await cell.nth(1).boundingBox()
+    await p.mouse.click(second_.x + 20, second_.y + 20)
+    assert.equal(await active(), 1)
+    await p.keyboard.type("2")
+    await cell.nth(4).click({ force: true })
+    assert.equal(await active(), 3)
+    await p.keyboard.press("Backspace")
+    assert.deepEqual(await cell.allInnerTexts(), ["1", "2", "", "", ""])
+    await shot(p, "code-cells")
+    await code.pressSequentially("345")
     assert.deepEqual(await said(p), [0, { kind: "code", value: "12345" }])
     await tell(p, { step: "code", error: "code", details: { ...details, way: "call", next: "", wait: 0 } })
     await p.getByText("Код неверный").waitFor()
     assert.equal(await code.inputValue(), "")
     assert.equal(await code.evaluate((e) => e === document.activeElement), true)
+    await p.locator(".login-cells[data-wrong]").waitFor()
+    await shot(p, "code-wrong")
+    await p.locator(".login-cells:not([data-wrong])").waitFor()
+    assert.deepEqual(await cell.allInnerTexts(), ["", "", "", "", ""])
+    // The whole code from the clipboard, with a space as it is often written.
+    await code.evaluate((e) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData("text", "543 21")
+      e.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }))
+    })
+    await p.waitForFunction(() => document.querySelector(".login-cells > input").value === "54321")
+    assert.deepEqual((await said(p))[1], { kind: "code", value: "54321" })
     await tell(p, { step: "code", error: "limit", pause: 4000, details })
     await p.getByText("Попробуйте через 2 ч").waitFor()
     // The password has a hint, and a way back when it is forgotten.
@@ -104,6 +147,70 @@ module.exports = {
     assert.deepEqual(await said(p), [0, { kind: "renew", code: "654321", value: "новый", hint: "" }])
     await tell(p, { step: "ready" })
     await p.locator(".dialog-row").first().waitFor()
+  },
+  async "a whole number goes on by itself, and only once"(p) {
+    await enter(p, "phone")
+    const field = p.getByLabel("Номер телефона")
+    const count = () => p.evaluate(() => window.submitted?.length ?? 0)
+    const many = (n, timeout) => p.waitForFunction((n) => window.submitted?.length === n, n, { timeout })
+    await p.getByLabel("Код страны").fill("+7")
+    await field.click()
+    // One digit is missing: nothing happens, however long it takes.
+    await p.keyboard.type("900000000")
+    await p.waitForTimeout(3500)
+    assert.equal(await count(), 0)
+    // The last digit is there and is taken back at once.
+    await p.keyboard.type("0")
+    await p.keyboard.press("Backspace")
+    await p.waitForTimeout(900)
+    assert.equal(await count(), 0)
+    await p.keyboard.type("0")
+    await many(1, 1500)
+    assert.deepEqual(await said(p), [0, { kind: "phone", value: "+79000000000" }])
+    // Refused: the same number is not sent again, neither by itself nor when it is typed anew.
+    await tell(p, { step: "phone", error: "phone" })
+    await p.getByRole("alert").filter({ hasText: "Такого номера нет" }).waitFor()
+    await field.press("End")
+    await p.keyboard.press("Backspace")
+    await p.keyboard.type("0")
+    await p.waitForTimeout(900)
+    assert.equal(await count(), 1)
+    // By hand it still goes, and another number goes by itself.
+    await field.press("Enter")
+    await many(2, 500)
+    await tell(p, { step: "phone", error: "phone" })
+    await p.waitForFunction(() => !document.querySelector(".go").disabled)
+    await field.press("End")
+    await p.keyboard.press("Backspace")
+    await p.keyboard.type("1")
+    await many(3, 1500)
+    // Back from the code: what stands there waits for the user.
+    await tell(p, { step: "code", details: { phone: "79000000001", way: "sms", length: 5 } })
+    await title(p, "Введите код")
+    await tell(p, { step: "phone" })
+    await title(p, "Ваш номер телефона")
+    await p.waitForTimeout(900)
+    assert.equal(await count(), 3)
+    // In Germany one more digit may follow, so there is time for it.
+    await field.fill("+49 170 0000000")
+    await p.waitForTimeout(1500)
+    assert.equal(await count(), 3)
+    await many(4, 3500)
+    assert.deepEqual(await said(p), [0, { kind: "phone", value: "+491700000000" }])
+    await tell(p, { step: "phone", error: "phone" })
+    await p.waitForFunction(() => !document.querySelector(".go").disabled)
+    await field.press("End")
+    await p.keyboard.type("0")
+    await many(5, 1500)
+    // Enter at once: the wait that has begun sends nothing more.
+    await tell(p, { step: "phone", error: "phone" })
+    await p.waitForFunction(() => !document.querySelector(".go").disabled)
+    await field.fill("+7 701 000 00 00")
+    await field.press("Enter")
+    await many(6, 500)
+    await tell(p, { step: "phone", error: "network" })
+    await p.waitForTimeout(900)
+    assert.equal(await count(), 6)
   },
   async "entering by the QR code and other ways"(p) {
     await enter(p, "phone")
@@ -329,15 +436,17 @@ module.exports = {
     const height = () => p.locator("#accounts").evaluate((e) => Math.round(e.getBoundingClientRect().height))
     // With several accounts the list is open, until it is folded.
     assert.equal(await head.getAttribute("aria-expanded"), "true")
+    // The menu grows out of its button first.
+    await p.waitForTimeout(300)
+    await p.waitForFunction(() => !document.querySelector(".drawer").getAnimations({ subtree: true }).some((a) => a.playState === "running"))
     const whole = await height()
     assert.ok(whole > 130, String(whole))
-    await p.waitForTimeout(400)
     await shot(p, "accounts-open")
     const way = p.evaluate(() => new Promise((done) => {
       const box = document.querySelector("#accounts"), heights = []
       document.querySelector(".drawer-head").click()
       const from = performance.now()
-      const step = () => (heights.push(box.getBoundingClientRect().height), performance.now() - from < 450 ? requestAnimationFrame(step) : done(heights))
+      const step = () => (heights.push(box.getBoundingClientRect().height), performance.now() - from < 700 ? requestAnimationFrame(step) : done(heights))
       requestAnimationFrame(step)
     }))
     const heights = await way
@@ -355,11 +464,11 @@ module.exports = {
     assert.equal(await head.getAttribute("aria-expanded"), "false")
     await head.click()
     await p.waitForFunction((h) => document.querySelector("#accounts").getBoundingClientRect().height >= h - 1, whole)
-    assert.equal(await p.evaluate(() => localStorage.getItem("rustgram.accounts")), null)
+    assert.equal(await p.evaluate(() => localStorage.getItem("potsangram.accounts")), null)
     await p.getByRole("button", { name: /Рабочий/ }).waitFor()
     // The old flag leaves while the new one comes, and nothing of it stays.
     await p.keyboard.press("Escape")
-    await p.evaluate(() => localStorage.setItem("rustgram.settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("rustgram.settings")), theme: "light" })))
+    await p.evaluate(() => localStorage.setItem("potsangram.settings", JSON.stringify({ ...JSON.parse(localStorage.getItem("potsangram.settings")), theme: "light" })))
     await enter(p, "phone")
     assert.deepEqual(await p.locator(".phone-flag i").allInnerTexts(), ["🇷🇺"])
     await p.getByLabel("Номер телефона").fill("7")
@@ -374,7 +483,7 @@ module.exports = {
     await enter(q, "phone", { met: false })
     await title(q, "Ну, здарова")
     const drawn = () => q.locator(".lad").evaluate((e) => e.getBoundingClientRect().toJSON())
-    await q.waitForTimeout(1300)
+    await q.waitForTimeout(2300)
     const stands = await drawn()
     await q.waitForTimeout(500)
     assert.deepEqual(await drawn(), stands)
@@ -389,7 +498,7 @@ module.exports = {
     // Something new in another account is seen without opening the menu.
     await p.locator('aside [aria-label="Новое в другом аккаунте"]').waitFor()
     await p.getByLabel("Сообщение", { exact: true }).fill("не отправлено")
-    await p.evaluate(() => localStorage.setItem("probe", localStorage.getItem("rustgram.settings")))
+    await p.evaluate(() => localStorage.setItem("probe", localStorage.getItem("potsangram.settings")))
     await menu(p)
     assert.deepEqual(await people(p), ["Тест", "Рабочий 3", "Добавить аккаунт"])
     await shot(p, "accounts")
@@ -415,11 +524,130 @@ module.exports = {
     await p.locator(".accounts .row", { hasText: "Тест" }).click()
     await p.locator('[data-mid="9"]').waitFor()
     assert.equal(await p.getByLabel("Сообщение", { exact: true }).inputValue(), "не отправлено")
-    const owners = await p.evaluate(() => ["rustgram.settings", "rustgram.settings.1"].map((k) => JSON.parse(localStorage.getItem(k)).owner))
+    const owners = await p.evaluate(() => ["potsangram.settings", "potsangram.settings.1"].map((k) => JSON.parse(localStorage.getItem(k)).owner))
     assert.deepEqual(owners, [7, 101])
     // The second one is logged out from a phone: nothing of it is left here.
     await p.evaluate(() => ((window.roster.list.length = 1), window.muster()))
-    await p.waitForFunction(() => !localStorage.getItem("rustgram.settings.1"))
+    await p.waitForFunction(() => !localStorage.getItem("potsangram.settings.1"))
+    assert.deepEqual(errors, [])
+  },
+  async "accounts are put in order with the mouse and with the keyboard"(_, open) {
+    const { message } = require("./mock.cjs")
+    const more = ["Рабочий", "Третий", "Четвёртый"].map((name, i) => ({ slot: i + 1, id: 101 + i, name, photo: 0, step: "ready", unread: 0 }))
+    const { page: p, errors } = await open([message(9, "Последний")], { accounts: more, settings: { animations: true } })
+    await p.locator('[data-mid="9"]').waitFor({ timeout: 12000 })
+    await menu(p)
+    const row = (name) => p.locator(".accounts .row", { hasText: name })
+    await row("Четвёртый").waitFor()
+    await p.waitForTimeout(600)
+    const asked = () => p.evaluate(() => window.accounted.map(([c, o]) => [c, o.order ?? o.slot]))
+    const top = (name) => row(name).evaluate((r) => Math.round(r.getBoundingClientRect().top))
+    const home = await Promise.all(["Тест", "Рабочий", "Третий", "Четвёртый"].map(top))
+    const step = home[1] - home[0]
+    // It follows the pointer, the others make room for it.
+    const at = await row("Третий").boundingBox()
+    const [x, y] = [at.x + 90, at.y + 20]
+    await p.mouse.move(x, y)
+    await p.mouse.down()
+    await p.mouse.move(x, y - 3)
+    assert.equal(await p.locator(".accounts [data-held]").count(), 0)
+    await p.mouse.move(x, y - step * 1.7, { steps: 6 })
+    assert.equal(await top("Третий"), Math.round(home[2] - step * 1.7))
+    await p.waitForFunction(([a, b]) => {
+      const tops = [...document.querySelectorAll(".accounts [data-sort]")].slice(0, 2).map((r) => Math.round(r.getBoundingClientRect().top))
+      return tops[0] === a && tops[1] === b
+    }, [home[1], home[2]])
+    await shot(p, "accounts-carried")
+    // Beyond the ends it only leans.
+    await p.mouse.move(x, y - step * 5, { steps: 3 })
+    assert.ok(Math.abs((await top("Третий")) - home[0]) <= 7)
+    // Escape puts it back and leaves the menu open.
+    await p.keyboard.press("Escape")
+    await p.waitForFunction(() => !document.querySelector(".accounts [data-held]"))
+    assert.equal(await top("Третий"), home[2])
+    await p.mouse.up()
+    assert.deepEqual(await asked(), [])
+    assert.equal(await p.locator(".drawer").count(), 1)
+    // Let go there it stays there, and nothing is opened by it.
+    await p.mouse.move(x, y)
+    await p.mouse.down()
+    await p.mouse.move(x, y - step * 2, { steps: 6 })
+    await p.mouse.up()
+    assert.deepEqual(await people(p), ["Третий", "Тест", "Рабочий", "Четвёртый", "Добавить аккаунт"])
+    await p.waitForFunction(() => !document.querySelector(".accounts [data-held]"))
+    await p.waitForTimeout(350)
+    assert.deepEqual(await Promise.all(["Третий", "Тест", "Рабочий", "Четвёртый"].map(top)), home)
+    assert.deepEqual(await asked(), [["account_arrange", [2, 0, 1, 3]]])
+    assert.equal(await p.evaluate(() => window.roster.active), 0)
+    assert.equal(await p.locator(".accounts [style]").evaluateAll((all) => all.filter((r) => r.style.transform || r.style.transition).length), 0)
+    // With the keyboard, the row keeps the focus.
+    await row("Рабочий").focus()
+    await p.keyboard.press("Alt+ArrowDown")
+    assert.deepEqual(await people(p), ["Третий", "Тест", "Четвёртый", "Рабочий", "Добавить аккаунт"])
+    assert.equal(await row("Рабочий").evaluate((r) => r === document.activeElement), true)
+    await p.keyboard.press("Alt+ArrowDown")
+    assert.equal((await asked()).length, 2)
+    // What was not kept comes back.
+    await p.evaluate(() => (window.barred = "gone"))
+    await p.keyboard.press("Alt+ArrowUp")
+    await p.locator(".accounts [role=alert]").waitFor()
+    assert.deepEqual((await people(p)).slice(0, 4), ["Третий", "Тест", "Четвёртый", "Рабочий"])
+    // The same list with the menu opened again, and a simple press still changes the account.
+    await p.evaluate(() => (window.barred = undefined))
+    await p.waitForTimeout(400)
+    await row("Третий").click()
+    await p.locator(".drawer").waitFor({ state: "detached" })
+    assert.equal(await p.evaluate(() => window.roster.active), 2)
+    assert.deepEqual(errors, [])
+  },
+  async "an account is left from the list and from the own profile"(_, open) {
+    const { message } = require("./mock.cjs")
+    const more = [...["Рабочий", "Третий"].map((name, i) => ({ slot: i + 1, id: 101 + i, name, photo: 0, step: "ready", unread: 0 })), { slot: 3, id: 0, name: "", photo: 0, step: "phone", unread: 0 }]
+    const { page: p, errors } = await open([message(9, "Последний")], { accounts: more })
+    await p.locator('[data-mid="9"]').waitFor({ timeout: 12000 })
+    const row = (name) => p.locator(".accounts .row", { hasText: name })
+    const item = (label) => p.locator(".sheet.context .row", { hasText: label })
+    const asked = () => p.evaluate(() => window.accounted.map(([c, o]) => [c, o.slot]))
+    const sheet = p.locator("dialog.leaving")
+    await menu(p)
+    // Any of them, not only the one that is shown. A question comes first.
+    await row("Рабочий").click({ button: "right" })
+    await item("Выйти из аккаунта").click()
+    await sheet.getByText("Рабочий").waitFor()
+    await sheet.getByText("Другие аккаунты продолжат работать.").waitFor()
+    await shot(p, "account-leave")
+    await sheet.getByRole("button", { name: "Отмена" }).click()
+    await sheet.waitFor({ state: "detached" })
+    assert.deepEqual(await asked(), [])
+    // During a call it is refused, and it is said why.
+    await row("Рабочий").click({ button: "right" })
+    await item("Выйти из аккаунта").click()
+    await p.evaluate(() => (window.barred = "call"))
+    await sheet.getByRole("button", { name: "Выйти", exact: true }).click()
+    await sheet.getByText("Сначала закончите звонок.").waitFor()
+    await p.evaluate(() => (window.barred = undefined))
+    await sheet.getByRole("button", { name: "Выйти", exact: true }).click()
+    await sheet.waitFor({ state: "detached" })
+    assert.deepEqual(await people(p), ["Тест", "Третий", "Вход не закончен", "Добавить аккаунт"])
+    assert.equal(await p.locator(".drawer").count(), 1)
+    // Nobody has entered there, so there is nothing to ask about.
+    await row("Вход не закончен").click({ button: "right" })
+    await item("Убрать из списка").click()
+    await row("Вход не закончен").waitFor({ state: "detached" })
+    assert.deepEqual(await asked(), [["account_leave", 1], ["account_drop", 3]])
+    // The own profile ends with the same. Only this account is left, the next one is shown.
+    await p.locator(".drawer nav .row", { hasText: "Мой профиль" }).click()
+    const out = p.locator("dialog.profile .row.danger", { hasText: "Выйти из аккаунта" })
+    await out.waitFor()
+    assert.equal(await out.evaluate((b) => b.closest(".place").lastElementChild.contains(b)), true)
+    await out.scrollIntoViewIfNeeded()
+    await shot(p, "profile-leave")
+    await out.click()
+    await sheet.getByText("Тест").waitFor()
+    await sheet.getByRole("button", { name: "Выйти", exact: true }).click()
+    await p.locator(".dialog-row", { hasText: "Чат аккаунта 2" }).waitFor()
+    assert.deepEqual((await asked()).at(-1), ["account_leave", 0])
+    assert.equal(await p.locator("dialog[open]").count(), 0)
     assert.deepEqual(errors, [])
   },
   async "accounts change places with movement and by themselves"(_, open) {

@@ -11,6 +11,7 @@ import {
 } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { invoke, onLeave } from "./ipc"
+import { useGiftHover } from "./giftHover"
 import { Animation } from "./StickerArt"
 import { command, type Message } from "./inbox"
 import { showGallery } from "./gallery"
@@ -194,6 +195,20 @@ export function Clip({
   return <video ref={ref} playsInline {...rest} />
 }
 
+function GiftClip({ src }: { src: string }) {
+  const box = useRef<HTMLVideoElement>(null)
+  const { live, played } = useGiftHover(box)
+  useLayoutEffect(() => {
+    const video = box.current!
+    video.currentTime = 0
+    if (live) void video.play().catch(() => {})
+    else video.pause()
+  }, [live])
+  return (
+    <Clip box={box} className="sticker-art" muted src={src} onEnded={played} />
+  )
+}
+
 // A chat that is only looked at: its files are loaded by key, and nothing about them
 // is told to Telegram.
 export const Aside = createContext(false)
@@ -321,6 +336,7 @@ export function Media({
       <Voice
         sound={sounding()}
         waveform={a.waveform}
+        failed={a.failed}
         heard={a.heard !== false}
         busy={busy}
         start={a.ready ? undefined : load}
@@ -340,12 +356,16 @@ export function Media({
     return (
       <button
         className="document"
+        // The name and the size are seen, but the chat forbids to take the file away.
+        disabled={a.locked}
         title={
-          busy !== undefined
-            ? "Отменить загрузку"
-            : a.ready
-              ? "Сохранить файл"
-              : "Скачать файл"
+          a.locked
+            ? "В этом чате нельзя сохранять файлы"
+            : busy !== undefined
+              ? "Отменить загрузку"
+              : a.ready
+                ? "Сохранить файл"
+                : "Скачать файл"
         }
         onClick={() => (busy !== undefined ? stop() : use("save"))}
       >
@@ -387,7 +407,11 @@ export function Media({
     ) : a.kind === "tgs" ? (
       <Animation file={a.key} once={once} fail={() => setBroken(true)} />
     ) : a.kind === "clip" ? (
-      <Clip className="sticker-art" muted autoPlay loop={!once} src={src} />
+      once ? (
+        <GiftClip src={src} />
+      ) : (
+        <Clip className="sticker-art" muted autoPlay loop src={src} />
+      )
     ) : (
       <img className="sticker-art" alt="Стикер" src={src} />
     )
@@ -490,6 +514,19 @@ function Badge({ busy, play }: { busy?: number; play?: boolean }) {
 }
 const preview = (a: Attachment) =>
   a.mini ? `url("data:image/jpeg;base64,${a.mini}")` : undefined
+// A message with words is as wide as its picture. A narrow one leaves the words some room:
+// it grows a little, and what is left at its sides is covered with its own small copy.
+const ROOM = 300
+export function frameOf(a: Attachment | null) {
+  if (!a) return { "--frame": "380px", "--wide": "380px" }
+  const { width } = fit(a.width || 320, a.height || 240)
+  const high = Math.min(420, (width * (a.height || 240)) / (a.width || 320))
+  return {
+    "--frame": width + "px",
+    "--wide": Math.max(width, ROOM) + "px",
+    "--tall": Math.round(Math.min(460, Math.max(high, 60) * 1.35)) + "px",
+  }
+}
 export function fit(width: number, height: number) {
   const scale = Math.min(1, 380 / width, 420 / height)
   const w = Math.max(120, Math.round(width * scale))

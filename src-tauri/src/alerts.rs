@@ -45,6 +45,30 @@ pub fn alerts(service: crate::accounts::Mine, enabled: Option<bool>) -> Result<b
     }
     Ok(!file.exists())
 }
+// The menu near the clock silences all accounts at once. It leaves its own mark, so that
+// turning them on again does not touch what was silenced in the settings before.
+#[cfg(windows)]
+const BY_MENU: &[u8] = b"tray";
+#[cfg(windows)]
+pub fn silent(dirs: &[PathBuf]) -> bool {
+    !dirs.is_empty() && dirs.iter().all(|d| d.join(OFF).exists())
+}
+#[cfg(windows)]
+pub fn silence(dirs: &[PathBuf], off: bool) {
+    let files: Vec<PathBuf> = dirs.iter().map(|d| d.join(OFF)).collect();
+    if off {
+        for f in files.iter().filter(|f| !f.exists()) {
+            let _ = std::fs::write(f, BY_MENU);
+        }
+        return;
+    }
+    let own = |f: &&PathBuf| std::fs::read(f).is_ok_and(|b| b == BY_MENU);
+    // Everything was silenced by hand: then the menu turns all of it on.
+    let all = !files.iter().any(|f| own(&f));
+    for f in files.iter().filter(|f| all || own(f)) {
+        let _ = std::fs::remove_file(f);
+    }
+}
 #[cfg(desktop)]
 pub fn setup(app: &AppHandle) -> Listener {
     app.manage(Popups {
@@ -110,6 +134,7 @@ async fn raise(app: &AppHandle) {
 #[cfg(desktop)]
 fn build(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#popups".into()))
+        .data_directory(crate::desktop::profile(app)?)
         .title(crate::desktop::NAME)
         .inner_size(WIDTH, 100.0)
         .decorations(false)
@@ -474,6 +499,26 @@ fn candidates<'a>(
     new
 }
 
+#[cfg(windows)]
+#[test]
+fn the_menu_turns_on_only_what_it_turned_off() {
+    let root = tempfile::tempdir().unwrap();
+    let dirs = ["a", "b"].map(|n| root.path().join(n));
+    dirs.iter().for_each(|d| std::fs::create_dir(d).unwrap());
+    let off = |i: usize| dirs[i].join(OFF).exists();
+    std::fs::write(dirs[1].join(OFF), b"off").unwrap();
+    assert!(!silent(&dirs));
+    silence(&dirs, true);
+    assert!(silent(&dirs));
+    silence(&dirs, false);
+    assert!(!off(0) && off(1));
+    // Both by hand in the settings: the line says "turn on", and it does.
+    std::fs::write(dirs[0].join(OFF), b"off").unwrap();
+    assert!(silent(&dirs));
+    silence(&dirs, false);
+    assert!(!off(0) && !off(1));
+    assert!(!silent(&[]));
+}
 #[test]
 fn only_a_wav_becomes_the_sound() {
     let mut data = b"RIFF\0\0\0\0WAVEfmt ".to_vec();

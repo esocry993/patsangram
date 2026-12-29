@@ -1,0 +1,1077 @@
+/* The window where a gift is chosen and sent, see GiftShop.tsx. Its height never changes:
+   the list, the sales and the chosen gift are parts of the same place. */
+.sheet.box.gifting {
+  width: min(460px, calc(100vw - 24px));
+  height: min(700px, calc(92vh - var(--bar)));
+  background: var(--sheet);
+}
+.gifting > .sheet-body {
+  flex: 1;
+  padding: 0 16px 18px;
+  scrollbar-width: none;
+}
+.gifting.showing > .sheet-body {
+  overflow: hidden;
+}
+.gifting > header {
+  padding: 0 calc(var(--purse, 80px) + 62px);
+}
+.sheet.gifting.inner > header strong {
+  opacity: 1;
+}
+/* The chosen gift says its name itself. */
+.sheet.gifting.showing > header strong,
+.sheet.gifting.showing > header::after {
+  opacity: 0;
+}
+.gifting > header::after {
+  transition: opacity var(--quick);
+}
+.gifting > header .flat,
+.gifting .step-back.step-back,
+.gift-balance {
+  transition:
+    color var(--quick),
+    background var(--quick);
+}
+.gifting .step-back.step-back {
+  z-index: 3;
+  color: var(--ink);
+}
+.gift-balance {
+  position: absolute;
+  z-index: 3;
+  top: 11px;
+  right: 50px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px 0 9px;
+  border-radius: 15px;
+  background: var(--press);
+  color: color-mix(in srgb, var(--ink) 60%, transparent);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gift-balance:hover {
+  background: rgb(128 140 152 / 26%);
+  color: var(--ink);
+}
+.gift-balance .stars {
+  color: var(--ink);
+}
+
+/* Whom it is for */
+.gift-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.gift-page[hidden] {
+  display: none;
+}
+.gift-hero {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  margin: 0 -16px;
+  padding: 34px 40px 4px;
+  text-align: center;
+}
+.gift-for {
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-bottom: 7px;
+}
+.gift-for::before {
+  content: "";
+  position: absolute;
+  inset: -58px -110px;
+  background: radial-gradient(
+    closest-side,
+    rgb(247 184 59 / 26%),
+    rgb(247 184 59 / 9%) 52%,
+    transparent
+  );
+}
+.gift-for .avatar.large {
+  position: relative;
+  width: 84px;
+  height: 84px;
+  font-size: 31px;
+}
+.gift-for > svg {
+  position: absolute;
+  fill: #f7a81b;
+  opacity: 0.8;
+  transform: translate(var(--x), var(--y));
+}
+.gift-for > svg:nth-of-type(odd) {
+  fill: #ffd75e;
+}
+.gift-hero h3 {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gift-hero p {
+  max-width: 300px;
+  color: color-mix(in srgb, var(--text) 66%, transparent);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+/* The light plate goes to the chosen tab. */
+.tabs.sliding {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--all), 1fr);
+}
+.tabs.sliding > i {
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: calc((100% - 4px) / var(--all));
+  border-radius: 8px;
+  background: rgb(140 160 180 / 24%);
+  translate: calc(100% * var(--at));
+}
+[data-theme="light"] .tabs.sliding > i {
+  background: #fff;
+  box-shadow: 0 1px 4px rgb(20 35 50 / 16%);
+}
+.tabs.sliding.sliding button {
+  position: relative;
+  background: none;
+  box-shadow: none;
+}
+.tabs.sliding button[aria-pressed="false"] {
+  color: color-mix(in srgb, var(--text) 66%, transparent);
+}
+
+/* The cards */
+.gifting .gifts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 156px;
+  gap: 10px;
+}
+.gifting .gifts > * {
+  align-content: end;
+  gap: 8px;
+  padding: 0 3px 11px;
+  border-radius: 14px;
+  background: var(--card);
+}
+/* What is not seen costs nothing: there can be hundreds of them. */
+.gifting .gifts > button {
+  content-visibility: auto;
+  contain-intrinsic-height: 156px;
+}
+.gifting .gifts > button:hover:enabled {
+  background: color-mix(in srgb, var(--text) 5%, var(--card));
+}
+.gifting .gifts > button:disabled {
+  opacity: 1;
+}
+.gifting .gifts > button:disabled :is(.figure, .price) {
+  opacity: 0.42;
+  filter: saturate(0.5);
+}
+.gifting .gifts em {
+  top: 7px;
+  left: 10px;
+  z-index: 1;
+  font-size: 11px;
+  font-weight: 550;
+}
+.gifting .gifts > .unique em {
+  opacity: 0.85;
+}
+.price {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 11px 0 8px;
+  border-radius: 13px;
+  background: rgb(240 178 59 / 16%);
+  color: #f3bb4f;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.price .stars {
+  gap: 3px;
+  color: inherit;
+}
+[data-theme="light"] .price {
+  background: rgb(240 170 40 / 17%);
+  color: #9a6200;
+}
+.gifting .gifts > .unique .price {
+  background: rgb(0 0 0 / 26%);
+  color: #fff;
+}
+.gifting .gifts > .unique .stars {
+  padding: 0;
+  background: none;
+}
+.figure {
+  position: relative;
+  display: block;
+  flex: none;
+}
+.figure > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.figure > canvas:first-child {
+  opacity: 0;
+}
+.figure[data-there] > canvas:first-child {
+  opacity: 1;
+}
+.figure[data-moves] > canvas:first-child {
+  opacity: 0;
+  transition: none;
+}
+.figure > :not(canvas:first-child) {
+  opacity: 0;
+}
+.figure[data-moves] > :not(canvas:first-child) {
+  opacity: 1;
+}
+/* This gift is in the middle of the window now. */
+[data-away] > .figure {
+  visibility: hidden;
+}
+.gift-none {
+  padding-top: 40px;
+  color: var(--dim);
+  text-align: center;
+}
+.gift-alert {
+  position: absolute;
+  z-index: 3;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  width: fit-content;
+  margin: 0 auto;
+  padding: 9px 15px;
+  border-radius: 12px;
+  background: var(--menu);
+  box-shadow: var(--lift-high);
+}
+
+/* What their owners sell */
+.market {
+  padding-top: 58px;
+}
+.market-find {
+  display: flex;
+  gap: 8px;
+}
+.market-find input {
+  flex: 1;
+  min-width: 0;
+}
+.market-find select {
+  height: 38px;
+  border-radius: 10px;
+}
+
+/* On a light window the usual field would not be seen. */
+[data-theme="light"] :is(.market-find > *, .gift-wish) {
+  background-color: var(--card);
+}
+
+/* The chosen gift */
+.gift-scene {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  overflow: hidden auto;
+  outline: none;
+  container-type: size;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 78px;
+  scrollbar-width: none;
+}
+/* The gift stands in the middle of what the fields below leave free. */
+.gift-plate,
+.gift-flies {
+  --rise: clamp(54px, calc(50cqh - 254px), 110px);
+}
+.gift-plate:has(> .painted),
+.gift-plate:has(> .painted) + .gift-flies {
+  --rise: clamp(54px, calc(50cqh - 288px), 90px);
+}
+.gift-plate {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background: var(--sheet);
+}
+.gift-show {
+  position: relative;
+  isolation: isolate;
+  flex: 1 0 auto;
+  overflow: hidden;
+  min-height: calc(var(--rise) + 290px);
+  padding: calc(var(--rise) + 186px) 40px 0;
+  text-align: center;
+}
+.gift-show.painted {
+  min-height: calc(var(--rise) + 250px);
+  color: #fff;
+}
+.gift-show .gift-number {
+  margin-top: 1px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+/* The wish as it will be read in the chat. */
+.gift-show p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.gift-show h3 {
+  overflow: hidden;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gift-light {
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--rise) - 130px) 0 auto;
+  height: 420px;
+  background: radial-gradient(
+    215px 205px at 50% 214px,
+    rgb(247 184 59 / 25%),
+    rgb(247 184 59 / 8%) 55%,
+    transparent 100%
+  );
+}
+[data-theme="light"] .gift-light {
+  background: radial-gradient(
+    215px 205px at 50% 214px,
+    rgb(255 190 60 / 34%),
+    rgb(255 200 90 / 12%) 55%,
+    transparent 100%
+  );
+}
+.gift-show .backdrop canvas {
+  transform: translate(
+    calc(var(--turn-x, 0) * -9px),
+    calc(var(--turn-y, 0) * -9px)
+  );
+}
+.gift-flies {
+  position: absolute;
+  z-index: 1;
+  top: var(--rise);
+  left: calc(50% - 86px);
+  width: 172px;
+  height: 172px;
+  pointer-events: none;
+}
+/* Its shadow. In the card there is none yet. */
+.gift-flies::after {
+  content: "";
+  position: absolute;
+  inset: auto 22% -7px;
+  height: 16px;
+  background: radial-gradient(closest-side, rgb(0 0 0 / 34%), transparent);
+}
+[data-theme="light"] .gift-flies::after {
+  background: radial-gradient(closest-side, rgb(40 50 60 / 22%), transparent);
+}
+.gift-flies > .figure {
+  z-index: 1;
+  transform: perspective(520px) rotateY(calc(var(--turn-x, 0) * 20deg))
+    rotateX(calc(var(--turn-y, 0) * -20deg));
+}
+.gift-rest {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 0;
+}
+.gift-rest > .traits {
+  padding: 2px 12px;
+  border-radius: var(--plate);
+  background: var(--card);
+}
+.gift-rest .traits > div {
+  padding: 9px 0;
+  border-color: var(--line);
+}
+.gift-stock {
+  display: grid;
+  gap: 7px;
+  color: var(--dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gift-stock > span {
+  display: flex;
+  justify-content: space-between;
+}
+.gift-stock b {
+  color: var(--text);
+  font-weight: 600;
+}
+.gift-stock > i {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(
+      90deg,
+      #f7a81b,
+      #ffd75e calc(var(--left) * 100%),
+      transparent 0
+    )
+    var(--press);
+}
+.gift-wish {
+  display: block;
+  padding-bottom: 4px;
+  border-radius: var(--plate);
+  background: var(--field);
+}
+.gift-wish:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 62%, transparent);
+}
+.sheet .gift-wish textarea {
+  display: block;
+  width: 100%;
+  padding-bottom: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+/* How much is left to write has a line of its own. */
+.gift-wish small {
+  display: block;
+  height: 16px;
+  padding-right: 12px;
+  color: var(--dim);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-align: right;
+}
+.gift-rest .option {
+  padding: 7px 14px;
+}
+.gift-foot {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 8px;
+  margin: 0 -16px;
+  padding: 4px 16px 16px;
+  background: linear-gradient(transparent, var(--sheet) 14px);
+  text-align: center;
+}
+.gift-foot .primary.wide {
+  gap: 7px;
+  height: 46px;
+  margin: 0;
+  border-radius: 12px;
+  font-size: 15px;
+}
+/* In a low window the gift is smaller, so that nothing hides behind the button. */
+@container (height < 620px) {
+  .gift-plate.gift-plate.gift-plate,
+  .gift-plate + .gift-flies.gift-flies.gift-flies {
+    --rise: 34px;
+  }
+  .gift-flies {
+    left: calc(50% - 62px);
+    width: 124px;
+    height: 124px;
+  }
+  .gift-flies > .figure {
+    width: 100% !important;
+    height: 100% !important;
+  }
+  .gift-show {
+    min-height: calc(var(--rise) + 184px);
+    padding-top: calc(var(--rise) + 132px);
+  }
+  .gift-show.painted {
+    min-height: calc(var(--rise) + 186px);
+  }
+  .gift-rest {
+    gap: 9px;
+    padding-top: 10px;
+  }
+  .gift-rest .traits > div {
+    padding: 5px 0;
+  }
+  /* Two whole lines. What is scrolled away hides under the edge, not over it. */
+  .sheet .gift-wish textarea {
+    height: calc(2lh + 10px);
+    min-height: 0;
+    padding-block: 0;
+    border: solid transparent;
+    border-width: 8px 0 2px;
+  }
+  .gift-foot {
+    padding-bottom: 12px;
+  }
+}
+/* As many whole lines of the wish as there is room for: nothing below moves. */
+@container (620px <= height < 670px) or (height < 545px) {
+  .gift-show:has(+ .gift-rest .gift-stock) p {
+    -webkit-line-clamp: 3;
+  }
+}
+@container (height < 525px) {
+  .gift-show:has(+ .gift-rest .gift-stock) p {
+    -webkit-line-clamp: 2;
+  }
+}
+@container (height < 505px) {
+  .gift-show:has(+ .gift-rest .gift-stock) p {
+    -webkit-line-clamp: 1;
+  }
+}
+@container (height < 500px) {
+  .gift-show p {
+    -webkit-line-clamp: 3;
+  }
+}
+@container (height < 480px) {
+  .gift-show p {
+    -webkit-line-clamp: 2;
+  }
+}
+@container (height < 460px) {
+  .gift-show p {
+    -webkit-line-clamp: 1;
+  }
+}
+
+/* The received ones */
+.gifts-count {
+  margin: -2px 2px 0;
+  color: var(--dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.gifts > .unique {
+  isolation: isolate;
+  overflow: hidden;
+  color: #fff;
+}
+.gifts > .unique .stars {
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 34%);
+}
+.gift-motion {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.gift-motion > *,
+.figure > * {
+  pointer-events: none;
+}
+.gift-run {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+.gift-motion:has(.gift-run :is([data-drawn], video)) > :first-child {
+  visibility: hidden;
+}
+.gift-run:has(:is([data-drawn], video)) {
+  visibility: visible;
+}
+.gifts.mine {
+  grid-auto-rows: 138px;
+  gap: 9px;
+}
+.gifts.mine > * {
+  align-content: end;
+  gap: 7px;
+  padding: 0 3px 10px;
+  border-radius: 16px;
+  background:
+    radial-gradient(
+      72px 62px at 50% 42%,
+      color-mix(in srgb, var(--text) 7%, transparent),
+      transparent
+    ),
+    var(--card);
+}
+.gifts.mine > button:hover:enabled {
+  background:
+    radial-gradient(
+      78px 68px at 50% 42%,
+      color-mix(in srgb, var(--text) 13%, transparent),
+      transparent
+    ),
+    color-mix(in srgb, var(--text) 4%, var(--card));
+}
+.gifts.mine .gift-art {
+  position: relative;
+  width: 84px;
+  height: 84px;
+}
+.gifts.mine > [data-hidden] .gift-motion {
+  opacity: 0.85;
+}
+.gifts.mine > [data-hidden] > .avatar {
+  opacity: 0.45;
+}
+.gifts.mine > button > .avatar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
+}
+.gift-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 24px;
+}
+.gift-line small {
+  overflow: hidden;
+  min-width: 0;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gift-line small {
+  padding-inline: 4px;
+}
+.gift-line .price {
+  height: 24px;
+  padding: 0 9px 0 6px;
+}
+/* Only the owner sees it. */
+.gift-veil {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: auto;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 46%);
+  color: #fff;
+}
+
+/* The card of one gift */
+.sheet.box.gift-card {
+  width: min(396px, calc(100vw - 24px));
+  background: var(--sheet);
+}
+/* The card always has room for everything, a bar would only come and go. */
+.gift-card > .sheet-body {
+  gap: 0;
+  padding: 0;
+  scrollbar-width: none;
+}
+.sheet.box > header .gift-more.flat {
+  right: 50px;
+}
+.gift-card.painted:not([data-scrolled]) > header .flat {
+  background: rgb(0 0 0 / 22%);
+}
+.gift-card.painted:not([data-scrolled]) > header .flat:hover {
+  background: rgb(0 0 0 / 36%);
+}
+.gift-stage {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  flex: none;
+  justify-items: center;
+  overflow: hidden;
+  padding: 38px 28px 18px;
+  text-align: center;
+}
+.painted > .sheet-body > .gift-stage,
+.gift-card.painted .gift-stage {
+  color: #fff;
+}
+.gift-stage > .gift-light {
+  inset: -102px 0 auto;
+}
+.gift-figure {
+  position: relative;
+  width: 148px;
+  height: 148px;
+  margin-bottom: 14px;
+}
+.gift-figure::before {
+  content: "";
+  position: absolute;
+  inset: auto 20% -7px;
+  height: 15px;
+  background: radial-gradient(closest-side, rgb(0 0 0 / 32%), transparent);
+}
+[data-theme="light"] .gift-card:not(.painted) .gift-figure::before {
+  background: radial-gradient(closest-side, rgb(40 50 60 / 20%), transparent);
+}
+.gift-figure > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: perspective(520px) rotateY(calc(var(--turn-x, 0) * 20deg))
+    rotateX(calc(var(--turn-y, 0) * -20deg));
+}
+.gift-stage .backdrop canvas {
+  transform: translate(
+    calc(var(--turn-x, 0) * -9px),
+    calc(var(--turn-y, 0) * -9px)
+  );
+}
+.gift-stage h3 {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gift-stage p {
+  max-width: 300px;
+  margin-top: 3px;
+  color: color-mix(in srgb, currentColor 66%, transparent);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.gift-about {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 16px 16px;
+}
+.gift-card.painted .gift-about {
+  padding-top: 14px;
+}
+/* A table with a frame: what it is on the left, how it is on the right. */
+.gift-table {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--card);
+}
+.gift-table .traits > div {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr);
+  gap: 0;
+  min-height: 36px;
+  padding: 0;
+}
+.gift-table .traits > div + div,
+.late .traits > div:first-child {
+  border-top: 1px solid var(--line);
+}
+.gift-table .traits dt {
+  display: flex;
+  align-items: center;
+  padding: 7px 12px;
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+  font-size: 13.5px;
+}
+.gift-table .traits dd {
+  justify-content: flex-start;
+  gap: 3px 9px;
+  padding: 6px 12px;
+  text-align: left;
+}
+.gift-table .who {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.gift-table .who > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gift-table .who .avatar,
+.gift-nobody {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  font-size: 10.5px;
+}
+.gift-nobody {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--press);
+  color: var(--dim);
+}
+.gift-pill {
+  flex: none;
+  height: 23px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+/* Gold and blue are too light for small letters on white. */
+[data-theme="light"] .gift-table .stars {
+  color: #9a6200;
+}
+[data-theme="light"] .gift-pill {
+  color: color-mix(in oklab, var(--accent) 76%, #000);
+}
+.gift-pill:hover:enabled {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.gift-table .waiting {
+  width: 92px;
+  height: 11px;
+  margin: 5px 0;
+  border-radius: 6px;
+  background: rgb(128 140 152 / 20%);
+}
+/* The rows that come later open the place for themselves. */
+.late {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.late[data-on] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.late > div {
+  overflow: hidden;
+  min-height: 0;
+}
+.gift-words {
+  padding: 9px 12px 10px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  user-select: text;
+}
+.gift-first,
+.gift-own > p,
+.gift-note {
+  color: var(--dim);
+  font-size: 13.5px;
+  line-height: 1.4;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.gift-first > span {
+  display: block;
+}
+/* Whether the others see it. It stays in sight under a long table. */
+.gift-own {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 10px;
+  margin: 6px -16px -16px;
+  padding: 0 16px 16px;
+  background: var(--sheet);
+}
+/* A long table goes away under it softly. */
+.gift-own::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: 16px;
+  background: linear-gradient(transparent, var(--sheet));
+  pointer-events: none;
+}
+.gift-own > [role="alert"] {
+  color: var(--danger);
+}
+.gift-own > .wide.wide {
+  justify-content: center;
+  height: 42px;
+  border-radius: 12px;
+  font-weight: 550;
+  text-align: center;
+}
+.gift-own > .wide:not(.primary) {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+.gift-own > .wide:not(.primary):hover {
+  background: color-mix(in srgb, var(--text) 13%, transparent);
+}
+/* The question before it goes */
+.sheet.box.gift-part {
+  width: min(340px, calc(100vw - 24px));
+}
+.gift-part p {
+  text-align: center;
+  line-height: 1.4;
+  text-wrap: balance;
+}
+.gift-gain {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 6px 0 4px;
+}
+.gift-gain b {
+  font-size: 34px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Movement */
+:root:not([data-still]) {
+  .gift-figure > *,
+  .gift-stage .backdrop canvas {
+    transition: transform 0.3s var(--ease);
+  }
+  .gifts.mine > button {
+    transition:
+      background var(--quick),
+      scale 0.2s var(--ease);
+  }
+  .gifts.mine .gift-art {
+    transition: scale 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+  .gifts.mine > button:hover:enabled .gift-art {
+    scale: 1.07;
+  }
+  .gifts.mine > button:active:enabled {
+    scale: 0.97;
+  }
+  .gift-for > svg {
+    animation: spark 0.7s cubic-bezier(0.16, 0.9, 0.3, 1) var(--wait) backwards;
+  }
+  .gift-page {
+    transition: opacity 0.3s;
+  }
+  .gift-page[data-back] {
+    animation: page-back var(--page) var(--soft);
+  }
+  .market {
+    animation: page-in var(--page) var(--soft);
+  }
+  .gifting .gifts:not([data-first]) {
+    animation: fade var(--fade) var(--soft);
+  }
+  .gifting .gifts[data-first] > button {
+    animation: gift-in 0.42s var(--ease) calc(var(--order) * 22ms) backwards;
+  }
+  .tabs.sliding > i {
+    transition: translate 0.3s var(--ease);
+  }
+  .figure[data-there=""] > canvas:first-child {
+    transition: opacity 0.2s;
+  }
+  .gifting .gifts > button > .figure {
+    transition: scale 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+  .gifting .gifts > button {
+    transition:
+      background var(--quick),
+      scale 0.2s var(--ease);
+  }
+  .gifting .gifts > button:hover:enabled > .figure {
+    scale: 1.08;
+  }
+  .gifting .gifts > button:active:enabled {
+    scale: 0.97;
+  }
+  .gift-blank {
+    animation: gift-wait 1.3s ease-in-out infinite alternate;
+  }
+  .gift-show .backdrop canvas,
+  .gift-flies > .figure {
+    transition: transform 0.3s var(--ease);
+  }
+  .gift-rest > * {
+    animation: gift-in 0.36s var(--ease) 0.14s backwards;
+  }
+  .gift-rest > * + * {
+    animation-delay: 0.18s;
+  }
+  .gift-rest > * + * + * {
+    animation-delay: 0.22s;
+  }
+  .gift-flies::after {
+    animation: fade 0.26s 0.24s backwards;
+  }
+  .gift-flies::after,
+  .gift-rest,
+  .gift-show > :is(h3, p) {
+    transition: opacity 0.14s;
+  }
+  .gift-show > :is(h3, p) {
+    animation: fade 0.24s 0.2s backwards;
+  }
+  .gift-alert {
+    animation: gift-in 0.3s var(--ease);
+  }
+}
+/* The others step back while one grows. */
+.gifting:has(> .sheet-body .gift-scene:not([data-leaving])) .gift-page {
+  opacity: 0.25;
+}
+[data-leaving] .gift-flies::after,
+[data-leaving] :is(.gift-rest, .gift-show > :is(h3, p)) {
+  opacity: 0;
+}
+@keyframes gift-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes gift-wait {
+  to {
+    opacity: 0.45;
+  }
+}

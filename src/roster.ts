@@ -29,7 +29,7 @@ const watch = (f: () => void) => {
   return () => void listeners.delete(f)
 }
 // Whether the list in the menu is folded. The same for all accounts, as the menu is one.
-const FOLD = "rustgram.accounts"
+const FOLD = "potsangram.accounts"
 export function folded() {
   try {
     return localStorage.getItem(FOLD) === "folded"
@@ -95,14 +95,20 @@ const reasons: Record<string, string> = {
   call: "Сначала закончите звонок.",
   many: "Больше десяти аккаунтов добавить нельзя.",
   storage: "Не удалось сохранить данные нового аккаунта на диск.",
+  last: "Это единственный аккаунт, убрать его нельзя.",
+  busy: "Аккаунт ещё подключается. Попробуйте через несколько секунд.",
+  gone: "Список аккаунтов изменился. Попробуйте ещё раз.",
 }
-const ask = (cmd: string, args?: { slot: number }) =>
+export const whyNot = (e: unknown) =>
+  reasons[String(e)] ?? "Не удалось сменить аккаунт. Попробуйте ещё раз."
+const ask = (cmd: string, args?: { slot: number } | { order: number[] }) =>
   call<number>(cmd, args).catch((e) => {
-    throw (
-      reasons[String(e)] ?? "Не удалось сменить аккаунт. Попробуйте ещё раз."
-    )
+    throw whyNot(e)
   })
 export const switchTo = (slot: number) => ask("account_switch", { slot })
 export const addAccount = () => ask("account_add")
 // Only an account that is not entered yet.
 export const dropAccount = (slot: number) => ask("account_drop", { slot })
+// Any other, not only the one that is shown.
+export const leaveAccount = (slot: number) => ask("account_leave", { slot })
+export const arrange = (order: number[]) => ask("account_arrange", { order })

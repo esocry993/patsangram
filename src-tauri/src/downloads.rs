@@ -62,9 +62,22 @@ pub struct Attachment {
     pub selected: Option<crate::media::SelectedFile>,
 }
 
+// What the page may do with the file of a message.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Access {
+    // The message is to disappear, or nothing is known of it.
+    #[default]
+    Hidden,
+    // It is seen and heard as in any client, but never copied, saved or forwarded.
+    Seen,
+    Free,
+}
 pub fn eligible(m: &Value) -> bool {
-    m["can_be_saved"] == true
-        && m["self_destruct_type"].is_null()
+    m["can_be_saved"] == true && lasting(m)
+}
+// Not meant to disappear by itself.
+pub fn lasting(m: &Value) -> bool {
+    m["self_destruct_type"].is_null()
         && m["self_destruct_in"].as_f64().unwrap_or_default() == 0.0
         && m["auto_delete_in"].as_f64().unwrap_or_default() == 0.0
         && m["restriction_info"].is_null()
@@ -202,6 +215,14 @@ impl Attachment {
             song.art = 0;
             song.cover = a.ready;
         }
+        Some(a)
+    }
+    pub fn shown(c: &Value, access: Access) -> Option<Self> {
+        if access == Access::Hidden {
+            return None;
+        }
+        let mut a = Self::parse(c)?;
+        a.locked |= access == Access::Seen;
         Some(a)
     }
     pub fn parse(c: &Value) -> Option<Self> {
@@ -406,7 +427,8 @@ pub async fn save_attachment(app: tauri::AppHandle, key: String) -> Result<bool,
         let Some(target) = rfd::FileDialog::new().set_file_name(a.name).save_file() else {
             return Ok(false);
         };
-        let (_, source) = resolve(&app, &key).ok_or(())?;
+        // The chat can become protected while the save dialog is open.
+        let (_, source) = resolve(&app, &key).filter(|(a, _)| !a.locked).ok_or(())?;
         if target.canonicalize().ok().as_ref() == Some(&source) {
             return Err(());
         }
@@ -660,6 +682,15 @@ mod tests {
         assert!(Attachment::parse(&c).is_none());
         assert!(!eligible(&json!({"can_be_saved":true,"auto_delete_in":1})));
         assert!(!eligible(&json!({"can_be_saved":false})));
+        // It is not to be taken away, but there is no reason to hide it.
+        assert!(lasting(&json!({"can_be_saved":false})));
+        assert!(!lasting(
+            &json!({"can_be_saved":false,"self_destruct_in":3.0})
+        ));
+        let c = json!({"@type":"messagePhoto","photo":{"sizes":[{"type":"x","width":9,"height":9,"photo":{"id":5,"size":1,"local":{},"remote":{}}}]}});
+        assert!(Attachment::shown(&c, Access::Hidden).is_none());
+        assert!(Attachment::shown(&c, Access::Seen).unwrap().locked);
+        assert!(!Attachment::shown(&c, Access::Free).unwrap().locked);
         assert_eq!(filename("../folder\\dev:1", "file"), "folderdev1");
     }
 }

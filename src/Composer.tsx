@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react"
-import { invoke } from "./ipc"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { account, invoke } from "./ipc"
 import {
   Attached,
   lighten,
@@ -27,7 +27,15 @@ import { Icon } from "./icons"
 import type { Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { Sheet, type Point } from "./Picker"
-import { base64, quietly } from "./native"
+import { quietly } from "./native"
+import { DropArea, MOST } from "./Drop"
+import {
+  prepare,
+  stage,
+  preview,
+  reaches,
+  drop as dropFile,
+} from "./paste"
 import { useQuoted } from "./quoted"
 import { RecordButton, Recorder, type Recording } from "./Recorder"
 import { change as setSettings, useSettings } from "./settings"
@@ -47,6 +55,7 @@ export type Work = {
   plain?: string
   editing?: { id: number; draft: Draft }
 }
+const TOO_MANY = `За один раз отправляется до ${MOST} файлов, остальные не вошли.`
 export const blank: Work = { draft: { text: "", entities: [] } }
 
 // In place of the text field where the user cannot write.
@@ -127,7 +136,10 @@ export function Composer({
   const [attach, setAttach] = useState<Point>()
   const [panel, setPanel] = useState(false)
   const [recording, setRecording] = useState<{ held?: Point }>()
-  const [over, setOver] = useState(false)
+  // How many files are being carried over the window.
+  const [carried, setOver] = useState(0)
+  const over = useRef(0)
+  const root = useRef<HTMLDivElement>(null)
   // A sticker or a GIF that waits for a word of the user.
   const [asked, setAsked] = useState<Special>()
   // The keyboard that was folded by hand.
@@ -158,7 +170,10 @@ export function Composer({
         (edited!.plain && !text.trim()) ||
         (original.text === text &&
           sameStyles(original.entities, draft.entities))
-      : (!files.length && !text.trim()) || lost)
+      : (!files.length && !text.trim()) ||
+        lost ||
+        // It is not known yet how many of them there will be.
+        files.some((f) => f.checking))
   const patch = (next: Partial<Work>) => change((old) => ({ ...old, ...next }))
   const write = (next: Draft) =>
     change((old) =>
@@ -194,9 +209,47 @@ export function Composer({
     window.addEventListener("keydown", typed)
     return () => window.removeEventListener("keydown", typed)
   }, [])
+  const visible = useMemo(() => files.filter((f) => !f.checking), [files])
+  // Two paste events can arrive before React renders the first one.
+  const incoming = useRef(files)
+  incoming.current = files
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+  // Work survives a chat or account change. Pick up unfinished tiles on return.
+  useEffect(() => {
+    let here = true
+    for (const f of files) {
+      if (!f.pending) continue
+      void f.pending.ready.then((result) => {
+        if (!here) return
+        if (result === null) setIssue("Не удалось прикрепить файл.")
+        change((old) => {
+          const left = old.files?.flatMap((item) =>
+            item.token !== f.token ? [item] : result ? [result] : [],
+          )
+          return {
+            ...old,
+            files: left,
+            ...(left?.length ? {} : { manner: undefined }),
+          }
+        })
+      })
+    }
+    return () => {
+      here = false
+    }
+  }, [files])
   function discard(one?: Upload) {
-    const left = one ? files.filter((f) => f !== one) : []
+    if (busy) return
+    for (const file of one ? [one] : files) file.pending?.cancel()
+    const left = one ? files.filter((f) => f.token !== one.token) : []
     patch({ files: left, ...(left.length ? {} : { manner: undefined }) })
+    if (one?.pending) return
     command({ kind: "discard", chat: chat.id, token: one?.token }).catch(
       () => {},
     )
@@ -208,7 +261,8 @@ export function Composer({
     return true
   }
   async function send(how?: How) {
-    if (blocked) return
+    // What was pasted a moment ago may not be on the screen yet.
+    if (blocked || incoming.current.some((f) => f.checking)) return
     setBusy(true)
     setIssue("")
     try {
@@ -221,13 +275,26 @@ export function Composer({
         })
         patch({ editing: undefined })
       } else {
+        const selected = incoming.current
+        const ready = selected.length
+          ? await Promise.all(
+              selected.map((file) => file.pending?.ready ?? file),
+            )
+          : []
+        if (!mounted.current) return
+        if (ready.includes(null)) {
+          setIssue("Не удалось прикрепить файл.")
+          return
+        }
+        const attachments = ready.flatMap((f) => (f ? [f.token] : []))
+        if (selected.length && !attachments.length) return
         await command({
           kind: "send",
           chat: chat.id,
           ...draft,
           answer: work.answer,
           quote: work.quote,
-          attachments: files.map((f) => f.token),
+          attachments,
           ...manner,
           plain: !!work.plain,
           how,
@@ -274,7 +341,7 @@ export function Composer({
     )
   }
   const offer = s.confirmSticker ? setAsked : sendSpecial
-  async function choose(format: Format) {
+  async function choose(format: Format | "any") {
     setPicking(true)
     setIssue("")
     try {
@@ -297,7 +364,11 @@ export function Composer({
     }
   }
   // New files stand after those that are here already.
-  async function put(picked: Upload[]) {
+  async function put(chosen: Upload[]) {
+    const picked = chosen.slice(0, Math.max(0, MOST - files.length))
+    const extra = chosen.slice(picked.length)
+    for (const f of extra) dropFile(account(), chat.id, f.token)
+    if (extra.length) setIssue(TOO_MANY)
     if (!picked.length) return
     const many = picked.length + files.length > 1
     const light = await Promise.all(picked.map((f) => lighten(f, many)))
@@ -309,59 +380,88 @@ export function Composer({
   }
   // A photo that was drawn on is a new file of the program, the chosen one is not touched.
   async function edit(file: Upload, picture: Blob) {
-    const data = await base64(picture)
-    const made = await invoke<Upload>("paste_file", {
-      chat: chat.id,
-      name: file.name.replace(/\.\w+$/, "") + ".jpg",
-      data,
-    })
-    const drop = (token: string) =>
-      command({ kind: "discard", chat: chat.id, token }).catch(() => {})
+    const slot = account()
+    const made = await stage(
+      chat.id,
+      file.name.replace(/\.\w+$/, "") + ".jpg",
+      picture,
+      slot,
+    )
     // Telegram takes no photo that is a thin strip.
     if (made.format !== "photo") {
-      void drop(made.token)
+      dropFile(slot, chat.id, made.token)
       throw Error("photo")
     }
-    made.preview = "data:image/jpeg;base64," + data
-    const light = await lighten(made, files.length > 1)
+    made.preview = await preview(picture, files.length > 1)
+    if (!mounted.current) {
+      dropFile(slot, chat.id, made.token)
+      return
+    }
     change((old) => ({
       ...old,
-      files: old.files?.map((f) => (f.token === file.token ? light : f)),
+      files: old.files?.map((f) => (f.token === file.token ? made : f)),
     }))
-    void drop(file.token)
+    dropFile(slot, chat.id, file.token)
   }
+  // Ctrl+V pressed twice in a hurry, or held, is one paste even when the first is ready.
+  const pasted = useRef<{ at: number; files: File[] }>({ at: 0, files: [] })
   // Pictures from the clipboard or files dropped on the chat.
-  async function take(all: File[]) {
-    if (!all.length || picking || editing) return
-    setPicking(true)
-    setIssue("")
-    for (const given of all.slice(0, 50)) if (!(await bring(given))) break
-    setPicking(false)
-    editor.current?.focus()
-  }
-  async function bring(given: File) {
-    try {
-      if (given.size > 50 * 1024 * 1024) throw Error("size")
-      const data = await base64(given)
-      const picked = await invoke<Upload>("paste_file", {
-        chat: chat.id,
-        name: given.name || "image.png",
-        data,
-      })
-      if (picked.format === "photo")
-        picked.preview = `data:${given.type || "image/png"};base64,${data}`
-      await put([picked])
-      return true
-    } catch {
-      setIssue(
-        given.size > 50 * 1024 * 1024
-          ? "Файлы больше 50 МБ прикрепляйте скрепкой."
-          : "Не удалось прикрепить файл.",
+  function take(all: File[], paste = false) {
+    if (!all.length || picking || editing || busy) return
+    const current = incoming.current
+    // A second Ctrl+V can arrive after just the first file of a batch has finished.
+    const batches = new Set(
+      current.flatMap((f) => (f.pending ? [f.pending.batch] : [])),
+    )
+    const now = performance.now()
+    const hurry =
+      paste && current.length && now - pasted.current.at < 700
+        ? pasted.current.files
+        : []
+    const previous = paste
+      ? [...new Set([...hurry, ...[...batches].flatMap((batch) => [...batch])])]
+      : []
+    const batch = new Set<File>()
+    const added: Upload[] = []
+    const show = (token: string, preview?: string) =>
+      change((old) => ({
+        ...old,
+        files: old.files?.map((f) =>
+          f.token === token ? { ...f, checking: false, preview } : f,
+        ),
+      }))
+    // By its path a file of any size is taken, by its bytes only a small one.
+    const light = all.filter((f) => reaches() || f.size <= 50 * 1024 * 1024)
+    const heavy = all.filter((f) => !light.includes(f)).map((f) => f.name)
+    const room = Math.max(0, MOST - current.length)
+    const notes: string[] = []
+    if (heavy.length)
+      notes.push(
+        `Больше 50 МБ: ${heavy.slice(0, 3).join(", ")}${heavy.length > 3 ? ` и ещё ${heavy.length - 3}` : ""}. Такие прикрепляйте ${current.length || light.length ? "кнопкой «Добавить»" : "скрепкой"}.`,
       )
-    }
+    if (light.length > room) notes.push(TOO_MANY)
+    setIssue(notes.join(" "))
+    if (paste)
+      pasted.current = { at: now, files: [...hurry, ...light.slice(0, room)] }
+    for (const given of light.slice(0, room))
+      added.push(
+        prepare(
+          chat.id,
+          given,
+          current.length + all.length > 1,
+          batch,
+          previous,
+          show,
+        ),
+      )
+    if (!added.length) return
+    incoming.current = [...current, ...added]
+    change((old) => ({ ...old, files: [...(old.files ?? []), ...added] }))
   }
   const latest = useRef(take)
   latest.current = take
+  const closed = useRef(false)
+  closed.current = picking || busy || !!editing || !!recording
   useEffect(() => {
     const chosen = (e: ClipboardEvent) => {
       // More pictures may be added while the window with the first ones is open.
@@ -369,25 +469,66 @@ export function Composer({
       const files = [...(e.clipboardData?.files ?? [])]
       if (!files.length) return
       e.preventDefault()
-      void latest.current(files)
+      latest.current(files, true)
     }
     // Files are accepted over the whole conversation.
-    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files")
-    const enter = (e: DragEvent) => files(e) && setOver(true)
-    const leave = (e: DragEvent) => !e.relatedTarget && setOver(false)
-    const drop = (e: DragEvent) => {
-      setOver(false)
-      if (files(e)) void latest.current([...e.dataTransfer!.files])
+    // Not while something else is open or being done: then a drop would be lost.
+    const files = (e: DragEvent) =>
+      !!e.dataTransfer?.types.includes("Files") &&
+      !closed.current &&
+      !document.querySelector("dialog[open]:not(.attached)")
+    // Over the list of chats they would go to a chat that nobody meant.
+    const inside = (e: DragEvent) => {
+      const box = root.current?.closest(".conversation")
+      const r = box?.getBoundingClientRect()
+      const [x, y] = [e.clientX, e.clientY]
+      return !!r && x >= r.left && x < r.right && y >= r.top && y < r.bottom
     }
-    window.addEventListener("paste", chosen)
-    window.addEventListener("dragenter", enter)
-    window.addEventListener("dragleave", leave)
-    window.addEventListener("drop", drop)
+    // Windows tells about what is carried several times in a second, even when it stands.
+    // When it falls silent, somebody has taken it away without a word.
+    let silent = 0
+    const show = (n: number) => {
+      clearTimeout(silent)
+      if (n) silent = window.setTimeout(() => show(0), 1500)
+      if (over.current === n) return
+      over.current = n
+      setOver(n)
+    }
+    const move = (e: DragEvent) => {
+      if (!files(e)) return
+      const here = inside(e)
+      const room = incoming.current.length < MOST
+      e.preventDefault()
+      e.dataTransfer!.dropEffect = here && room ? "copy" : "none"
+      show(here ? e.dataTransfer!.items.length || 1 : 0)
+    }
+    const leave = (e: DragEvent) => !e.relatedTarget && show(0)
+    const drop = (e: DragEvent) => {
+      show(0)
+      if (files(e) && inside(e)) latest.current([...e.dataTransfer!.files])
+    }
+    // While something is carried there are neither keys nor a pointer. When they come, it
+    // is over, even if nobody has told so. Escape belongs to it and to nothing below.
+    const key = (e: KeyboardEvent) => {
+      if (!over.current) return
+      show(0)
+      if (e.key !== "Escape") return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    const point = () => over.current && show(0)
+    const end = new AbortController()
+    const { signal } = end
+    window.addEventListener("paste", chosen, { signal })
+    window.addEventListener("dragenter", move, { signal })
+    window.addEventListener("dragover", move, { signal })
+    window.addEventListener("dragleave", leave, { signal })
+    window.addEventListener("drop", drop, { signal })
+    window.addEventListener("pointermove", point, { signal })
+    window.addEventListener("keydown", key, { signal, capture: true })
     return () => {
-      window.removeEventListener("paste", chosen)
-      window.removeEventListener("dragenter", enter)
-      window.removeEventListener("dragleave", leave)
-      window.removeEventListener("drop", drop)
+      clearTimeout(silent)
+      end.abort()
     }
   }, [])
   const empty = !editing && !files.length && !text.trim()
@@ -448,7 +589,7 @@ export function Composer({
   )
   const keys = keyboard && keyboard.rows.length > 0 ? keyboard : undefined
   return (
-    <div className="composer">
+    <div className="composer" ref={root}>
       {!editing && !recording && !files.length && (
         <Suggest
           chat={chat}
@@ -461,10 +602,8 @@ export function Composer({
           }
         />
       )}
-      {over && (
-        <div className="drop-hint">Отпустите, чтобы прикрепить файл</div>
-      )}
-      {issue && !files.length && (
+      <DropArea count={carried} held={files.length} />
+      {issue && !visible.length && (
         <p role="alert">
           {issue}
           <button
@@ -476,9 +615,12 @@ export function Composer({
           </button>
         </p>
       )}
-      {files.length > 0 && !editing && (
+      {visible.length > 0 && !editing && (
         <Attached
-          files={files}
+          files={visible}
+          checking={visible.length < files.length}
+          full={files.length >= MOST}
+          back={() => caption.current?.focus()}
           chat={chat}
           manner={manner}
           change={(manner) => patch({ manner })}
@@ -487,11 +629,8 @@ export function Composer({
           close={() => discard()}
           remove={discard}
           edit={edit}
-          add={() =>
-            void choose(
-              files.every((f) => f.format === "file") ? "file" : "photo",
-            )
-          }
+          add={() => void choose("any")}
+          insert={(emoji, id) => caption.current?.insert(emoji, id)}
           blocked={blocked}
           send={(how) => void send(how)}
         >

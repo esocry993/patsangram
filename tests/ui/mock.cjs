@@ -57,6 +57,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
   }
 }
 async function prepare(browser, messages, options, hash, saved) {
+  saved = { version: require("../../package.json").version, ...saved }
   const page = await browser.newPage({
     viewport: { width: 1080, height: 740 },
     locale: "ru-RU",
@@ -104,10 +105,18 @@ async function prepare(browser, messages, options, hash, saved) {
   await page.addInitScript(
     ({ messages, fixtures, avatars, saved, bound }) => {
       // The bang of the start would shake everything that is measured.
-      if (!saved.bang) sessionStorage.setItem("rustgram.bang", "1")
+      if (!saved.bang) sessionStorage.setItem("potsangram.bang", "1")
+      // It is over in a moment, so its pushes are kept to be looked at one by one.
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (frames, how) {
+        if (this.classList.contains("messenger")) window.pushes = { frames, how, marked: "shaken" in this.dataset }
+        return animate.call(this, frames, how)
+      }
       // Without movement the checks do not have to wait for it.
-      if (!localStorage.getItem("rustgram.settings"))
-        localStorage.setItem("rustgram.settings", JSON.stringify({ animations: false, glass: false, ...saved.settings }))
+      if (!localStorage.getItem("potsangram.settings"))
+        localStorage.setItem("potsangram.settings", JSON.stringify({ animations: false, glass: false, ...saved.settings }))
+        if (!saved.before) localStorage.setItem("potsangram.version", saved.version)
+        else if (!localStorage.getItem("potsangram.version")) localStorage.setItem("potsangram.version", saved.before)
       const now = Math.floor(Date.now() / 1000)
       const dialog = (id, title, more) => ({ id, title, kind: "user", peer: id, online: false, preview: "Привет", date: now - id * 4000, avatar: 0, unread: 0, pinned: false, channel: false, saved: false, read: 0, emoji: "", premium: false, verified: false, muted: false, marked: false, write: true, member: true, admin: false, contact: true, blocked: false, tick: "", thumb: 0, archived: false, ...more })
       const dialogs = saved.dialogs?.map((d) => dialog(d.id, d.title, d)) ?? [
@@ -124,7 +133,7 @@ async function prepare(browser, messages, options, hash, saved) {
       window.calls = []
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
-      const inbox = () => structuredClone({ me: 7, presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars ?? 120, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
+      const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
       // Several accounts, see accounts.rs. Everything above is of the first one, the others
       // have one chat each.
       const roster = { revision: 1, active: 0, list: [{ slot: 0, id: 7, name: "Тест", photo: 0, step: "ready", unread: 0 }, ...(saved.accounts ?? [])], waiting: [] }
@@ -148,6 +157,7 @@ async function prepare(browser, messages, options, hash, saved) {
       }
       window.go = (step) => window.tell({ step })
       window.submitted = []
+      window.accounted = []
       const worlds = {}
       const world = (slot) => (worlds[slot] ??= { revision: 1, active: 0, waiting: [], dialogs: [dialog(50 + slot, "Чат аккаунта " + slot)] })
       window.world = world
@@ -162,6 +172,7 @@ async function prepare(browser, messages, options, hash, saved) {
       }
       window.chats = chats
       window.shots = saved.shots
+      window.mini = saved.mini
       // Mirrors messages/format.rs: TDLib returns sorted textEntity objects.
       const formatted = (list) =>
         list
@@ -178,7 +189,7 @@ async function prepare(browser, messages, options, hash, saved) {
         getBlockedMessageSenders: { total_count: 2, senders: [{ "@type": "messageSenderUser", user_id: 31 }, { "@type": "messageSenderUser", user_id: 32 }] },
         getReadDatePrivacySettings: { show_read_date: true },
         getAccountTtl: { days: 548 },
-        getPremiumState: { state: { text: "Подписка до 5 июня 2027 года" }, payment_options: [] },
+    getCloseFriends: { "@type": "users", total_count: 1, user_ids: [31] },
         getPremiumFeatures: {
           features: ["IncreasedLimits", "CustomEmoji", "EmojiStatus", "Business", "LastSeenTimes"].map((n) => ({ "@type": "premiumFeature" + n })),
           limits: [["PinnedChatCount", 5, 10], ["BioLength", 70, 140]].map(([n, a, b]) => ({ type: { "@type": "premiumLimitType" + n }, default_value: a, premium_value: b })),
@@ -245,16 +256,21 @@ async function prepare(browser, messages, options, hash, saved) {
           }
           if (/^account_/.test(cmd)) {
             if (window.barred) throw window.barred
+            if (cmd !== "account_arrange") await window.slowly
             if (cmd === "account_switch") roster.active = o.slot
             if (cmd === "account_add") {
               const slot = Math.max(...roster.list.map((a) => a.slot)) + 1
               roster.list.push({ slot, id: 0, name: "", photo: 0, step: "phone", unread: 0 })
               roster.active = slot
             }
-            if (cmd === "account_drop") {
+            window.accounted.push([cmd, structuredClone(o)])
+            if (cmd === "account_arrange") roster.list = o.order.map((n) => roster.list.find((a) => a.slot === n))
+            if (cmd === "account_drop" || cmd === "account_leave") {
+              // The last one stays in the list and is entered again.
+              if (roster.list.length === 1) return roster.active
               roster.list = roster.list.filter((a) => a.slot !== o.slot)
               delete views[o.slot]
-              roster.active = roster.list[0].slot
+              if (roster.active === o.slot) roster.active = roster.list[0].slot
             }
             window.muster()
             return roster.active
@@ -277,10 +293,33 @@ async function prepare(browser, messages, options, hash, saved) {
             return w.waiting.splice(0).forEach((f) => f())
           }
           if (cmd === "inbox") return o.after === state.revision ? new Promise((f) => state.waiting.push(f)) : inbox()
+          if (cmd === "tray_look") return void (window.trayLook = o.look)
+          if (cmd === "take_file") {
+            window.invoked.push([cmd, { ...o }, slot])
+            // Only a file that lies on the disk has a place, see paste.cjs.
+            const file = window.handed?.get(o.id)
+            if (!file) return null
+            return { token: "t" + (window.pasted = (window.pasted ?? 0) + 1), name: o.name, size: file.size, format: "file" }
+          }
+          if (cmd === "paste_file") {
+            const { chat, name, id, at, size } = options.headers
+            if (!(o instanceof Uint8Array) || !Number(chat) || /[^ -~]/.test(name + id) || o.length > 256 * 1024) throw Error("paste")
+            const pieces = (window.pieces ??= new Map()), whole = pieces.get(id) ?? { got: 0, head: Array.from(o.subarray(0, 4)) }
+            if (whole.got !== Number(at)) throw Error("order")
+            whole.got += o.length
+            pieces.set(id, whole)
+            if (whole.got < Number(size)) return null
+            pieces.delete(id)
+            const file = { chat: Number(chat), name: decodeURIComponent(name), size: whole.got, head: whole.head }
+            window.invoked.push([cmd, file, slot])
+            const token = "t" + (window.pasted = (window.pasted ?? 0) + 1)
+            await window.stageFile?.(file, token)
+            return { token, name: file.name, size: file.size, format: /[.](png|jpe?g|webp)$/i.test(file.name) ? "photo" : "file" }
+          }
           window.invoked.push([cmd, structuredClone(o ?? null), slot])
           if (cmd === "animation") return fixtures[o.key] ?? Promise.reject()
           if (cmd === "avatar") return avatars[o.id] ?? null
-          if (cmd === "alerts") return o.enabled ?? true
+          if (cmd === "alerts") return o.enabled ?? !window.silenced
           if (cmd === "popups") return (window.news ?? []).splice(0)
           if (cmd === "close_popups") return true
           if (cmd === "rest") return window.away ?? 0
@@ -304,7 +343,6 @@ async function prepare(browser, messages, options, hash, saved) {
           if (cmd === "update_ready") return !!window.updated
           if (cmd === "update") return window.stuck ? Promise.reject() : new Promise(() => {})
           if (cmd === "signals") return new Promise((f) => (window.signal = f))
-          if (cmd === "paste_file") return { token: "t" + (window.pasted = (window.pasted ?? 0) + 1), name: o.name, size: o.data.length, format: o.name.endsWith(".pdf") ? "file" : "photo" }
           if (cmd === "staged_photo") return window.staged?.(o) ?? null
           if (cmd === "find_messages") return { hits: [{ chat: 1, id: 1, date: now, title: "Тест", text: "Привет, " + o.query.text }], next: "" }
           if (cmd === "archive") {
@@ -360,6 +398,7 @@ async function prepare(browser, messages, options, hash, saved) {
             if (r.kind === "songs") return { total: 2, next: 2, items: r.from ? [] : [["Утренняя дорога", "Никто", "0"], ["Два берега", "Соседи", "1"]].map(([title, artist, k]) => ({ ...saved.shots[0], key: k.repeat(32) + "-voice.ogg", kind: "audio", name: title + ".mp3", duration: 7, size: 5e6, ready: false, song: { title, artist, cover: false } })) }
             if (r.kind === "commands") return window.commands ?? { commands: [], button: "" }
             if (r.kind === "press") return window.answered?.(r) ?? Promise.reject()
+            if (r.kind === "premium") return { text: "Подписка до 5 июня 2027 года", entities: [], options: [] }
             if (r.kind === "offers") return window.offers ?? [[50, 99], [100, 199], [250, 499], [500, 999], [1000, 1999], [2500, 4999, true], [10000, 19999, true]].map(([stars, amount, more]) => ({ stars, amount, currency: "EUR", more: !!more }))
             if (r.kind === "checkout") return { id: "77", currency: r.currency, total: r.amount, provider: { kind: "smart", token: "pub", url: "", test: false }, seller: "Smart Glocal", pages: [], cards: [], save: true, terms: "https://telegram.org/tos", test: false, ...window.checkout }
             if (r.kind === "pay") return window.paid?.shift() ?? { done: true }
@@ -374,6 +413,7 @@ async function prepare(browser, messages, options, hash, saved) {
             const pack = (from, n, custom) => Array.from({ length: n }, (_, i) => ({ file: from + i, emoji: "🙂", custom: custom ? "53683241706712" + (from + i) : null }))
             if (r.kind === "stickers") return pack(100, window.many ?? 5, r.custom)
             if (r.kind === "symbols") return pack(600, 24, true)
+            if (r.kind === "moods") return window.moods ?? Promise.reject("failed")
             if (r.kind === "packs") return r.custom ? [{ id: "91", title: "Мои эмодзи", size: 12, cover: 910, plain: true }, { id: "92", title: "Котики", size: 20, cover: null, status: true }, ...Array.from({ length: window.packs ?? 0 }, (_, i) => ({ id: String(1000 + i), title: "Набор " + i, size: 20, cover: null }))] : [{ id: "81", title: "Мои стикеры", size: 8, cover: 810 }, { id: "82", title: "Пёсели", size: 30, cover: 820 }]
             if (r.kind === "pack") return pack(Number(r.id) * 100, { 81: 8, 82: 30, 91: 12, 92: 20 }[r.id] ?? 20, r.id[0] === "9" || r.id.length > 2)
             if (r.kind === "set") return { id: "82", title: "Пёсели", stickers: pack(8200, 30), installed: !!window.installed, custom: false }
@@ -400,7 +440,7 @@ async function prepare(browser, messages, options, hash, saved) {
             }
             if (r.kind === "worth") return { currency: "USD", value: 1250, average: true, first: 1.76e9, stars: 500, last: 1.78e9, price: 990 }
             // Only the owner gets the numbers of the gifts, and the hidden ones among them.
-            const kept = (n, hidden) => (r.id === 7 || window.owned ? { id: "g" + n, hidden } : { id: null, hidden: false })
+            const kept = (n, hidden) => ({ own: r.id === 7 || window.owned ? { id: "g" + n, hidden, sell: n === 1 ? 43 : 0, until: n === 1 ? now + (window.period ?? 6 * 86400 + 60) : 0, drop: n === 1 } : null })
             if (r.kind === "received") return { items: [{ ...kept(1, true), pinned: false, sticker: { file: 700, emoji: "🎁" }, date: now, from: { id: 2, name: "Аня", avatar: 501 }, text: "С днём рождения", stars: 50, title: null, private: true, refunded: false, facts: { total: 40000, left: 3 }, paint: null }, { ...kept(2, false), pinned: true, sticker: { file: 701, emoji: "🎁" }, date: now, from: null, text: "", stars: 0, title: "Котик #42", private: false, refunded: false,
               facts: { owner: { id: 1, name: "Тест", avatar: 502 }, address: "", name: "Cat-42", issued: 7000, total: 10000, sale: 0, burned: false, first: { from: { id: 2, name: "Иван" }, to: { id: 1, name: "Тест" }, date: 1.765e9, text: "Держи" },
                 traits: [{ label: "Модель", name: "Космос", rare: "1,5%" }, { label: "Фон", name: "Сирень", rare: "2%" }, { label: "Узор", name: "Звезда", rare: "редкий" }] }, paint: { center: "#7a5cc9", edge: "#3a2a70", linear: false, ink: "#ffffff", symbol: "#1a1030", pattern: "77" } }], next: "", total: 2 }
@@ -428,31 +468,33 @@ async function prepare(browser, messages, options, hash, saved) {
               return { items: page, total: 39, next: 0 }
             }
             if (r.kind === "shared") {
+              const locked = dialogs.find(d => d.id === r.id)?.protected
               const row = (i, more) => ({ id: 100 - i, date: now - i * 700000, out: i % 2 === 0, sender: "Тест", file: null, thumb: null, text: "", links: [], ...more })
               const voice = (i) => row(i, { file: { ...saved.shots[0], key: String(i).padStart(32, "0") + "-voice.ogg", kind: "voice", duration: 7, waveform: "", name: "voice.ogg" } })
               if (r.filter === "voice" && window.voices) return { items: Array.from({ length: 15 }, (_, i) => voice(i + r.from)), total: 30, next: r.from ? 0 : 15 }
               if (r.from) return { items: [], total: 23, next: 0 }
               if (r.filter === "links") return { items: [row(1, { links: [{ url: "https://example.com/very/long/path", title: "Пример статьи" }] }), row(2, { links: [{ url: "https://rust-lang.org/", title: "" }] })], total: 2, next: 0 }
-              if (r.filter === "files") return { items: [row(1, { file: { ...saved.shots[0], kind: "file", name: "Договор.pdf" } })], total: 1, next: 0 }
+              if (r.filter === "files") return { items: [row(1, { file: { ...saved.shots[0], kind: "file", name: "Договор.pdf", locked } })], total: 1, next: 0 }
               if (r.filter === "voice") return { items: [row(1, { file: { ...saved.shots[0], key: "0".repeat(32) + "-voice.ogg", kind: "voice", duration: 7, waveform: "", name: "voice.ogg" } })], total: 1, next: 0 }
-              return { items: Array.from({ length: 11 }, (_, i) => row(i, { file: { ...saved.shots[i % 3], key: String(i).padStart(32, "0") + saved.shots[i % 3].key.slice(32) }, thumb: saved.shots[i % 3].key })), total: 23, next: 5 }
+              return { items: Array.from({ length: 11 }, (_, i) => row(i, { file: { ...saved.shots[i % 3], locked, key: String(i).padStart(32, "0") + saved.shots[i % 3].key.slice(32) }, thumb: saved.shots[i % 3].key })), total: 23, next: 5 }
             }
             if (r.kind === "preview") return fixtures.good
             if (r.kind === "custom") return fixtures[window.art[r.id] ?? "good"]
             if (r.kind === "sessions")
               return [
-                { id: "1", current: true, app: "Поцанграмм 0.3.0", device: "Desktop", system: "Windows 11", active: now, place: "Zurich" },
+                { id: "1", current: true, app: "Potsangram 0.3.0", device: "Desktop", system: "Windows 11", active: now, place: "Zurich" },
                 { id: "22", current: false, app: "Telegram iOS 11", device: "iPhone", system: "iOS 19", active: now - 90000, place: "Zurich" },
               ]
             if (r.kind === "profile") {
               const d = dialogs.find((x) => x.id === r.id)
               const kind = d?.kind ?? "user"
-              return { kind, id: r.id, title: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), username: "name" + Math.abs(r.id), phone: kind === "user" ? "79000000000" : "", contact: r.id !== window.stranger, premium: r.id === 1 || r.id === 7, verified: false, status: kind === "user" ? { kind: "online", at: 0, members: 0, online: 0 } : state.presence, avatar: d?.avatar ?? 0, big: d?.avatar ?? 0, me: r.id === 7, first: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), last: "", emoji: d?.emoji ?? "", paint: window.paint ?? null, call: true, video: true, blocked: !!d?.blocked, gifts: 2, member: true, note: "",  about: "Люблю горы и кофе ☕️", birthdate: kind === "user" ? { day: 5, month: 6, year: 0 } : null, common: 2, personal: window.personal ?? null, ...window.card, business: window.business ?? null, members: kind === "group" ? [{ id: 31, title: "Аня", avatar: 501, status: { kind: "online", at: 0 } }, { id: 32, title: "Пётр", avatar: 0, status: { kind: "recently", at: 0 } }] : [] }
+              return { kind, id: r.id, title: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), username: "name" + Math.abs(r.id), phone: kind === "user" ? "79000000000" : "", contact: r.id !== window.stranger, premium: r.id === 1 || r.id === 7, verified: false, status: kind === "user" ? { kind: "online", at: 0, members: 0, online: 0 } : state.presence, avatar: d?.avatar ?? 0, big: d?.avatar ?? 0, me: r.id === 7, first: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), last: "", emoji: d?.emoji ?? "", paint: window.paint ?? null, call: true, video: true, blocked: !!d?.blocked, gifts: 2, member: true, note: "",  about: "Люблю горы и кофе ☕️", birthdate: kind === "user" ? { day: 5, month: 6, year: 0 } : null, common: 2, personal: window.personal ?? null, ...window.card, business: window.business ?? null, members: window.crowd ?? (kind === "group" ? [{ id: 31, title: "Аня", avatar: 501, status: { kind: "online", at: 0 } }, { id: 32, title: "Пётр", avatar: 0, status: { kind: "recently", at: 0 } }] : []) }
             }
           }
           if (cmd === "messaging") {
             const c = o.command
-            if (c.kind === "seen" || c.kind === "warm") return
+            // Asked once at the start of every page, nobody presses anything for it.
+            if (c.kind === "seen" || c.kind === "warm" || c.name === "loadActiveStories") return
             window.calls.push(structuredClone(c))
             if (window.refuse) throw window.refuse
             const list = chats[c.chat]
@@ -471,12 +513,13 @@ async function prepare(browser, messages, options, hash, saved) {
             }
             if (c.kind === "cancel")
               for (const m of Object.values(chats).flat()) if (m.attachment?.key === c.key) m.attachment.progress = null
+            if (c.kind === "quick") state.quick = { emoji: c.emoji, custom: c.custom }
             if (c.kind === "act") {
               const i = list.findIndex((x) => x.id === c.id)
               if (c.action.kind === "edit") Object.assign(list[i], { entities: formatted(c.action.entities), edited: true }, list[i].plain ? { text: c.action.text } : { caption: c.action.text })
               if (c.action.kind === "forget" || c.action.kind === "delete") list.splice(i, 1)
             }
-            if (c.kind === "many" && c.action.kind === "delete") for (const id of c.ids) list.splice(list.findIndex((x) => x.id === id), 1)
+            if (c.kind === "many" && c.action.kind === "delete") for (const id of c.ids) { const index = list?.findIndex((x) => x.id === id); if (index >= 0) list.splice(index, 1) }
             if (c.kind === "send" && !c.how?.at) list.push({ ...window.blank, id: 1000 + state.revision, date: now, out: true, text: c.text, entities: formatted(c.entities) })
             window.bump()
           }

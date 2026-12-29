@@ -1,11 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  bare,
+  SearchLine,
+  useAlike,
+  useEmojiSearch,
+  type Search,
+} from "./EmojiSearch"
 import { command, type Emote } from "./inbox"
 import { Icon } from "./icons"
 import { quietly } from "./native"
-import { useSettings, type Settings } from "./settings"
+import { useSettings } from "./settings"
 import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
+  Grid,
   onlyCustom,
   reach,
   Shelf,
@@ -16,8 +24,6 @@ import {
 
 export type Allowed = { list: Emote[]; any: boolean }
 
-// Telegram writes the heart without the sign that asks for a coloured picture.
-const bare = (emoji: string) => emoji.replaceAll("\ufe0f", "")
 export const same = (a: Emote, b: Emote) =>
   b.custom
     ? a.custom === b.custom
@@ -30,11 +36,9 @@ export const react = (chat: number, id: number, e: Emote, remove: boolean) =>
     action: { kind: "react", emoji: e.emoji, custom: e.custom, remove },
   })
 // The one reaction that is always at hand: the first above a menu, and what a double click
-// puts. See the settings.
-export const quick = (s: Settings): Emote =>
-  s.quickCustom
-    ? { emoji: "", custom: s.quickCustom }
-    : { emoji: bare(s.quick), custom: null }
+// puts. It belongs to the account, so all of its devices have the same.
+export const setQuick = (e: Emote) =>
+  command({ kind: "quick", emoji: bare(e.emoji), custom: e.custom })
 // Everything that Telegram has without Premium.
 export const usual =
   "❤️ 👍 👎 🔥 🥰 👏 😁 🤔 🤯 😱 🤬 😢 🎉 🤩 🤮 💩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 ❤️‍🔥 🌚 🌭 💯 🤣 ⚡ 🍌 🏆 💔 🤨 😐 🍓 🍾 💋 🖕 😈 😴 😭 🤓 👻 👨‍💻 👀 🎃 🙈 😇 😨 🤝 ✍️ 🤗 🫡 🎅 🎄 ☃️ 💅 🤪 🗿 🆒 💘 🙉 🦄 😘 💊 🙊 😎 👾 🤷 😡"
@@ -49,24 +53,100 @@ export function Face({ of }: { of: Emote }) {
     <>{of.emoji}</>
   )
 }
+// Under a message all of them have one size: some emoji fill their square, others leave a
+// part of it empty, and a thumb looked larger than a heart. The size is told by what is
+// really drawn.
+const drawn = new Map<string, string>()
+const SIDE = 40
+const font = () => `${SIDE}px ${getComputedStyle(document.body).fontFamily}`
+function measure(emoji: string) {
+  const wide = SIDE * 2
+  const canvas = document.createElement("canvas")
+  canvas.width = canvas.height = wide
+  const g = canvas.getContext("2d", { willReadFrequently: true })!
+  g.font = font()
+  g.textAlign = "center"
+  g.textBaseline = "middle"
+  g.fillText(emoji, SIDE, SIDE)
+  const { data } = g.getImageData(0, 0, wide, wide)
+  let [left, right, top, bottom, ink] = [wide, 0, wide, 0, 0]
+  for (let i = 0; i < wide * wide; i++)
+    if (data[i * 4 + 3] > 60) {
+      const [x, y] = [i % wide, Math.floor(i / wide)]
+      left = Math.min(left, x)
+      right = Math.max(right, x + 1)
+      top = Math.min(top, y)
+      bottom = Math.max(bottom, y + 1)
+      ink++
+    }
+  if (!ink) return ""
+  const long = Math.max(right - left, bottom - top)
+  // Heavy ones a little smaller, as the eye weighs them, and none larger than its place.
+  const scale = Math.min(
+    (SIDE * 0.99) / ((long + Math.sqrt(ink)) / 2),
+    (SIDE * 1.1) / long,
+  )
+  const move = (from: number, to: number) =>
+    (((SIDE - (from + to) / 2) / SIDE) * scale).toFixed(3)
+  return `translate(${move(left, right)}em, ${move(top, bottom)}em) scale(${scale.toFixed(3)})`
+}
+function useFit(emoji: string) {
+  const [, again] = useState(0)
+  // The font of the emoji comes with the first of them. Another one has other sizes.
+  const ready = drawn.has(emoji) || document.fonts.check(font(), emoji)
+  useEffect(() => {
+    if (ready) return
+    let live = true
+    void document.fonts
+      .load(font(), emoji)
+      .catch(() => {})
+      .then(() => live && again((n) => n + 1))
+    return () => {
+      live = false
+    }
+  }, [emoji, ready])
+  if (ready && !drawn.has(emoji)) drawn.set(emoji, measure(emoji))
+  return drawn.get(emoji)
+}
+function Glyph({ emoji }: { emoji: string }) {
+  return <i style={{ transform: useFit(emoji) }}>{emoji}</i>
+}
+export function SmallFace({ of }: { of: Emote }) {
+  return (
+    <span className="small-face">
+      {of.custom ? (
+        <CustomEmoji id={of.custom} alt="" still />
+      ) : (
+        <Glyph emoji={of.emoji} />
+      )}
+    </span>
+  )
+}
 // Five on the line above a menu and the arrow, more in the window under it.
 const ROW = 6
 const WIDE = 7
-// The reactions of the chat and the own packs of Premium, chosen with a ribbon of covers as
-// in the panel of emoji.
-export function ReactionGrid({
-  allowed,
-  chosen,
-  pick,
-}: {
+type Choice = {
   allowed: Allowed
   chosen: (e: Emote) => boolean
   pick: (e: Emote) => void
+}
+// The reactions of the chat and the own packs of Premium, chosen with a ribbon of covers as
+// in the panel of emoji.
+function Everything({
+  allowed,
+  skip = 0,
+  chosen,
+  pick,
+}: Choice & {
+  // So many of them already stand above.
+  skip?: number
 }) {
   const [packs, setPacks] = useState<Pack[]>([])
   const list = useRef<HTMLDivElement>(null)
   const frame = useRef(0)
   const [here, setHere] = useState("")
+  // The one that was pressed: the last ones never reach the top of the list.
+  const aim = useRef<string>(undefined)
   useEffect(() => {
     if (!allowed.any) return
     let live = true
@@ -83,7 +163,9 @@ export function ReactionGrid({
     const now = [
       ...(list.current?.querySelectorAll<HTMLElement>("[data-pack]") ?? []),
     ].findLast((s) => s.getBoundingClientRect().top <= top + 12)
-    setHere(now?.dataset.pack ?? "")
+    const { scrollTop, clientHeight, scrollHeight } = list.current!
+    const end = scrollTop + clientHeight >= scrollHeight - 2
+    setHere((end && aim.current) || (now?.dataset.pack ?? ""))
   }
   const mark = (id: string, title: string, content: ReactNode) => (
     <button
@@ -91,14 +173,15 @@ export function ReactionGrid({
       type="button"
       title={title}
       aria-current={here === id || undefined}
-      onClick={() =>
-        id
-          ? reach(
-              list.current,
-              list.current?.querySelector(`[data-pack="${CSS.escape(id)}"]`),
-            )
-          : list.current?.scrollTo({ top: 0 })
-      }
+      onClick={() => {
+        aim.current = id
+        if (id)
+          reach(
+            list.current,
+            list.current?.querySelector(`[data-pack="${CSS.escape(id)}"]`),
+          )
+        else list.current?.scrollTo({ top: 0 })
+      }}
     >
       {content}
     </button>
@@ -117,13 +200,14 @@ export function ReactionGrid({
       <div
         className="reactions-grid"
         ref={list}
+        onWheel={() => (aim.current = undefined)}
         onScroll={() => {
           cancelAnimationFrame(frame.current)
           frame.current = requestAnimationFrame(look)
         }}
       >
         <div className="reactions-bar">
-          {allowed.list.map((e) => (
+          {allowed.list.slice(skip).map((e) => (
             <One key={e.custom ?? e.emoji} of={e} chosen={chosen} pick={pick} />
           ))}
         </div>
@@ -144,6 +228,60 @@ export function ReactionGrid({
     </>
   )
 }
+// What was found, over everything else: the window keeps its size, and the list its place.
+function Found({ of: s, allowed, chosen, pick }: Choice & { of: Search }) {
+  const plain = useMemo(() => {
+    const may = new Map(
+      allowed.list.filter((e) => !e.custom).map((e) => [bare(e.emoji), e]),
+    )
+    return s.found.flatMap((e) => may.get(bare(e)) ?? [])
+  }, [s.found, allowed])
+  const { alike, done } = useAlike(s, allowed.any)
+  return (
+    <div className="reactions-found">
+      {plain.length > 0 && (
+        <div className="reactions-bar">
+          {plain.map((e) => (
+            <One key={e.emoji} of={e} chosen={chosen} pick={pick} />
+          ))}
+        </div>
+      )}
+      {alike.length > 0 && (
+        <section>
+          <h4>Премиум</h4>
+          <Grid
+            stickers={alike}
+            columns={WIDE}
+            label="Поставить"
+            pick={(x) => pick({ emoji: "", custom: x.custom! })}
+          />
+        </section>
+      )}
+      {!plain.length && !alike.length && s.settled && done && (
+        <p>
+          {s.found.length
+            ? "Такую реакцию здесь поставить нельзя"
+            : "Ничего не нашлось"}
+        </p>
+      )}
+    </div>
+  )
+}
+// All of them with the search, as a window of its own.
+export function ReactionGrid(all: Choice) {
+  const s = useEmojiSearch()
+  return (
+    <>
+      <SearchLine of={s} label="Поиск" focus />
+      <div className="reactions-stage" data-asking={s.asking || undefined}>
+        <div inert={s.asking}>
+          <Everything {...all} />
+        </div>
+        {s.asking && <Found of={s} {...all} />}
+      </div>
+    </>
+  )
+}
 function One({
   of: e,
   chosen,
@@ -159,77 +297,82 @@ function One({
     </button>
   )
 }
-// The row above a menu. It is turned by the wheel, the arrow opens everything.
+// The row above a menu. It is turned by the wheel, the arrow makes a window of it: the
+// search comes above, the rest below, and the actions of the menu give their place.
 export function Reactions({
   allowed,
+  quick,
   chosen,
   pick,
-}: {
-  allowed: Allowed
-  chosen: (e: Emote) => boolean
-  pick: (e: Emote) => void
+  opened,
+}: Choice & {
+  quick: Emote | null
+  opened: (open: boolean) => void
 }) {
   const { any } = allowed
-  const s = useSettings()
+  const own = useSettings()
   const list = useMemo(() => {
-    const own = quick(s)
+    if (!own.quickOn || !quick) return allowed.list
     const first =
-      allowed.list.find((e) => same(e, own)) ??
+      allowed.list.find((e) => same(e, quick)) ??
       // A reaction of Premium is not named by the chat, it is enough that it takes any.
-      (own.custom && any ? own : null)
-    if (!s.quickOn || !first) return allowed.list
+      (quick.custom && any ? quick : null)
+    if (!first) return allowed.list
     return [first, ...allowed.list.filter((e) => e !== first)]
-  }, [allowed, s.quickOn, s.quick, s.quickCustom])
+  }, [allowed, own.quickOn, quick])
   const [open, setOpen] = useState(!list.length)
   // The rest is made when it is needed for the first time.
   const [made, setMade] = useState(open)
   const line = useRef<HTMLDivElement>(null)
+  const s = useEmojiSearch()
+  const every = { allowed: { list, any }, chosen, pick }
+  useEffect(() => opened(open), [open])
   return (
     <div className="reactions" data-open={open || undefined}>
-      {list.length > 0 && (
-        <div className="reactions-bar">
-          <div
-            className="reactions-line"
-            ref={line}
-            onWheel={(e) => {
-              if (!open) line.current!.scrollLeft += e.deltaY || e.deltaX
-            }}
-          >
-            {list.slice(0, 40).map((e) => (
-              <One
-                key={e.custom ?? e.emoji}
-                of={e}
-                chosen={chosen}
-                pick={pick}
-              />
-            ))}
+      <div className="reactions-top" inert={!open}>
+        <div>{made && <SearchLine of={s} label="Поиск" focus={open} />}</div>
+      </div>
+      <div className="reactions-stage" data-asking={s.asking || undefined}>
+        <div inert={s.asking}>
+          {list.length > 0 && (
+            <div className="reactions-bar">
+              <div
+                className="reactions-line"
+                ref={line}
+                onWheel={(e) => {
+                  if (!open) line.current!.scrollLeft += e.deltaY || e.deltaX
+                }}
+              >
+                {list.slice(0, 40).map((e) => (
+                  <One
+                    key={e.custom ?? e.emoji}
+                    of={e}
+                    chosen={chosen}
+                    pick={pick}
+                  />
+                ))}
+              </div>
+              {(list.length >= ROW || any) && (
+                <button
+                  className="reactions-more"
+                  aria-label={open ? "Свернуть реакции" : "Все реакции"}
+                  aria-expanded={open}
+                  onClick={() => {
+                    line.current!.scrollTo({ left: 0, behavior: "smooth" })
+                    setMade(true)
+                    setOpen(!open)
+                  }}
+                >
+                  <Icon name="chevron" size={17} />
+                </button>
+              )}
+            </div>
+          )}
+          <div className="reactions-rest" inert={!open}>
+            <div>{made && <Everything {...every} skip={ROW - 1} />}</div>
           </div>
-          {(list.length >= ROW || any) && (
-            <button
-              className="reactions-more"
-              aria-label={open ? "Свернуть реакции" : "Все реакции"}
-              aria-expanded={open}
-              onClick={() => {
-                line.current!.scrollTo({ left: 0, behavior: "smooth" })
-                setMade(true)
-                setOpen(!open)
-              }}
-            >
-              <Icon name="chevron" size={17} />
-            </button>
-          )}
         </div>
-      )}
-      <div className="reactions-rest" inert={!open}>
-        <div>
-          {made && (
-            <ReactionGrid
-              allowed={{ list: list.slice(ROW - 1), any }}
-              chosen={chosen}
-              pick={pick}
-            />
-          )}
-        </div>
+        {s.asking && <Found of={s} {...every} />}
       </div>
     </div>
   )

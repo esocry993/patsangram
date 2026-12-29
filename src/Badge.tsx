@@ -7,7 +7,12 @@ export function Badge({
   still,
   size = 18,
 }: {
-  who: { emoji?: string; premium?: boolean; verified?: boolean }
+  who: {
+    tag?: string | null
+    emoji?: string
+    premium?: boolean
+    verified?: boolean
+  }
   still?: boolean
   size?: number
 }) {
@@ -16,7 +21,7 @@ export function Badge({
     <span className="name-badge" style={{ fontSize: size }}>
       {who.verified && <Icon name="verified" size={size} />}
       {who.emoji ? (
-        <CustomEmoji id={who.emoji} alt="" still={still} />
+        <CustomEmoji id={who.emoji} gift={!!who.tag} alt="" still={still} />
       ) : (
         who.premium && <Icon name="star" size={size - 1} />
       )}

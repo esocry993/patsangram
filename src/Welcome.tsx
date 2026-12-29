@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import lad from "./assets/lad.svg?raw"
 import { settings } from "./settings"
 
-const KEY = "rustgram.met"
+const KEY = "potsangram.met"
 export function met() {
   try {
     return !!localStorage.getItem(KEY)

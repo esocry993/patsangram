@@ -16,6 +16,8 @@ export interface Dialog {
   muted: boolean
   marked: boolean
   write: boolean
+  // The chat forbids to copy, to save and to forward what is in it.
+  protected?: boolean
   member: boolean
   admin: boolean
   contact: boolean
@@ -28,6 +30,7 @@ export interface Dialog {
   sign?: string
   date: number
   preview: string
+  document?: string
   // Who has written it, only in groups.
   by?: string
   unread: number
@@ -147,6 +150,11 @@ export type Present = {
   facts: import("./GiftCard").Facts | null
   giver: import("./GiftCard").Someone
   owner: import("./GiftCard").Someone
+  // Of an own gift, what can be done with it.
+  own?: import("./GiftCard").Own | null
+  // It was changed for stars.
+  converted?: boolean
+  dropped?: boolean
 }
 export type Past = {
   video: boolean
@@ -194,10 +202,15 @@ export type Account =
 export interface Inbox {
   wall: Wall | null
   call: Call | null
-  stars: number
+  // Nothing until Telegram has told the number.
+  stars: number | null
+  // The quick reaction of the account, the same on all of its devices.
+  quick: Emote | null
   // Whether a gift is offered beside the message field, and the birthday.
   giving: { button: boolean; day: number; month: number } | null
   me: number
+  // Own stories of the last day: how many there are and how many of them were seen.
+  live: [number, number]
   presence: Presence
   typing: { name: string; action: string } | null
   alerts_ready: boolean | null
@@ -303,6 +316,7 @@ type Command =
     }
   | { kind: "uncontact"; user: number }
   | { kind: "block"; user: number; on: boolean }
+  | ({ kind: "quick" } & Emote)
   | {
       kind: "gift"
       user: number
@@ -355,11 +369,15 @@ type Command =
   | { kind: "more" | "back" | "stowed" }
   // One of the methods listed in manage.rs.
   | { kind: "set"; name: string; args: object }
+  | { kind: "sellGift"; id: string; stars: number }
+  | { kind: "dropGift"; id: string }
   | { kind: "chatPhoto"; chat: number; image: string | null }
   | {
       kind: "story"
       // Who will see it, for the own stories.
-      who?: "all" | "contacts" | "close"
+      who?: "all" | "contacts" | "close" | "chosen"
+      // Those who are chosen, or those who will not see it.
+      people?: number[]
       chat: number
       image: string
       caption: string
@@ -502,6 +520,7 @@ export function merge(old: View | null, next: Inbox): View {
     first,
     dialogs: keep(old.dialogs, next.dialogs),
     current: same(old.current, next.current) ? old.current : next.current,
+    quick: same(old.quick, next.quick) ? old.quick : next.quick,
     messages,
     rows,
     folders: same(old.folders, next.folders) ? old.folders : next.folders,

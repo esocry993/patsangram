@@ -1,13 +1,20 @@
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { Icon } from "./icons"
 import { command, explain, type Dialog, type How, type Message } from "./inbox"
 import { HowMenu } from "./Later"
+import { useFarewell } from "./motion"
 import { inspect } from "./native"
 import { Sheet, type Point } from "./Picker"
 import { clean } from "./settings"
 import { full, plural } from "./when"
+
+type SourceChat = Pick<Dialog, "id" | "title" | "kind" | "saved" | "protected">
+type Selected = Pick<Message, "id" | "date" | "text" | "sender" | "out"> &
+  Partial<Pick<Message, "deleted" | "caption" | "plain" | "attachment">> & {
+    file?: Message["attachment"]
+  }
 
 type Rights = { local: boolean; all: boolean; forward: boolean; copy: boolean }
 const count = (n: number) => plural(n, "сообщение", "сообщения", "сообщений")
@@ -17,26 +24,36 @@ export function PickBar({
   chat,
   dialogs,
   picked,
+  removed,
   report,
   close,
 }: {
-  chat: Dialog
+  chat: SourceChat
   dialogs: Dialog[]
-  picked: Message[]
+  picked: Selected[]
+  removed?: () => void
   report: (text: string) => void
   close: () => void
 }) {
   const [step, setStep] = useState<"share" | "delete">()
   const [rights, setRights] = useState<Rights>()
+  const bar = useRef<HTMLDivElement>(null)
+  useFarewell(bar)
   const live = picked.filter((m) => !m.deleted)
+  const selection = useRef("")
+  const locked =
+    chat.protected || picked.some((m) => m.attachment?.locked || m.file?.locked)
+  selection.current = [chat.id, !!locked, ...picked.map((m) => m.id)].join()
   const words = picked.filter((m) => m.plain || m.caption)
   // What may be done with all of them together.
-  async function ask(next: "share" | "delete") {
+  async function ask(next: "share" | "delete" | "copy") {
+    const requested = selection.current
     const all = await Promise.all(
       live.map((m) =>
         inspect<Rights>({ kind: "properties", chat: chat.id, id: m.id }),
       ),
     ).catch(() => undefined)
+    if (selection.current !== requested) return
     if (!all) return report("Telegram не ответил. Повторите попытку.")
     const every = (key: keyof Rights) => all.every((r) => r[key])
     const r = {
@@ -44,6 +61,10 @@ export function PickBar({
       all: every("all"),
       forward: every("forward"),
       copy: every("copy"),
+    }
+    if (next === "copy") {
+      if (!r.copy) return report("Эти сообщения нельзя копировать.")
+      return copy()
     }
     if (next === "share" && !r.forward)
       return report("Эти сообщения нельзя переслать.")
@@ -66,20 +87,27 @@ export function PickBar({
       .catch(() => report("Не удалось скопировать."))
   }
   return (
-    <div className="pick-bar" role="toolbar" aria-label="Выбранные сообщения">
+    <div
+      className="pick-bar"
+      ref={bar}
+      role="toolbar"
+      aria-label="Выбранные сообщения"
+    >
       <button className="flat" aria-label="Отменить выбор" onClick={close}>
-        <Icon name="close" size={22} />
+        <Icon name={removed ? "back" : "close"} size={22} />
       </button>
-      <b>{picked.length ? count(picked.length) : "Выберите сообщения"}</b>
-      <button
-        className="flat"
-        title="Копировать текст"
-        aria-label="Копировать текст"
-        disabled={!words.length}
-        onClick={copy}
-      >
-        <Icon name="copy" size={23} />
-      </button>
+      <b>{removed ? "Выбрано " + picked.length : count(picked.length)}</b>
+      {!removed && (
+        <button
+          className="flat"
+          title="Копировать текст"
+          aria-label="Копировать текст"
+          disabled={locked || !words.length}
+          onClick={() => void ask("copy")}
+        >
+          <Icon name="copy" size={23} />
+        </button>
+      )}
       <button
         className="flat danger"
         title="Удалить"
@@ -93,12 +121,12 @@ export function PickBar({
         className="flat"
         title="Переслать"
         aria-label="Переслать"
-        disabled={!live.length || live.length < picked.length}
+        disabled={locked || !live.length || live.length < picked.length}
         onClick={() => void ask("share")}
       >
         <Icon name="forward" size={24} />
       </button>
-      {step === "share" && (
+      {step === "share" && !locked && (
         <Share
           chat={chat}
           dialogs={dialogs}
@@ -122,7 +150,7 @@ export function PickBar({
               ids: picked.map((m) => m.id),
               action: { kind: "delete", revoke },
             })
-              .then(close)
+              .then(removed ?? close)
               .catch((e) => report(explain(e)))
           }}
         />
@@ -138,8 +166,8 @@ function RemoveMany({
   remove,
   close,
 }: {
-  chat: Dialog
-  picked: Message[]
+  chat: SourceChat
+  picked: Selected[]
   // Missing when all of them are left only on this computer.
   rights?: Rights
   remove: (revoke: boolean) => void
@@ -190,9 +218,9 @@ export function Share({
   done,
   close,
 }: {
-  chat: Dialog
+  chat: Pick<Dialog, "id">
   dialogs: Dialog[]
-  messages: Message[]
+  messages: Pick<Selected, "id" | "caption">[]
   report: (text: string) => void
   done: () => void
   close: () => void

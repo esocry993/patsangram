@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { pack, unpack } from "../src/frames.ts"
 import { stage } from "../src/reel.ts"
+import { gzipSync } from "node:zlib"
+import { unpackTgs } from "../src/tgs.ts"
 import { film, whole } from "../src/webm.ts"
 
 test("frames of a sticker come back as they were", () => {
@@ -61,4 +63,42 @@ test("a still band and a late preview need no canvas or worker", () => {
   band.close()
   const stop = band.show({}, "tgs:late", { x: 0, y: 0, width: 64, height: 64 }, { fail: assert.fail })
   stop()
+})
+
+// With one number next to a list the player counts nonsense, and wings move in jumps.
+test("both ways to write how a key goes on are made one", async () => {
+  const layer = {
+    ks: {
+      s: {
+        a: 1,
+        k: [
+          { t: 0, s: [100, 100], i: { x: 0.5, y: [1, 0] }, o: { x: 0.4, y: 0 } },
+          { t: 9, s: [90, 100], i: { x: 0.5, y: 1 }, o: { x: 0.4, y: 0 } },
+          { t: 20, s: [100, 100] },
+        ],
+      },
+      p: {
+        a: 1,
+        k: [
+          {
+            t: 0,
+            s: [0, 0],
+            to: [5, 0],
+            ti: [0, 5],
+            i: { x: [0.5, 0.6], y: 1 },
+            o: { x: 0.4, y: 0 },
+          },
+          { t: 20, s: [9, 9] },
+        ],
+      },
+    },
+  }
+  const file = { w: 512, h: 512, fr: 60, ip: 0, op: 20, layers: [layer] }
+  const { ks } = (
+    await unpackTgs(gzipSync(JSON.stringify(file)).toString("base64"))
+  ).layers[0]
+  assert.deepEqual(ks.s.k[0].i, { x: [0.5], y: [1, 0] })
+  assert.deepEqual(ks.s.k[0].o, { x: [0.4], y: [0] })
+  assert.deepEqual(ks.s.k[1], layer.ks.s.k[1])
+  assert.deepEqual(ks.p.k[0].i, { x: 0.5, y: 1 })
 })

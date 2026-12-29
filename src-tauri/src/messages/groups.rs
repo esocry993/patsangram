@@ -28,7 +28,7 @@ impl Model {
                     json!({"@type":"getSupergroupMembers","supergroup_id":d.peer,"offset":offset,"limit":100,
                         "filter":{"@type":format!("supergroupMembersFilter{list}"),"query":query}})
                 };
-                Some(Query::Ask(q, Step::Crowd(list, query)))
+                Some(Query::Ask(q, Step::Crowd(chat, list, query)))
             }
             Inspect::Events { chat, from } if self.dialogs.items.contains_key(&chat) => {
                 Some(Query::Ask(
@@ -39,7 +39,7 @@ impl Model {
             _ => None,
         }
     }
-    fn member(&self, m: &Value) -> Option<Value> {
+    fn member(&self, chat: i64, m: &Value) -> Option<Value> {
         let from = &m["member_id"];
         let id = num(&from["user_id"]) + num(&from["chat_id"]);
         let mut p = self.names(&[id])[0].clone();
@@ -60,6 +60,7 @@ impl Model {
         p["since"] = m["joined_chat_date"].clone();
         p["by"] = self.dialogs.name(&json!({ "user_id": by })).into();
         p["editable"] = s["can_be_edited"].clone();
+        p["kick"] = self.dialogs.may_remove(chat, m).into();
         p["rights"] = s["rights"].clone();
         p["permissions"] = s["permissions"].clone();
         p["until"] = (num(&s["restricted_until_date"]).max(num(&s["banned_until_date"]))).into();
@@ -67,7 +68,7 @@ impl Model {
     }
     pub(super) fn crowd_result(&self, step: Step, v: &Value) -> Option<Query> {
         let value = match step {
-            Step::Crowd(list_name, query) => {
+            Step::Crowd(chat, list_name, query) => {
                 let word = query.to_lowercase();
                 let small = kind(v) == "basicGroupFullInfo";
                 if !small && kind(v) != "chatMembers" {
@@ -75,7 +76,7 @@ impl Model {
                 }
                 let rows: Vec<Value> = list(&v["members"])
                     .iter()
-                    .filter_map(|m| self.member(m))
+                    .filter_map(|m| self.member(chat, m))
                     // Telegram gives the whole of a small group at once.
                     .filter(|p| {
                         let role = string(&p["role"]);
@@ -248,6 +249,8 @@ fn members_and_what_they_did() {
         (num(&v["total"]), string(&v["rows"][0]["title"])),
         (1, "Пётр")
     );
+    // The own title comes along, and nobody is removed by a stranger.
+    assert_eq!(v["rows"][0]["kick"], false);
     assert!(m.crowd_query(ask(big, "Everybody", "")).is_none());
     let log = json!({"@type":"chatEvents","events":[{"id":"7","date":1,"member_id":{"user_id":5},
         "action":{"@type":"chatEventMemberRestricted","member_id":{"user_id":6},"new_status":{"@type":"chatMemberStatusBanned"}}}]});

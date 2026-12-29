@@ -225,9 +225,15 @@ export function Look() {
         <Group>
           <Switch
             label="Стекло"
-            note="Сквозь шапку, строку ввода и меню видно чат"
+            note="Сквозь панели, меню и окна видно чат"
             on={s.glass}
             set={set("glass")}
+          />
+          <Switch
+            label="Стеклянная панель чатов"
+            note="Сквозь список чатов видны обои"
+            on={s.glassSide}
+            set={set("glassSide")}
           />
           <Switch
             label="Квадратные аватарки"

@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type PointerEvent,
-} from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { Icon } from "./icons"
@@ -18,6 +11,7 @@ import { Group, Switch } from "./Options"
 import { Sheet, type Point } from "./Picker"
 import { RichText } from "./RichText"
 import { clean } from "./settings"
+import { useSort } from "./sort"
 import { plural } from "./when"
 
 const list = (id: number) => ({ "@type": "chatListFolder", chat_folder_id: id })
@@ -124,51 +118,6 @@ export function Tabs({
   )
 }
 
-// Moves the rows of a short list with the mouse. All of them are equally high.
-function useSort(ids: number[], done: (ids: number[]) => void) {
-  const [held, setHeld] = useState<{ id: number; from: number; by: number }>()
-  const [order, setOrder] = useState(ids)
-  const start = useRef(0)
-  const key = ids.join()
-  useEffect(() => setOrder(ids), [key])
-  const shown = held
-    ? order
-        .toSpliced(order.indexOf(held.id), 1)
-        .toSpliced(held.from, 0, held.id)
-    : order
-  return {
-    shown,
-    grip: (id: number) => ({
-      onPointerDown: (e: PointerEvent) => {
-        e.currentTarget.setPointerCapture(e.pointerId)
-        start.current = e.clientY
-        setHeld({ id, from: order.indexOf(id), by: 0 })
-      },
-      onPointerMove: (e: PointerEvent) => {
-        if (!held) return
-        const row = (e.currentTarget as HTMLElement).closest<HTMLElement>(
-          ".row",
-        )!.offsetHeight
-        const by = e.clientY - start.current
-        const to = order.indexOf(id) + Math.round(by / row)
-        setHeld({
-          id,
-          by,
-          from: Math.max(0, Math.min(order.length - 1, to)),
-        })
-      },
-      onPointerUp: () => {
-        setHeld(undefined)
-        if (shown.join() === order.join()) return
-        setOrder(shown)
-        done(shown)
-      },
-      onPointerCancel: () => setHeld(undefined),
-    }),
-    lifted: held?.id,
-  }
-}
-
 type Draft = {
   name: { text: { text: string; entities: Entity[] } }
   included_chat_ids: number[]
@@ -218,10 +167,13 @@ export function Folders({
   const sort = useSort(
     folders.map((f) => f.id),
     (ids) =>
-      void set("reorderChatFolders", {
+      set("reorderChatFolders", {
         chat_folder_ids: ids,
         main_chat_list_position: 0,
-      }).catch((e) => setError(explain(e))),
+      }).catch((e) => {
+        setError(explain(e))
+        throw e
+      }),
   )
   const load = () =>
     void get<{ chat_folders: typeof offers }>("getRecommendedChatFolders")
@@ -235,17 +187,13 @@ export function Folders({
         полоски справа.
       </p>
       {error && <p role="alert">{error}</p>}
-      <div className="part">
-        {sort.shown.map((id) => {
+      <div className="part" ref={sort.list}>
+        {sort.order.map((id) => {
           const f = folders.find((x) => x.id === id)
           return (
             f && (
-              <div
-                className="row folder-row"
-                key={id}
-                data-held={sort.lifted === id || undefined}
-              >
-                <button onClick={() => setOpen(id)}>
+              <div className="row folder-row" key={id} data-sort={id}>
+                <button onClick={() => setOpen(id)} {...sort.keys(id)}>
                   <Icon name="folder" size={24} />
                   <span>
                     <Name of={f} />

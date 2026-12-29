@@ -13,7 +13,7 @@ mod pins;
 mod sending;
 pub mod shelf;
 mod stars;
-use crate::downloads::{eligible, Attachment};
+use crate::downloads::{eligible, lasting, Access, Attachment};
 use actions::*;
 use calls::Call;
 use people::{Account, DialogAction};
@@ -107,6 +107,11 @@ pub enum Command {
         user: i64,
         on: bool,
     },
+    // The quick reaction of the account, on all of its devices.
+    Quick {
+        emoji: String,
+        custom: Option<String>,
+    },
     Gift {
         user: i64,
         gift: String,
@@ -165,6 +170,14 @@ pub enum Command {
         name: String,
         args: Value,
     },
+    // An own gift goes for so many stars, or for nothing. There is no way back.
+    SellGift {
+        id: String,
+        stars: i64,
+    },
+    DropGift {
+        id: String,
+    },
     // A square JPEG, without it the photo is removed.
     ChatPhoto {
         chat: i64,
@@ -175,6 +188,9 @@ pub enum Command {
         // Who will see it, for the own stories.
         #[serde(default)]
         who: manage::Who,
+        // Those who are chosen, or those who will not see it.
+        #[serde(default)]
+        people: Vec<i64>,
         image: String,
         caption: String,
         hours: i64,
@@ -321,7 +337,7 @@ pub struct Message {
     above: bool,
     attachment: Option<Attachment>,
     #[serde(skip)]
-    eligible: bool,
+    access: Access,
     id: i64,
     date: i64,
     out: bool,
@@ -374,6 +390,7 @@ struct Typing {
 #[derive(Clone, Serialize, Default)]
 pub struct Inbox {
     me: i64,
+    live: [usize; 2],
     presence: Presence,
     typing: Option<Typing>,
     alerts_ready: Option<bool>,
@@ -395,7 +412,10 @@ pub struct Inbox {
     ads: Vec<Message>,
     wall: Option<shelf::Wall>,
     call: Option<Call>,
-    stars: i64,
+    // Nothing until Telegram has told the number.
+    stars: Option<i64>,
+    // The quick reaction of the account, the same on all of its devices.
+    quick: Option<Value>,
     giving: Option<Giving>,
     folders: Vec<Folder>,
     // Whether there may be more archived chats.
@@ -456,7 +476,10 @@ struct Thread {
 pub struct Model {
     alerts_ready: Option<bool>,
     call: Option<Call>,
-    stars: i64,
+    stars: Option<i64>,
+    // The balance is asked for, and there is no answer yet.
+    counting: bool,
+    quick: Option<Value>,
     // Prices of the gifts that were shown to the user.
     gifts: HashMap<String, i64>,
     // Offers of stars that were shown: their number, the currency and the price.
@@ -464,6 +487,8 @@ pub struct Model {
     // Prices of the unique gifts on sale that were shown.
     market: HashMap<String, i64>,
     checkout: Option<stars::Checkout>,
+    // Invoices for Telegram Premium that were offered, with their prices.
+    plans: HashMap<String, i64>,
     stickers: HashMap<i64, Value>,
     // The bot that looks for GIFs, as soon as it is known.
     hunter: i64,
@@ -472,9 +497,11 @@ pub struct Model {
     late: Vec<(Inspection, Value)>,
     // Chats that the user is clearing: their copies are not kept.
     clearing: HashMap<u64, i64>,
+    // What is being done with own gifts: nothing else is done with them until the answer.
+    parting: HashMap<u64, (String, stars::Fate)>,
     replies: BTreeMap<i64, Value>,
     inspections: HashMap<u64, (Inspection, Step, Option<u64>)>,
-    recordings: HashMap<String, tempfile::NamedTempFile>,
+    recordings: HashMap<String, crate::media::Kept>,
     searches: HashMap<u64, crate::search::Answer>,
     pub archive: Option<crate::archive::Archive>,
     media: crate::media::Media,
@@ -485,6 +512,9 @@ pub struct Model {
     generation: u64,
     serial: u64,
     pending: HashMap<u64, Reply>,
+    photo_deletes: HashMap<u64, (i64, Vec<i64>)>,
+    // The own gifts that were shown, by their number.
+    owned: HashMap<String, stars::Own>,
     // How many answers a post still waits for.
     parts: HashMap<u64, usize>,
     pub dirty: bool,
@@ -507,10 +537,29 @@ impl Model {
             send(json!({"@type":"closeChat","chat_id":self.thread.chat}))
         }
     }
-    pub fn wake(&self, mut send: impl FnMut(Value)) {
+    pub fn wake(&mut self, mut send: impl FnMut(Value)) {
         if self.thread.chat != 0 {
             send(json!({"@type":"openChat","chat_id":self.thread.chat}))
         }
+        if let Some(q) = self.balance() {
+            send(q)
+        }
+    }
+    // Telegram tells the number of stars by itself only when it changes, so a new session would
+    // not know it. The list of payments always comes with the number.
+    pub fn balance(&mut self) -> Option<Value> {
+        let me = self.dialogs.me();
+        if me == 0 || self.counting {
+            return None;
+        }
+        self.counting = true;
+        Some(
+            json!({"@type":"getStarTransactions","owner_id":{"@type":"messageSenderUser","user_id":me},
+            "subscription_id":"","direction":null,"offset":"","limit":1,"@extra":"balance"}),
+        )
+    }
+    pub fn counted(&self) -> bool {
+        self.stars.is_some()
     }
     pub fn snapshot(&self, revision: u64) -> Inbox {
         let t = &self.thread;
@@ -518,6 +567,7 @@ impl Model {
         Inbox {
             folders: self.dialogs.folders(&dialogs),
             me: self.dialogs.me(),
+            live: self.dialogs.live,
             presence: self.dialogs.status(t.chat),
             typing: t.typing.values().next().cloned(),
             alerts_ready: self.alerts_ready,
@@ -539,11 +589,16 @@ impl Model {
             wall: t.wall.clone(),
             call: self.call.clone(),
             stars: self.stars,
+            quick: self.quick.clone(),
             giving: self.dialogs.giving(t.chat),
             stowed: self.dialogs.vault_more(),
             pins: t.pins.clone(),
             keyboard: t.keyboard.clone(),
-            secret: self.dialogs.secret(t.chat),
+            // One message may be protected in a chat that is not.
+            secret: self.dialogs.secret(t.chat)
+                || t.rows
+                    .values()
+                    .any(|m| m.attachment.as_ref().is_some_and(|a| a.locked)),
             shelf: self.shelf.items.clone(),
         }
     }
@@ -946,10 +1001,8 @@ impl Model {
                     self.media.uploads.remove(&chat);
                 }
             },
-            Command::Many { chat, ids, action }
-                if chat != 0 && chat == current && (1..=100).contains(&ids.len()) =>
-            {
-                return self.many(ids, action, reply, send)
+            Command::Many { chat, ids, action } if chat != 0 && (1..=100).contains(&ids.len()) => {
+                return self.many(chat, ids, action, reply, send)
             }
             Command::Draft {
                 chat,
@@ -1066,6 +1119,8 @@ impl Model {
                 let q = match cmd {
                     Command::Planned { chat, id, action } => self.planned(chat, id, action),
                     cmd @ (Command::Set { .. }
+                    | Command::SellGift { .. }
+                    | Command::DropGift { .. }
                     | Command::ChatPhoto { .. }
                     | Command::Story { .. }) => self.manage(cmd),
                     cmd => self.request(cmd),
@@ -1086,6 +1141,10 @@ impl Model {
         self.pending.insert(self.serial, reply);
         if matches!(kind(&q), "deleteChatHistory" | "leaveChat") {
             self.clearing.insert(self.serial, num(&q["chat_id"]));
+        }
+        if let Some(fate) = stars::Fate::of(&q) {
+            let id = string(&q["received_gift_id"]).to_owned();
+            self.parting.insert(self.serial, (id, fate));
         }
         q["@extra"] = json!({"done":self.serial});
         send(q)
@@ -1113,8 +1172,7 @@ impl Model {
             return;
         }
         let d = self.dialogs.items.get(&t.chat);
-        let allowed = eligible(m) && d.is_some_and(|d| !d.protected && d.ttl == 0);
-        let mut message = self.build(m, t.chat, failed, allowed);
+        let mut message = self.build(m, t.chat, failed, self.access(t.chat, m));
         message.keep = d.is_some_and(|d| crate::archive::keepable(m, d));
         message.link = self.shelf.link(&m["content"]);
         if failed {
@@ -1148,7 +1206,7 @@ impl Model {
             {
                 continue;
             }
-            let mut message = self.build(&row.raw, batch.chat, false, false);
+            let mut message = self.build(&row.raw, batch.chat, false, Access::Hidden);
             message.link = self.shelf.link(&row.raw["content"]);
             message.id = row.id;
             message.deleted = row.deleted;
@@ -1157,13 +1215,28 @@ impl Model {
             self.dirty = true;
         }
     }
-    fn build(&self, m: &Value, chat: i64, failed: bool, allowed: bool) -> Message {
+    // What a chat forbids to take away is still shown to the one who reads it. The window is
+    // hidden from screenshots before it gets there, see guard.rs.
+    fn access(&self, chat: i64, m: &Value) -> Access {
+        match self.dialogs.items.get(&chat) {
+            Some(d) if d.ttl == 0 && lasting(m) => {
+                if !d.protected && eligible(m) {
+                    Access::Free
+                } else {
+                    Access::Seen
+                }
+            }
+            _ => Access::Hidden,
+        }
+    }
+    fn build(&self, m: &Value, chat: i64, failed: bool, access: Access) -> Message {
         let id = num(&m["id"]);
         let from = &m["sender_id"];
         let sender = self.dialogs.name(from);
         let author = self.dialogs.users.get(&num(&from["user_id"]));
         let origin = &m["forward_info"]["origin"];
-        let gift = stars::Present::parse(&m["content"], m["is_outgoing"] == true, &self.dialogs);
+        let out = m["is_outgoing"] == true;
+        let gift = stars::Present::parse(&m["content"], out, num(&m["date"]), &self.dialogs);
         let state = match kind(&m["sending_state"]) {
             _ if failed => "failed",
             "messageSendingStateFailed" => "failed",
@@ -1176,12 +1249,12 @@ impl Model {
             plain: format::plain(&m["content"]),
             caption: caption(&m["content"]),
             above: m["content"]["show_caption_above_media"] == true,
-            eligible: allowed,
+            access,
             // The picture of a gift belongs to Telegram, not to the chat.
-            attachment: if allowed || gift.is_some() {
+            attachment: if gift.is_some() {
                 Attachment::parse(&m["content"])
             } else {
-                None
+                Attachment::shown(&m["content"], access)
             },
             id,
             date: num(&m["date"]),
@@ -1349,6 +1422,11 @@ impl Model {
                     a.forget_chat(chat)
                 }
             }
+            if let Some((id, fate)) = self.parting.remove(&serial) {
+                if kind(v) != "error" {
+                    self.settled(&id, fate);
+                }
+            }
             if let Some(reply) = self.pending.remove(&serial) {
                 let _ = reply.send(if kind(v) == "error" {
                     Err(people::reason(v))
@@ -1365,6 +1443,16 @@ impl Model {
             if let Some(reply) = self.pending.remove(&serial) {
                 let ok = matches!(kind(v), "ok" | "message")
                     || (kind(v) == "messages" && kind(&v["messages"][0]) == "message");
+                if let Some((chat, ids)) = self.photo_deletes.remove(&serial) {
+                    if ok {
+                        self.shelf.forget_photos(chat, &ids);
+                        if let Some(a) = &self.archive {
+                            for id in ids {
+                                a.forget(chat, id);
+                            }
+                        }
+                    }
+                }
                 if !ok {
                     self.thread.own.retain(|_, s| *s != serial)
                 }
@@ -1425,8 +1513,17 @@ impl Model {
             }
             return;
         }
-        if kind(v) == "updateOwnedStarCount" {
-            self.stars = num(&v["star_amount"]["star_count"]);
+        if v["@extra"] == "balance" {
+            self.counting = false;
+        }
+        if kind(v) == "updateOwnedStarCount" || v["@extra"] == "balance" {
+            if v["star_amount"].is_object() {
+                self.own_stars(v);
+            }
+            return;
+        }
+        if kind(v) == "updateDefaultReactionType" {
+            self.quick = actions::emote(&v["reaction_type"]);
             self.dirty = true;
             return;
         }
@@ -1608,12 +1705,20 @@ impl Model {
                     .is_some_and(|d| d.protected || d.ttl != 0) =>
             {
                 // Copies of a chat that became protected or temporary are erased as well.
+                let hidden = self.dialogs.items[&chat].ttl != 0;
                 self.thread.rows.retain(|_, m| m.deleted == 0);
                 for m in self.thread.rows.values_mut() {
-                    if m.gift.is_none() {
-                        m.attachment = None;
+                    if hidden || m.access == Access::Hidden {
+                        m.access = Access::Hidden;
+                    } else {
+                        m.access = Access::Seen;
                     }
-                    m.eligible = false;
+                    if m.gift.is_none() {
+                        m.attachment = m.attachment.take().filter(|_| !hidden);
+                        if let Some(a) = &mut m.attachment {
+                            a.locked = true;
+                        }
+                    }
                     m.keep = false;
                 }
                 self.dirty = true;
@@ -1705,13 +1810,14 @@ impl Model {
                         m.caption = caption(&v["new_content"]);
                         m.above = v["new_content"]["show_caption_above_media"] == true;
                         m.text = body(&v["new_content"]);
-                        m.gift = stars::Present::parse(&v["new_content"], m.out, &self.dialogs);
+                        m.gift =
+                            stars::Present::parse(&v["new_content"], m.out, m.date, &self.dialogs);
                         m.poll = manage::poll(&v["new_content"]);
                         m.link = self.shelf.link(&v["new_content"]);
-                        m.attachment = if m.eligible || m.gift.is_some() {
+                        m.attachment = if m.gift.is_some() {
                             Attachment::parse(&v["new_content"])
                         } else {
-                            None
+                            Attachment::shown(&v["new_content"], m.access)
                         };
                     } else {
                         m.edited = num(&v["edit_date"]) > 0;
@@ -1806,7 +1912,7 @@ mod tests {
             let (answer, mut rx) = oneshot::channel();
             let query = crate::search::Query {
                 chat: scope,
-                text: "Rustgram".into(),
+                text: "Potsangram".into(),
                 offset: String::new(),
             };
             let _ = service
@@ -1862,6 +1968,83 @@ mod tests {
     }
     fn msg(id: i64) -> Value {
         json!({"@type":"message","id":id,"chat_id":1,"content":{"@type":"messageText","text":{"text":"Текст"}}})
+    }
+    #[test]
+    fn a_protected_chat_is_seen_but_nothing_is_taken_from_it() {
+        let mut m = model();
+        let photo = |id: i64, more: Value| {
+            let mut v = msg(id);
+            v["can_be_saved"] = json!(false);
+            v["content"] = json!({"@type":"messagePhoto","photo":{"sizes":[{"width":16,"height":16,"photo":{"id":90 + id,"size":1024}}]}});
+            v.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            json!({"@type":"updateNewMessage","message":v})
+        };
+        let file = |m: &Model, id: i64| m.thread.rows[&id].attachment.clone();
+        // One message with a ban in an ordinary chat hides the window as well.
+        assert!(!m.snapshot(1).secret);
+        m.event(&photo(1, json!({})), |_| {});
+        assert!(file(&m, 1).unwrap().locked && m.snapshot(1).secret);
+        m.event(&photo(2, json!({"can_be_saved":true})), |_| {});
+        assert!(!file(&m, 2).unwrap().locked);
+        assert!(m
+            .action_query(1, 1, Action::Forward { target: 2 })
+            .is_none());
+        assert!(m
+            .action_query(1, 2, Action::Forward { target: 2 })
+            .is_some());
+        let bulk = from_ui(
+            json!({"kind":"many","chat":1,"ids":[1,2],"action":{"kind":"forward","target":2}}),
+        );
+        m.command((bulk, oneshot::channel().0), |_| {
+            panic!("locked attachment")
+        });
+        // Two messages can refer to the same underlying photo with different permissions.
+        let free = photo(2, json!({"can_be_saved":true}))["message"].clone();
+        let mut restricted = free.clone();
+        restricted["id"] = json!(8);
+        restricted["can_be_saved"] = json!(false);
+        let grid = m.shared(1, &json!({"messages":[free,restricted]}));
+        let a = &grid["items"][0]["file"];
+        let b = &grid["items"][1]["file"];
+        assert_ne!(a["key"], b["key"]);
+        assert!(a["locked"].is_null() && b["locked"] == true);
+        assert!(m.shelf.has_photo(1, 2) && !m.shelf.has_photo(1, 8));
+        assert!(m.shelf.photo_file(1, 8).unwrap().locked);
+        let bulk = from_ui(
+            json!({"kind":"many","chat":1,"ids":[8],"action":{"kind":"forward","target":2}}),
+        );
+        m.command((bulk, oneshot::channel().0), |_| {
+            panic!("locked grid photo")
+        });
+        // What is to disappear stays unseen in any chat.
+        m.event(&photo(3, json!({"self_destruct_in":5.0})), |_| {});
+        m.event(&photo(4, json!({"auto_delete_in":5.0})), |_| {});
+        assert!(file(&m, 3).is_none() && file(&m, 4).is_none());
+        // The whole chat is closed: what was free is locked, and what is locked stays seen.
+        let close = |on: bool| json!({"@type":"updateChatHasProtectedContent","chat_id":1,"has_protected_content":on});
+        m.event(&close(true), |_| {});
+        assert!(file(&m, 1).unwrap().locked && file(&m, 2).unwrap().locked);
+        assert!(file(&m, 3).is_none() && m.snapshot(1).secret);
+        let edited = json!({"@type":"updateMessageContent","chat_id":1,"message_id":2,"new_content":photo(2, json!({}))["message"]["content"]});
+        m.event(&edited, |_| {});
+        assert!(file(&m, 2).unwrap().locked);
+        assert!(m
+            .action_query(1, 2, Action::Forward { target: 2 })
+            .is_none());
+        let key = file(&m, 2).unwrap().key;
+        assert!(m.keep_gif(&key, true).is_none());
+        // The grid of a profile shows them only over the open chat, which hides the window.
+        let page = json!({"messages":[photo(2, json!({}))["message"]],"total_count":1});
+        assert_eq!(m.shared(1, &page)["items"][0]["file"]["locked"], true);
+        assert!(!m.shelf.has_photo(1, 2));
+        m.thread.chat = 2;
+        assert!(m.shared(1, &page)["items"][0]["file"].is_null());
+        m.thread.chat = 1;
+        // A timer for the whole chat hides everything, as before.
+        m.event(&json!({"@type":"updateChatMessageAutoDeleteTime","chat_id":1,"message_auto_delete_time":60}), |_| {});
+        assert!(file(&m, 1).is_none() && file(&m, 2).is_none());
     }
     #[test]
     fn transfer_bound_to_message_and_revoked_on_delete() {

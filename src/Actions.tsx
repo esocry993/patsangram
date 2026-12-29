@@ -70,6 +70,7 @@ export function Actions({
   edit,
   report,
   reactions,
+  quick,
   pinned,
   person,
   pack,
@@ -87,6 +88,7 @@ export function Actions({
   edit: () => void
   report: (text: string) => void
   reactions: boolean
+  quick: Emote | null
   pinned: boolean
   person: (id: number) => void
   // The set of a sticker.
@@ -100,6 +102,8 @@ export function Actions({
   const [mode, setMode] = useState<
     "menu" | "forward" | "delete" | "history" | "readers" | "pin" | "stats"
   >("menu")
+  // All the reactions are shown, the actions wait.
+  const [wide, setWide] = useState(false)
   const id = m.id
   useEffect(() => {
     if (m.deleted) return
@@ -145,7 +149,8 @@ export function Actions({
       .writeText(value)
       .catch(() => report("Не удалось скопировать."))
   if (!ready) return null
-  if (mode === "forward")
+  const locked = chat.protected || m.attachment?.locked
+  if (mode === "forward" && !locked)
     return (
       <Share
         chat={chat}
@@ -182,7 +187,7 @@ export function Actions({
   // Other messages have only a generated label such as "Стикер".
   const own = m.plain ? m.text : m.caption
   const copied = spot.picked || own
-  const allowed = rights?.copy || m.deleted > 0
+  const allowed = !locked && (rights?.copy || m.deleted > 0)
   const file = m.attachment
   const saved = file && !file.lost && !isSticker(file) && allowed
   const stay = () => {}
@@ -191,7 +196,9 @@ export function Actions({
       {(emoji.list.length > 0 || emoji.any) && (
         <Reactions
           allowed={emoji}
+          quick={quick}
           chosen={chosen}
+          opened={setWide}
           pick={(e) => {
             close()
             react(chat.id, id, e, chosen(e)).catch(() =>
@@ -200,147 +207,153 @@ export function Actions({
           }}
         />
       )}
-      <Rows
-        close={close}
-        items={[
-          reply && { icon: "reply", label: "Ответить", run: reply },
-          !!quote &&
-            !!spot.picked &&
-            own?.includes(spot.picked) && {
-              icon: "quote",
-              label: "Ответить на цитату",
-              run: () => quote(spot.picked),
-            },
-          rights?.edit &&
-            (m.plain || m.caption !== null) && {
-              icon: "edit",
-              label: "Изменить",
-              run: edit,
-            },
-          // Opens the next step in place of the menu, like the rows below.
-          rights?.stats && {
-            icon: "stats",
-            label: "Статистика",
-            stay: true,
-            run: () => setMode("stats"),
-          },
-          pack && { icon: "sticker", label: "Набор стикеров", run: pack },
-          allowed &&
-            !!copied && {
-              icon: "copy",
-              label: spot.picked ? "Копировать выделенное" : "Копировать текст",
-              run: () => void copy(copied),
-            },
-          allowed &&
-            !!spot.link && {
-              icon: "link",
-              label: "Копировать ссылку",
-              run: () => void copy(spot.link!),
-            },
-          !!saved &&
-            file.kind === "photo" &&
-            file.ready && {
-              icon: "photo",
-              label: "Копировать изображение",
-              run: () =>
-                void copyImage(source(file.key)).catch(() =>
-                  report("Не удалось скопировать."),
-                ),
-            },
-          !!saved &&
-            !!file.song && {
-              icon: "music",
-              label: "Добавить в профиль",
-              run: () =>
-                void command({ kind: "song", key: file.key, on: true })
-                  .then(() => report("Трек теперь в вашем профиле."))
-                  .catch((e) => report(explain(e))),
-            },
-          !!saved &&
-            file.kind === "gif" && {
-              icon: "gif",
-              label: "Сохранить GIF",
-              run: () =>
-                void command({ kind: "saveGif", key: file.key, on: true })
-                  .then(() => report("GIF теперь среди ваших."))
-                  .catch((e) => report(explain(e))),
-            },
-          !!saved && {
-            icon: "save",
-            label: "Сохранить как…",
-            run: () =>
-              void act(chat.id, id, file, "save").catch(() =>
-                report("Не удалось сохранить файл. Выберите другое место."),
-              ),
-          },
-        ]}
-      />
-      {rights?.forward && (
-        <button className="row" onClick={() => setMode("forward")}>
-          <Icon name="forward" size={20} />
-          <span>Переслать</span>
-        </button>
-      )}
-      {rights?.pin && (
-        <button
-          className="row"
-          onClick={() =>
-            pinned
-              ? void apply({ kind: "pin", on: false, both: true })
-              : setMode("pin")
-          }
-        >
-          <Shape name="pin" size={20} />
-          <span>{pinned ? "Открепить" : "Закрепить"}</span>
-        </button>
-      )}
-      {m.state !== "pending" && (
-        <button
-          className="row"
-          onClick={() => {
-            close()
-            select()
-          }}
-        >
-          <Icon name="checkbox" size={20} />
-          <span>Выбрать</span>
-        </button>
-      )}
-      {m.edited && (
-        <button className="row" onClick={() => setMode("history")}>
-          <Icon name="history" size={20} />
-          <span>История правок</span>
-        </button>
-      )}
-      {(rights?.local || rights?.all) && (
-        <button className="row danger" onClick={() => setMode("delete")}>
-          <Icon name="trash" size={20} />
-          <span>Удалить</span>
-        </button>
-      )}
-      {rights?.read && (
-        <ReadLine
-          seen={seen}
-          unread={m.id > chat.read}
-          open={() => setMode("readers")}
-        />
-      )}
-      {m.deleted > 0 && (
-        <Rows
-          close={stay}
-          items={[
-            {
-              icon: "trash",
-              label: "Убрать с компьютера",
-              danger: true,
-              run: () => void apply({ kind: "forget" }),
-            },
-          ]}
-        />
-      )}
-      {!m.deleted && !rights && !reply && (
-        <small className="note">Нет доступных действий</small>
-      )}
+      <div className="menu-fold" data-away={wide || undefined} inert={wide}>
+        <div>
+          <Rows
+            close={close}
+            items={[
+              reply && { icon: "reply", label: "Ответить", run: reply },
+              !!quote &&
+                !!spot.picked &&
+                own?.includes(spot.picked) && {
+                  icon: "quote",
+                  label: "Ответить на цитату",
+                  run: () => quote(spot.picked),
+                },
+              rights?.edit &&
+                (m.plain || m.caption !== null) && {
+                  icon: "edit",
+                  label: "Изменить",
+                  run: edit,
+                },
+              // Opens the next step in place of the menu, like the rows below.
+              rights?.stats && {
+                icon: "stats",
+                label: "Статистика",
+                stay: true,
+                run: () => setMode("stats"),
+              },
+              pack && { icon: "sticker", label: "Набор стикеров", run: pack },
+              allowed &&
+                !!copied && {
+                  icon: "copy",
+                  label: spot.picked
+                    ? "Копировать выделенное"
+                    : "Копировать текст",
+                  run: () => void copy(copied),
+                },
+              allowed &&
+                !!spot.link && {
+                  icon: "link",
+                  label: "Копировать ссылку",
+                  run: () => void copy(spot.link!),
+                },
+              !!saved &&
+                file.kind === "photo" &&
+                file.ready && {
+                  icon: "photo",
+                  label: "Копировать изображение",
+                  run: () =>
+                    void copyImage(source(file.key)).catch(() =>
+                      report("Не удалось скопировать."),
+                    ),
+                },
+              !!saved &&
+                !!file.song && {
+                  icon: "music",
+                  label: "Добавить в профиль",
+                  run: () =>
+                    void command({ kind: "song", key: file.key, on: true })
+                      .then(() => report("Трек теперь в вашем профиле."))
+                      .catch((e) => report(explain(e))),
+                },
+              !!saved &&
+                file.kind === "gif" && {
+                  icon: "gif",
+                  label: "Сохранить GIF",
+                  run: () =>
+                    void command({ kind: "saveGif", key: file.key, on: true })
+                      .then(() => report("GIF теперь среди ваших."))
+                      .catch((e) => report(explain(e))),
+                },
+              !!saved && {
+                icon: "save",
+                label: "Сохранить как…",
+                run: () =>
+                  void act(chat.id, id, file, "save").catch(() =>
+                    report("Не удалось сохранить файл. Выберите другое место."),
+                  ),
+              },
+            ]}
+          />
+          {!locked && rights?.forward && (
+            <button className="row" onClick={() => setMode("forward")}>
+              <Icon name="forward" size={20} />
+              <span>Переслать</span>
+            </button>
+          )}
+          {rights?.pin && (
+            <button
+              className="row"
+              onClick={() =>
+                pinned
+                  ? void apply({ kind: "pin", on: false, both: true })
+                  : setMode("pin")
+              }
+            >
+              <Shape name="pin" size={20} />
+              <span>{pinned ? "Открепить" : "Закрепить"}</span>
+            </button>
+          )}
+          {m.state !== "pending" && (
+            <button
+              className="row"
+              onClick={() => {
+                close()
+                select()
+              }}
+            >
+              <Icon name="checkbox" size={20} />
+              <span>Выбрать</span>
+            </button>
+          )}
+          {m.edited && (
+            <button className="row" onClick={() => setMode("history")}>
+              <Icon name="history" size={20} />
+              <span>История правок</span>
+            </button>
+          )}
+          {(rights?.local || rights?.all) && (
+            <button className="row danger" onClick={() => setMode("delete")}>
+              <Icon name="trash" size={20} />
+              <span>Удалить</span>
+            </button>
+          )}
+          {rights?.read && (
+            <ReadLine
+              seen={seen}
+              unread={m.id > chat.read}
+              open={() => setMode("readers")}
+            />
+          )}
+          {m.deleted > 0 && (
+            <Rows
+              close={stay}
+              items={[
+                {
+                  icon: "trash",
+                  label: "Убрать с компьютера",
+                  danger: true,
+                  run: () => void apply({ kind: "forget" }),
+                },
+              ]}
+            />
+          )}
+          {!m.deleted && !rights && !reply && (
+            <small className="note">Нет доступных действий</small>
+          )}
+        </div>
+      </div>
     </Sheet>
   )
 }

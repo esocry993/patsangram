@@ -10,11 +10,13 @@ const LIMIT: usize = 6000;
 enum Source {
     General,
     Picker,
-    Chat(i64),
+    // A repost may have different permissions for the very same file.
+    Chat(i64, bool),
 }
 #[derive(Default)]
 pub struct Shelf {
     pub items: Arc<HashMap<String, Attachment>>,
+    photos: VecDeque<(i64, i64, String)>,
     keys: HashMap<(Source, i64), String>,
     order: VecDeque<(Source, i64, String)>,
 }
@@ -23,7 +25,30 @@ impl Shelf {
         self.store(Source::General, a)
     }
     pub(super) fn shared(&mut self, chat: i64, a: Attachment) -> Attachment {
-        self.store(Source::Chat(chat), a)
+        self.store(Source::Chat(chat, a.locked), a)
+    }
+    // A profile can show messages outside the current thread. Only grant bulk
+    // operations for a photo actually returned for this chat, while its key lives.
+    pub(super) fn photo(&mut self, chat: i64, id: i64, key: String) {
+        if self.photos.len() >= LIMIT {
+            self.photos.pop_front();
+        }
+        self.photos.push_back((chat, id, key));
+    }
+    pub(super) fn photo_file(&self, chat: i64, id: i64) -> Option<&Attachment> {
+        let (_, _, key) = self
+            .photos
+            .iter()
+            .rev()
+            .find(|(c, m, _)| id > 0 && *c == chat && *m == id)?;
+        self.items.get(key)
+    }
+    pub(super) fn has_photo(&self, chat: i64, id: i64) -> bool {
+        self.photo_file(chat, id).is_some_and(|a| !a.locked)
+    }
+    pub(super) fn forget_photos(&mut self, chat: i64, ids: &[i64]) {
+        self.photos
+            .retain(|(c, m, _)| *c != chat || !ids.contains(m));
     }
     pub(super) fn animation(&mut self, a: Attachment) -> Attachment {
         self.store(Source::Picker, a)
@@ -61,12 +86,13 @@ impl Shelf {
                 Arc::make_mut(&mut self.items).insert(a.key.clone(), a);
             }
         } else {
-            self.insert(Source::Chat(chat), a);
+            self.insert(Source::Chat(chat, a.locked), a);
         }
     }
     pub(super) fn revoke(&mut self, chat: i64) {
+        self.photos.retain(|(c, _, _)| *c != chat);
         self.order.retain(|(source, file, key)| {
-            if *source != Source::Chat(chat) {
+            if !matches!(*source, Source::Chat(id, _) if id == chat) {
                 return true;
             }
             self.keys.remove(&(*source, *file));
@@ -160,8 +186,9 @@ impl Model {
         self.dirty = true;
     }
     // Keeps a temporary file until the program is closed: TDLib reads it later.
-    pub(super) fn hold(&mut self, f: tempfile::NamedTempFile) -> Option<String> {
-        let path = f.path().to_str()?.to_owned();
+    pub(super) fn hold(&mut self, f: impl Into<crate::media::Kept>) -> Option<String> {
+        let f = f.into();
+        let path = f.file.path().to_str()?.to_owned();
         self.recordings.insert(path.clone(), f);
         Some(path)
     }

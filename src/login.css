@@ -266,6 +266,108 @@
   font-weight: 600;
   letter-spacing: 0.42em;
 }
+/* The code: a cell for a digit. Their size never depends on what is in them. */
+.login-cells {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.login-body > p + .login-cells {
+  margin-top: 18px;
+}
+.login-cells > input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: text;
+}
+.login-cells > span {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 1 48px;
+  min-width: 0;
+  height: 56px;
+  border-radius: 14px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 7%, transparent);
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  transition:
+    box-shadow var(--quick) var(--soft),
+    background-color var(--quick) var(--soft),
+    opacity var(--quick);
+}
+.login-cells > span[data-on] {
+  background: color-mix(in srgb, var(--accent) 9%, var(--field));
+  box-shadow:
+    inset 0 0 0 2px var(--accent),
+    0 0 0 4px color-mix(in srgb, var(--accent) 17%, transparent);
+}
+/* The caret of an empty cell. */
+.login-cells > span[data-on]:empty::after {
+  content: "";
+  width: 2px;
+  height: 24px;
+  border-radius: 1px;
+  background: var(--accent);
+  animation: cell-caret 1.1s steps(1) infinite;
+}
+@keyframes cell-caret {
+  50% {
+    opacity: 0;
+  }
+}
+.login-cells b {
+  font-weight: inherit;
+  animation: cell-in 0.22s var(--soft);
+}
+@keyframes cell-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.8);
+  }
+}
+.login-cells[data-busy] > span {
+  opacity: 0.6;
+}
+.login-cells[data-wrong] {
+  animation: cells-wrong 0.42s var(--soft);
+}
+.login-cells[data-wrong] > span {
+  box-shadow: inset 0 0 0 2px var(--danger);
+  color: var(--danger);
+}
+.login-cells[data-wrong] b {
+  animation: cell-out 0.2s 0.32s var(--soft) forwards;
+}
+@keyframes cells-wrong {
+  20% {
+    transform: translateX(-9px);
+  }
+  45% {
+    transform: translateX(7px);
+  }
+  70% {
+    transform: translateX(-4px);
+  }
+}
+@keyframes cell-out {
+  to {
+    opacity: 0;
+  }
+}
+:root[data-still] .login-cells :is(b, span::after),
+:root[data-still] .login-cells {
+  animation: none;
+}
 /* The country above, its code and the number below, as in Telegram */
 .phone {
   margin-top: 16px;
@@ -481,6 +583,22 @@
   font-size: 14.5px;
   font-weight: 500;
 }
+.login > .update {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  height: 40px;
+  margin: 0;
+  padding: 0 18px 0 14px;
+  font-size: 14.5px;
+}
+/* In a narrow window the button would lie on the words below. */
+@media (max-width: 860px) {
+  .login > .update {
+    position: static;
+    margin-bottom: 14px;
+  }
+}
 .login-back:hover {
   background: var(--press);
 }
@@ -673,6 +791,37 @@
   border-radius: 50%;
   background: var(--button);
   color: #fff;
+}
+/* Whom the question is about. */
+.sheet.box.leaving {
+  width: min(340px, calc(100vw - 24px));
+}
+.leaving-who {
+  display: grid;
+  gap: 9px;
+  justify-items: center;
+  margin: 2px 0 10px;
+}
+.leaving-who .avatar {
+  width: 64px;
+  height: 64px;
+  font-size: 25px;
+}
+.leaving-who b {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leaving p {
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+}
+.leaving .leaving-note {
+  color: var(--dim);
+  font-size: 13px;
 }
 .account-add {
   display: grid;

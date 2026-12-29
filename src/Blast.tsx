@@ -7,7 +7,7 @@ import { still } from "./motion"
 // comes back without it. There is no sound, and nothing is left behind.
 const LONG = 1200
 // Lives as long as the program: a page that is loaded again is no new start.
-const DONE = "rustgram.bang"
+const DONE = "potsangram.bang"
 const first = () => {
   try {
     return !sessionStorage.getItem(DONE)
@@ -169,20 +169,41 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
     cancelAnimationFrame(frame)
   }
 }
+// How much larger a picture of the window has to be, so that moved and turned like this it
+// still covers all of it.
+function cover(x: number, y: number, turn: number) {
+  const [w, h] = [innerWidth / 2, innerHeight / 2]
+  const [sin, cos] = [Math.sin(Math.abs(turn)), Math.cos(turn)]
+  const [far, deep] = [w + Math.abs(x), h + Math.abs(y)]
+  return Math.max((far * cos + deep * sin) / w, (far * sin + deep * cos) / h)
+}
 // Weaker with every push.
-function shake(window_: Element) {
+function shake(window_: HTMLElement) {
   const steps = 17
   const frames = Array.from({ length: steps + 1 }, (_, i) => {
     const k = (1 - i / steps) ** 1.7
     const side = i % 2 ? 1 : -1
+    const [x, y] = [side * between(8, 22) * k, between(-18, 18) * k]
+    const turn = (side * between(0.3, 1.3) * k * Math.PI) / 180
+    // A little more than needed: between two pushes the way is not quite straight.
+    const size = Math.max(1 + 0.16 * k, 1 + (cover(x, y, turn) - 1) * 1.1)
     return {
-      transform: `translate(${side * between(8, 22) * k}px, ${between(-18, 18) * k}px) rotate(${side * between(0.3, 1.3) * k}deg) scale(${1 + 0.16 * k})`,
+      transform: `translate(${x}px, ${y}px) rotate(${turn}rad) scale(${size})`,
     }
   })
-  return window_.animate([...frames, { transform: "none" }], {
+  // What moves takes its wallpaper along, which otherwise hangs on the window itself. Then the
+  // wallpaper would begin under the bar of the window and leave it black, see .walls.
+  window_.dataset.shaken = ""
+  const moving = window_.animate([...frames, { transform: "none" }], {
     duration: 850,
     easing: "linear",
   })
+  const rest = () => void delete window_.dataset.shaken
+  moving.onfinish = rest
+  return () => {
+    moving.cancel()
+    rest()
+  }
 }
 
 export function Blast() {
@@ -191,12 +212,12 @@ export function Blast() {
   useEffect(() => {
     sessionStorage.setItem(DONE, "1")
     if (!on) return
-    const main = document.querySelector(".messenger")
-    const moving = main?.animate ? shake(main) : undefined
+    const main = document.querySelector<HTMLElement>(".messenger")
+    const calm = main?.animate ? shake(main) : undefined
     const stop = explode(canvas.current!, () => turn(false))
     return () => {
       stop()
-      moving?.cancel()
+      calm?.()
     }
   }, [on])
   // Outside of the shaken window: inside it the fire would be cut by its edges, and the

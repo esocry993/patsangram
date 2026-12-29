@@ -26,8 +26,9 @@ type News = Popup | { gone: string[] }
 const STAY = 6000
 const STEP = 250
 const MOST = 4
-// The window waits a little for the next message before it goes away.
-const LAST = 12_000
+// The window waits for the next message before it goes away. Making it anew takes about
+// 0.3 s, a hidden one is there at once.
+const LAST = 60_000
 
 // The notifications of the program itself, in the corner of the screen. See alerts.rs.
 export function Popups() {

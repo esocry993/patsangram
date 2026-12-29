@@ -20,6 +20,34 @@ export async function unzip(raw: string) {
   }
   return new Blob(parts)
 }
+type Way = { x: number | number[]; y: number | number[] }
+type Key = { i: Way; o: Way; to?: unknown; s?: unknown[] }
+const one = (n: number | number[]) => (Array.isArray(n) ? n[0] : n)
+const many = (n: number | number[]) => (Array.isArray(n) ? n : [n])
+// Telegram makes its files smaller: how a key goes on may be written as one number for all
+// directions and next to it as a list, {x: 0.5, y: [1, 0, 0]}. The player understands only
+// one or the other. With both its sum fails and that part moves in jumps, like the wings of
+// the angel bear.
+function even(node: unknown) {
+  if (!node || typeof node !== "object") return
+  if (Array.isArray(node)) {
+    if (typeof node[0] === "object") node.forEach(even)
+    return
+  }
+  const { i, o, to, s } = node as Key
+  if (i && o && i.x !== undefined && o.x !== undefined) {
+    const mixed = [i.x, i.y, o.x, o.y].some(Array.isArray)
+    // A way through the picture and a shape have one speed for all of it.
+    const whole = !!to || typeof s?.[0] === "object"
+    if (mixed)
+      for (const way of [i, o]) {
+        way.x = whole ? one(way.x) : many(way.x)
+        way.y = whole ? one(way.y) : many(way.y)
+      }
+    return
+  }
+  for (const name in node) even((node as Record<string, unknown>)[name])
+}
 export async function unpackTgs(raw: string) {
   const text = await (await unzip(raw)).text()
   // To look at every key is slow, names like these have to be written in the text.
@@ -46,5 +74,15 @@ export async function unpackTgs(raw: string) {
     )
   )
     throw Error("Invalid animation")
+  if (/"[xy]":\s*\[/.test(text)) even(data)
+  // Without an explicit reference the preceding layer supplies the matte.
+  // Layer IDs are not necessarily consecutive, including in precompositions.
+  for (const comp of [data, ...(data.assets ?? [])]) {
+    const layers = comp.layers
+    for (let i = 1; i < layers?.length; i++) {
+      const layer = layers[i]
+      if (layer.tt && layer.tp == null) layer.tp = layers[i - 1].ind
+    }
+  }
   return data
 }

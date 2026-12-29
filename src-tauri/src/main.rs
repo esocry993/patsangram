@@ -10,6 +10,7 @@ mod dispatcher;
 mod downloads;
 mod export;
 mod guard;
+mod handed;
 #[cfg(windows)]
 mod icon;
 mod media;
@@ -19,6 +20,8 @@ mod releases;
 mod search;
 mod session;
 mod telegram;
+#[cfg(windows)]
+mod traymenu;
 mod update;
 mod web;
 use accounts::{Hub, Mine};
@@ -95,17 +98,29 @@ fn main() {
     if !desktop::first_copy(update::again()) || update::at_start() {
         return;
     }
+    // WebView2 merges disabled features with Wry's own options. All windows
+    // sharing the profile need identical arguments. Leave any host override
+    // intact and never change the Windows pointer setting or visibility count.
+    #[cfg(windows)]
+    if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--disable-features=HideCursorWhileTyping",
+        );
+    }
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("rgmedia", downloads::stream)
         .setup(|app| {
             desktop::main_window(app.handle())?;
-            let dir = app.path().app_local_data_dir()?;
+            let dir = desktop::profile(app.handle())?;
             desktop::listen_for_exit(app.handle().clone());
             let listener = alerts::setup(app.handle());
             app.manage(Hub::start(dir, Some(listener)));
             app.manage(export::Exports::default());
             // Without the icon there is no way back to a hidden window.
             app.manage(Tray(desktop::tray(app.handle()).is_ok()));
+            #[cfg(windows)]
+            icon::watch(app.handle(), app.state::<Hub>().roster.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -113,6 +128,8 @@ fn main() {
             accounts::account_switch,
             accounts::account_add,
             accounts::account_drop,
+            accounts::account_leave,
+            accounts::account_arrange,
             snapshot,
             submit,
             inbox,
@@ -138,7 +155,8 @@ fn main() {
             archive::archive,
             media::choose_file,
             media::avatar,
-            media::paste_file,
+            handed::paste_file,
+            handed::take_file,
             media::staged_photo,
             signals,
             pay::card_token,
@@ -155,6 +173,8 @@ fn main() {
             desktop::dock_viewer,
             desktop::frame,
             desktop::wallpaper,
+            #[cfg(windows)]
+            traymenu::tray_look,
             export::export_start,
             export::export_text,
             export::export_file

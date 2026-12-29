@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { Icon } from "./icons"
-import { Seek, toggle, useTrack } from "./player"
-import { bars } from "./wave"
+import { toggle, useTrack, Wave } from "./player"
+import { STEP } from "./wave"
 import { length } from "./when"
 
-const BAR = 2.5
-const STEP = 5
+const BAR = 3
 // One bar for so many milliseconds.
 const PACE = 70
 
@@ -86,7 +85,6 @@ export function Recorded({
   const now = useTrack(id)
   const mine = now.id === id
   const whole = (mine && now.duration) || duration
-  const share = mine && whole ? Math.min(1, now.time / whole) : 0
   const box = useRef<HTMLDivElement>(null)
   const [count, setCount] = useState(60)
   useEffect(() => {
@@ -96,7 +94,6 @@ export function Recorded({
     watcher.observe(box.current!)
     return () => watcher.disconnect()
   }, [])
-  const shape = bars(waveform, count)
   return (
     <div className="recorded" ref={box}>
       <button
@@ -116,15 +113,7 @@ export function Recorded({
       >
         <Icon name={mine && now.playing ? "pause" : "play"} size={20} />
       </button>
-      <Seek id={id} duration={duration} className="wave">
-        {shape.map((h, i) => (
-          <i
-            key={i}
-            className={i / shape.length < share ? "past" : undefined}
-            style={{ height: 3 + h * 17 }}
-          />
-        ))}
-      </Seek>
+      <Wave sound={{ id, duration }} raw={waveform} count={count} high={22} />
       <small>{length(mine && now.time ? now.time : whole)}</small>
     </div>
   )

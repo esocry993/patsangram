@@ -2,7 +2,7 @@
 
 <img src="docs/images/icon.png" width="112" alt="">
 
-# Поцанграмм
+# Potsangram
 
 **Неофициальный клиент Telegram, в котором удалённые сообщения остаются на месте**
 
@@ -68,14 +68,13 @@
 
 Нужна 64-битная Windows 11. На Windows 10 должно работать, но не проверялось.
 
-1. Скачайте `Patsangram-Setup-…-x64.exe` из [последнего выпуска](../../releases/latest) и запустите. Права администратора не нужны.
+1. Скачайте `Potsangram-Setup-…-x64.exe` из [последнего выпуска](../../releases/latest) и запустите. Права администратора не нужны.
 2. Windows может предупредить о неизвестном издателе: установщик не подписан платным сертификатом. Нажмите «Подробнее» → «Выполнить в любом случае». Контрольные суммы лежат рядом, в `SHA256SUMS.txt`.
-3. Получите свои **API ID** и **API hash** на [my.telegram.org](https://my.telegram.org) → API development tools. Это бесплатно, Telegram требует их от каждого стороннего клиента. Вводите их только в самой программе.
-4. Введите номер телефона и код из Telegram или наведите телефон на QR-код.
+3. Введите номер телефона и код из Telegram или наведите телефон на QR-код.
 
-Вместо установщика можно скачать `Patsangram-…-windows-x64.zip` и распаковать в любую папку.
+Вместо установщика можно скачать `Potsangram-…-windows-x64.zip` и распаковать в любую папку.
 
-О новой версии сообщит небольшая кнопка внизу списка чатов. Она покажет, что изменилось, и обновит программу.
+О новой версии сообщит небольшая кнопка «Обновить» слева внизу. Она покажет, что изменилось, скачает новую версию и заменит программу. Вход, переписка и настройки остаются.
 
 ## Установка на iPhone
 
@@ -92,7 +91,7 @@
 
 ## Личные данные
 
-Каждый начинает с чистой программы: ни в коде, ни в выпусках нет чужих переписок, сессий и ключей. Ваши данные лежат в `%LOCALAPPDATA%\dev.rustgram.desktop` и никуда, кроме серверов Telegram, не отправляются. Подробно о файлах, шифровании и удалении: [docs/PRIVACY.md](docs/PRIVACY.md).
+Каждый начинает с чистой программы: ни в коде, ни в выпусках нет чужих переписок, сессий и ключей. Ваши данные лежат в `%LOCALAPPDATA%\dev.potsangram.desktop` и никуда, кроме серверов Telegram, не отправляются. Подробно о файлах, шифровании и удалении: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 Не публикуйте эту папку и не присылайте её в Issues.
 
@@ -114,8 +113,8 @@ cargo build --release --locked --features tauri/custom-protocol --manifest-path 
 
 [GPL-3.0-or-later](LICENSE). Лицензии всех частей идут вместе с программой в `THIRD-PARTY-LICENSES.txt`, их же показывает «О программе».
 
-«Поцанграмм» не связан с Telegram и не одобрен им. Программа использует [TDLib](https://github.com/tdlib/td) и рабочую сеть Telegram.
+Potsangram не связан с Telegram и не одобрен им. Программа использует [TDLib](https://github.com/tdlib/td) и рабочую сеть Telegram.
 
 ---
 
-**In English.** Patsangram is an unofficial Telegram client for Windows and iPhone built with Tauri, Rust, TDLib and React. It keeps messages that the other side has deleted, only on your own device. The interface is in Russian. You need your own API ID from [my.telegram.org](https://my.telegram.org). Not affiliated with Telegram.
+**In English.** Potsangram is an unofficial Telegram client for Windows and iPhone built with Tauri, Rust, TDLib and React. It keeps messages that the other side has deleted, only on your own device. The interface is in Russian. On Windows you sign in with a phone number or a QR code; the iPhone version still needs your own API ID from [my.telegram.org](https://my.telegram.org). Not affiliated with Telegram.

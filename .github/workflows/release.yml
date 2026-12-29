@@ -43,6 +43,8 @@ jobs:
       - run: scripts/release.sh
         env:
           UPDATE_REPO: ${{ github.repository }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -96,11 +98,38 @@ jobs:
             release/altstore.json
           if-no-files-found: error
 
+  # A computer that has never seen the program: it is installed there as anybody would do it.
+  fresh:
+    name: Чистый компьютер
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows
+          path: built
+      - run: node scripts/fresh.mjs built
+        env:
+          SHOTS: pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fresh
+          path: pictures/*
+          if-no-files-found: ignore
+
   publish:
     name: Публикация
-    needs: [windows, iphone]
+    needs: [windows, fresh, iphone]
     # The Windows version does not wait for a repair of the other one.
-    if: always() && github.ref_type == 'tag' && needs.windows.result == 'success'
+    if: always() && github.ref_type == 'tag' && needs.windows.result == 'success' && needs.fresh.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -121,7 +150,7 @@ jobs:
       # had no free Mac for the iPhone. Then the files are added to it.
       - run: |
           node scripts/notes.mjs "$GITHUB_REF_NAME" > notes.md
-          title="Поцанграмм ${GITHUB_REF_NAME#v}"
+          title="Potsangram ${GITHUB_REF_NAME#v}"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" built/* --clobber
             gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file notes.md
@@ -129,3 +158,35 @@ jobs:
             gh release create "$GITHUB_REF_NAME" built/* --verify-tag \
               --title "$title" --notes-file notes.md
           fi
+
+  # The version before this one finds the new one on GitHub and becomes it.
+  update:
+    name: Обновление прежней версии
+    needs: publish
+    if: always() && needs.publish.result == 'success'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - shell: bash
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir built --pattern '*x64*'
+          old=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName \
+            --jq "[.[].tagName | select(. != \"$GITHUB_REF_NAME\")][0]")
+          gh release download "$old" --dir earlier --pattern '*x64*'
+          node scripts/fresh.mjs built earlier
+        env:
+          SHOTS: pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: update
+          path: pictures/*
+          if-no-files-found: ignore

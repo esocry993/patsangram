@@ -190,6 +190,8 @@ pub enum Inspect {
         id: i64,
     },
     Contacts,
+    // The kinds of emoji that Telegram offers beside a search.
+    Moods,
     Packs {
         custom: bool,
     },
@@ -251,6 +253,12 @@ pub enum Inspect {
         currency: String,
         amount: i64,
     },
+    // Telegram Premium: the state of the subscription and the ways to pay for it, then the
+    // form for one of them.
+    Premium,
+    Subscribe {
+        name: String,
+    },
     Pay {
         form: String,
         // What the payment system gave for the card, never the card itself.
@@ -274,7 +282,8 @@ pub(super) enum Step {
     Peek(i64, Vec<Value>),
     Waiting(i64),
     // The list of members and the search in it.
-    Crowd(String, String),
+    // The chat, the list and the words that are looked for.
+    Crowd(i64, String, String),
     Events,
     Follow,
     // What is written beforehand for the chat behind a link.
@@ -328,6 +337,7 @@ pub(super) enum Step {
     Ledger,
     Chats,
     People,
+    Moods,
     Packs,
     Gifts,
     // Whether the gifts belong to the user or to a channel where the user posts.
@@ -337,6 +347,7 @@ pub(super) enum Step {
     Shelf(String),
     Market,
     Offers(i64),
+    Premium,
     Checkout(Value, i64),
     Unlock(Value),
     Pay,
@@ -457,6 +468,24 @@ fn custom(reaction: &Value) -> Option<String> {
         .map_or_else(|| num(id).to_string(), str::to_owned);
     (id != "0").then_some(id)
 }
+// A reaction as the page knows it. The paid one is no choice for every day.
+pub(super) fn emote(t: &Value) -> Option<Value> {
+    let one = json!({"emoji":string(&t["emoji"]),"custom":custom(t)});
+    matches!(kind(t), "reactionTypeEmoji" | "reactionTypeCustomEmoji").then_some(one)
+}
+// And back, as Telegram takes it.
+pub(super) fn reaction_type(emoji: &str, custom: Option<&str>) -> Option<Value> {
+    if emoji.len() > 64 || emoji.is_empty() != custom.is_some() {
+        return None;
+    }
+    match custom {
+        Some(id) if id.parse::<i64>().is_ok() => {
+            Some(json!({"@type":"reactionTypeCustomEmoji","custom_emoji_id":id}))
+        }
+        Some(_) => None,
+        None => Some(json!({"@type":"reactionTypeEmoji","emoji":emoji})),
+    }
+}
 pub(super) fn reactions(info: &Value, dialogs: &crate::dialogs::Dialogs) -> Vec<Reaction> {
     list(&info["reactions"]["reactions"])
         .iter()
@@ -530,7 +559,10 @@ impl Model {
             } => return self.callback(chat, id, (row, column)),
             Inspect::Sessions => Query::Ask(json!({"@type":"getActiveSessions"}), Step::Sessions),
             Inspect::Properties { chat, id } | Inspect::Reactions { chat, id }
-                if chat != 0 && chat == t.chat && t.rows.contains_key(&id) =>
+                if chat != 0
+                    && ((chat == t.chat && t.rows.contains_key(&id))
+                        || (matches!(request, Inspect::Properties { .. })
+                            && self.shelf.photo_file(chat, id).is_some())) =>
             {
                 Query::Ask(
                     if matches!(request, Inspect::Properties { .. }) {
@@ -572,7 +604,7 @@ impl Model {
                 json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[id]}),
                 Step::Custom,
             ),
-            Inspect::Stickers { emoji, custom } if !emoji.is_empty() && emoji.len() <= 64 => {
+            Inspect::Stickers { emoji, custom } if !emoji.is_empty() && emoji.len() <= 256 => {
                 Query::Ask(
                     json!({"@type":"searchStickers","sticker_type":people::sticker_type(custom),"emojis":emoji,"query":"","offset":0,"limit":60}),
                     Step::Stickers,
@@ -597,6 +629,8 @@ impl Model {
             request @ (Inspect::Market { .. }
             | Inspect::Offers { .. }
             | Inspect::Ledger { .. }
+            | Inspect::Premium
+            | Inspect::Subscribe { .. }
             | Inspect::Checkout { .. }
             | Inspect::Pay { .. }) => return self.stars_query(request),
             request @ (Inspect::Gifs | Inspect::Hunt { .. }) => return self.gif_query(request),
@@ -702,6 +736,7 @@ impl Model {
             step @ (Step::Market
             | Step::Offers(_)
             | Step::Ledger
+            | Step::Premium
             | Step::Checkout(..)
             | Step::Unlock(_)
             | Step::Pay) => self.stars_result(step, v),
@@ -767,7 +802,8 @@ impl Model {
             Action::Forward { target }
                 if self.dialogs.available(target)
                     && self.dialogs.writable(target)
-                    && !self.dialogs.items.get(&chat)?.protected =>
+                    && !self.dialogs.items.get(&chat)?.protected
+                    && !m.attachment.as_ref().is_some_and(|a| a.locked) =>
             {
                 json!({"@type":"forwardMessages","from_chat_id":chat,"chat_id":target,"message_ids":[id],"send_copy":false,"remove_caption":false})
             }
@@ -775,14 +811,8 @@ impl Model {
                 emoji,
                 custom,
                 remove,
-            } if emoji.len() <= 64 && emoji.is_empty() == custom.is_some() => {
-                let kind = match custom {
-                    Some(id) if id.parse::<i64>().is_ok() => {
-                        json!({"@type":"reactionTypeCustomEmoji","custom_emoji_id":id})
-                    }
-                    Some(_) => return None,
-                    None => json!({"@type":"reactionTypeEmoji","emoji":emoji}),
-                };
+            } => {
+                let kind = reaction_type(&emoji, custom.as_deref())?;
                 let mut q = json!({"@type":if remove {"removeMessageReaction"}else{"addMessageReaction"},"chat_id":chat,"message_id":id,"reaction_type":kind});
                 if !remove {
                     q["update_recent_reactions"] = json!(true)

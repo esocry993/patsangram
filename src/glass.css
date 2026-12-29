@@ -77,9 +77,128 @@
   background: color-mix(in srgb, var(--sheet) 56%, transparent);
   backdrop-filter: blur(34px) saturate(170%);
 }
-/* Menus are read, so their glass is thicker. */
-[data-glass] :is(.context.sheet, .emoji-panel) {
-  background: color-mix(in srgb, var(--menu) 76%, transparent);
+/* Three thicknesses. What lies over the messages is thin, menus are read and are thicker, and
+   windows full of text are the thickest. One window is one sheet of glass: the plates and
+   the lines in it are only tinted, nothing in them blurs once more. */
+[data-glass]
+  :is(
+    .context.sheet,
+    .sheet.drawer,
+    .emoji-panel,
+    .popup,
+    .popups-all,
+    .gift-alert,
+    .graph-tip,
+    .notice,
+    .fresh-news
+  ) {
+  background: color-mix(in srgb, var(--menu) 78%, transparent);
   backdrop-filter: blur(24px) saturate(180%);
+}
+[data-glass] :is(.context.sheet, .sheet.drawer, .emoji-panel) {
   box-shadow: var(--lift-high);
+}
+:root[data-glass] .sheet.box:not(.drawer, [data-deck]) {
+  --pane: var(--menu);
+  background: color-mix(in srgb, var(--pane) var(--thick), transparent);
+  backdrop-filter: blur(38px) saturate(170%);
+}
+:root[data-glass]
+  .sheet.box:is(
+    .settings,
+    .profile,
+    .manage,
+    .gifting,
+    .gift-card,
+    .player-sheet
+  ):not([data-deck]) {
+  --pane: var(--sheet);
+}
+[data-glass] {
+  --thick: 76%;
+}
+[data-glass] :is(.sheet.box, .context.sheet, .emoji-panel) {
+  --card: rgb(255 255 255 / 7%);
+  --field: rgb(255 255 255 / 9%);
+  --line: rgb(255 255 255 / 10%);
+  --dim: #a9b6c4;
+}
+[data-glass][data-theme="violet"]
+  :is(.sheet.box, .context.sheet, .emoji-panel) {
+  --dim: #b5b2cc;
+}
+[data-glass][data-theme="black"] :is(.sheet.box, .context.sheet, .emoji-panel) {
+  --dim: #aeaeb6;
+}
+[data-glass][data-theme="light"] {
+  --thick: 82%;
+}
+[data-glass][data-theme="light"] :is(.sheet.box, .context.sheet, .emoji-panel) {
+  --card: rgb(255 255 255 / 66%);
+  --field: rgb(30 45 60 / 8%);
+  --line: rgb(20 35 50 / 11%);
+  --dim: #56616c;
+}
+/* The list of a choice lies over its own window, it has nothing to show through. */
+[data-glass] .sheet select::picker(select) {
+  --field: var(--menu);
+}
+/* The parts that stay while the rest goes under them. */
+[data-glass] :is(.manage-save, .gift-foot, .style-save) {
+  background: linear-gradient(
+    transparent,
+    color-mix(in srgb, var(--sheet) 95%, transparent) 14px
+  );
+}
+[data-glass] .gift-own,
+[data-glass] .look-top {
+  background: color-mix(in srgb, var(--sheet) 95%, transparent);
+}
+[data-glass] .gift-plate {
+  background: none;
+}
+/* So the rest of the shop goes away under it, and not only steps back. */
+:root[data-glass]
+  .gifting:has(> .sheet-body .gift-scene:not([data-leaving]))
+  .gift-page {
+  opacity: 0;
+}
+/* The background of the own profile stays as it was chosen, only its edges grow soft. Not to
+   nothing: the card has to have a border. */
+[data-glass] .drawer-head.painted {
+  border-color: transparent;
+}
+[data-glass] .drawer-head.painted > .backdrop {
+  --soft-edge: rgb(0 0 0 / 34%);
+  mask:
+    linear-gradient(
+      90deg,
+      var(--soft-edge),
+      #000 18px calc(100% - 18px),
+      var(--soft-edge)
+    ),
+    linear-gradient(
+      var(--soft-edge),
+      #000 18px calc(100% - 22px),
+      var(--soft-edge)
+    );
+  mask-composite: intersect;
+}
+
+/* The list of chats has a switch of its own and does not wait for the rest of the glass. */
+[data-glass-side] aside {
+  --field: rgb(255 255 255 / 10%);
+  --line: rgb(255 255 255 / 10%);
+  --dim: #b3bfcb;
+  background: color-mix(in srgb, var(--side) 78%, transparent);
+  backdrop-filter: blur(26px) saturate(170%);
+}
+[data-glass-side][data-theme="light"] aside {
+  --field: rgb(30 45 60 / 8%);
+  --line: rgb(20 35 50 / 11%);
+  --dim: #535e69;
+  background: color-mix(in srgb, var(--side) 80%, transparent);
+}
+[data-glass-side] .dialog-list > [data-virtuoso-scroller] {
+  background: none;
 }

@@ -4,13 +4,20 @@
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
-const PROGRAM: &str = "Rustgram.exe";
+const PROGRAM: &str = "Potsangram.exe";
 // This file is written last, when the others are complete.
 const READY: &str = "ready";
 const FILES: [&str; 3] = [PROGRAM, "tdjson.dll", "WebView2Loader.dll"];
 
 fn home() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.to_owned())
+}
+// The name of the file that is running. A copy that was installed before 0.8.0 and has been
+// updating itself since then is still "Rustgram.exe": its shortcuts and its uninstaller know
+// no other. A new installer gives it the right name.
+fn running() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.file_name()?.to_str()?.to_owned())
 }
 fn waiting(home: &Path) -> bool {
     let new = home.join("update");
@@ -31,14 +38,18 @@ fn put_in(home: &Path, files: &[(String, Vec<u8>)]) -> Result<(), ()> {
     std::fs::write(new.join(READY), "").map_err(|_| ())
 }
 // Puts the new files in place of the old ones, or leaves everything as it was.
-fn swap(home: &Path) -> bool {
-    if !waiting(home) || !home.join(PROGRAM).is_file() {
+fn swap(home: &Path, program: &str) -> bool {
+    if !waiting(home) || !home.join(program).is_file() {
         return false;
     }
     let new = home.join("update");
+    let places = |name: &str| {
+        let own = if name == PROGRAM { program } else { name };
+        (home.join(own), home.join(own.to_owned() + ".old"))
+    };
     let mut done: Vec<&str> = vec![];
     for name in FILES {
-        let (current, old) = (home.join(name), home.join(name.to_owned() + ".old"));
+        let (current, old) = places(name);
         let _ = std::fs::remove_file(&old);
         let moved = !current.exists() || std::fs::rename(&current, &old).is_ok();
         if moved && std::fs::rename(new.join(name), &current).is_ok() {
@@ -49,9 +60,9 @@ fn swap(home: &Path) -> bool {
             let _ = std::fs::rename(&old, &current);
         }
         for name in done {
-            let current = home.join(name);
+            let (current, old) = places(name);
             let _ = std::fs::rename(&current, new.join(name));
-            let _ = std::fs::rename(home.join(name.to_owned() + ".old"), &current);
+            let _ = std::fs::rename(old, &current);
         }
         return false;
     }
@@ -59,8 +70,8 @@ fn swap(home: &Path) -> bool {
     let _ = std::fs::remove_dir(new);
     true
 }
-fn restart(home: &Path) -> bool {
-    std::process::Command::new(home.join(PROGRAM))
+fn restart(home: &Path, program: &str) -> bool {
+    std::process::Command::new(home.join(program))
         .arg(AGAIN)
         .spawn()
         .is_ok()
@@ -72,11 +83,13 @@ pub fn again() -> bool {
 }
 // At the start: true when the new version has been started instead of this one.
 pub fn at_start() -> bool {
-    let Some(home) = home() else { return false };
-    if !again() && swap(&home) && restart(&home) {
+    let (Some(home), Some(program)) = (home(), running()) else {
+        return false;
+    };
+    if !again() && swap(&home, &program) && restart(&home, &program) {
         return true;
     }
-    for name in FILES {
+    for name in [&program, FILES[1], FILES[2]] {
         let _ = std::fs::remove_file(home.join(name.to_owned() + ".old"));
     }
     false
@@ -88,8 +101,8 @@ pub fn update_ready() -> bool {
 }
 #[tauri::command]
 pub async fn update(app: AppHandle) -> Result<(), ()> {
-    let home = home().ok_or(())?;
-    if !swap(&home) || !restart(&home) {
+    let (home, program) = (home().ok_or(())?, running().ok_or(())?);
+    if !swap(&home, &program) || !restart(&home, &program) {
         return Err(());
     }
     app.exit(0);
@@ -109,20 +122,20 @@ fn an_update_replaces_everything_or_nothing() {
         put(&new.join(f), "new");
     }
     // Not finished yet.
-    assert!(!waiting(home) && !swap(home));
+    assert!(!waiting(home) && !swap(home, PROGRAM));
     put(&new.join(READY), "");
     assert!(waiting(home));
     // A folder in the way of the last file: the first ones have to come back.
     std::fs::remove_file(new.join(FILES[2])).unwrap();
-    assert!(!swap(home));
+    assert!(!swap(home, PROGRAM));
     put(&new.join(FILES[2]), "new");
     let blocked = home.join(FILES[2].to_owned() + ".old");
     std::fs::create_dir(&blocked).unwrap();
     put(&blocked.join("x"), "");
-    assert!(!swap(home));
+    assert!(!swap(home, PROGRAM));
     assert!(FILES.iter().all(|f| read(f) == "old") && waiting(home));
     std::fs::remove_dir_all(blocked).unwrap();
-    assert!(swap(home));
+    assert!(swap(home, PROGRAM));
     assert!(FILES.iter().all(|f| read(f) == "new") && !waiting(home) && !new.exists());
     // The files of a release: all of them, or the program does not see an update.
     let mut files: Vec<_> = FILES
@@ -131,6 +144,17 @@ fn an_update_replaces_everything_or_nothing() {
         .collect();
     assert!(put_in(home, &files[..2]).is_err() && !waiting(home));
     files.push(("../stranger.exe".into(), vec![]));
-    assert!(put_in(home, &files).is_ok() && waiting(home) && swap(home));
+    assert!(put_in(home, &files).is_ok() && waiting(home) && swap(home, PROGRAM));
     assert!(FILES.iter().all(|f| read(f) == "newer") && !home.join("stranger.exe").exists());
+
+    // A copy from the time of the former name takes the same files and keeps its own name.
+    std::fs::rename(home.join(PROGRAM), home.join("Rustgram.exe")).unwrap();
+    let files = FILES.map(|f| (f.to_owned(), b"newest".to_vec()));
+    assert!(put_in(home, &files).is_ok() && !swap(home, PROGRAM));
+    assert!(swap(home, "Rustgram.exe") && !home.join(PROGRAM).exists());
+    assert_eq!(
+        (read("Rustgram.exe"), read("tdjson.dll")),
+        ("newest".into(), "newest".into())
+    );
+    assert_eq!(read("Rustgram.exe.old"), "newer");
 }

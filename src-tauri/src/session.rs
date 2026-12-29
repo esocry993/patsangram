@@ -65,7 +65,26 @@ pub(crate) fn dpapi(bytes: &mut [u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>
     }
 }
 
+// The program itself, as it is registered at Telegram: see build.rs.
+pub fn program() -> Option<(i32, &'static str)> {
+    Some((
+        option_env!("APP_API_ID")?.parse().ok()?,
+        option_env!("APP_API_HASH")?,
+    ))
+}
+
 impl Session {
+    // True when the session was made for another program and now belongs to this one.
+    pub fn adopt(&mut self, program: Option<(i32, &str)>) -> bool {
+        match program {
+            Some((id, hash)) if self.api_id != id || self.api_hash != hash => {
+                self.api_id = id;
+                self.api_hash = hash.into();
+                true
+            }
+            _ => false,
+        }
+    }
     pub fn new() -> Result<Self, ()> {
         let mut raw = Zeroizing::new([0u8; 32]);
         getrandom::fill(raw.as_mut()).map_err(|_| ())?;
@@ -100,8 +119,23 @@ impl Session {
 }
 
 #[test]
+fn a_session_belongs_to_the_program() {
+    let hash = "0a".repeat(16);
+    let mut s = Session::new().unwrap();
+    // A build without the numbers changes nothing.
+    assert!(!s.adopt(None) && s.api_id == 0);
+    assert!(s.adopt(Some((7, &hash))) && !s.adopt(Some((7, &hash))));
+    let key = s.key.clone();
+    let dir = tempfile::tempdir().unwrap();
+    s.save(dir.path()).unwrap();
+    let mut s = Session::load(dir.path()).unwrap();
+    assert_eq!((s.api_id, &s.api_hash, &s.key), (7, &hash, &key));
+    // What somebody has typed in an earlier version gives way, the key of the data stays.
+    assert!(s.adopt(Some((8, &hash))) && s.api_id == 8 && s.key == key);
+}
+#[test]
 fn windows_roundtrip() {
-    let mut plaintext = b"rustgram-session".to_vec();
+    let mut plaintext = b"potsangram-session".to_vec();
     let mut sealed = dpapi(&mut plaintext, true).unwrap();
     assert_ne!(*sealed, plaintext);
     assert_eq!(*dpapi(&mut sealed, false).unwrap(), plaintext);

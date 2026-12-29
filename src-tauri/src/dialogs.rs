@@ -488,11 +488,16 @@ pub struct Dialog {
     pub id: i64,
     pub title: String,
     pub avatar: i64,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub protected: bool,
     #[serde(skip)]
     pub ttl: i64,
     pub preview: String,
+    // Kept apart from the general preview used in other places, e.g. profiles.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    document: String,
+    #[serde(skip)]
+    allow_name: bool,
     // In a group: who has written the last message.
     pub by: String,
     #[serde(skip)]
@@ -577,12 +582,35 @@ impl Dialog {
         } else {
             body(&m["content"]).chars().take(160).collect()
         };
+        self.allow_name = self.last != 0 && crate::downloads::eligible(m);
+        self.document_name(&m["content"]);
         self.tick = match kind(&m["sending_state"]) {
             _ if m["is_outgoing"] != true || service(&m["content"]) => "",
             "messageSendingStatePending" => "clock",
             "messageSendingStateFailed" => "warn",
             _ => "check",
         };
+    }
+    fn document_name(&mut self, content: &Value) {
+        self.document.clear();
+        if self.allow_name
+            && !self.protected
+            && self.ttl == 0
+            && kind(content) == "messageDocument"
+            && content["is_secret"] != true
+            && content["has_spoiler"] != true
+        {
+            let raw = string(&content["document"]["file_name"]);
+            let name = raw.rsplit(['/', '\\']).next().unwrap_or_default().trim();
+            // This is display text. Keep the extension even beyond the preview limit.
+            self.document = name
+                .chars()
+                .filter(|c| {
+                    !c.is_control()
+                        && !matches!(*c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+                .collect();
+        }
     }
     fn picture(&mut self, mini: &str) {
         self.thumb = if mini.is_empty() { 0 } else { self.last };
@@ -614,6 +642,16 @@ pub struct Folder {
 #[derive(Default)]
 pub struct Dialogs {
     me: i64,
+    // Own stories of the last day: how many there are and how many of them were seen.
+    pub live: [usize; 2],
+    // Chats with something unread, in the main list and in the archive, as Telegram counts
+    // them: it knows of those that are not loaded here.
+    counts: [Option<i64>; 2],
+    // For so many seconds a gift can be changed for stars.
+    pub sell_period: i64,
+    // Gifts that went for good here, and whether they were changed for stars. A message
+    // that Telegram has not renewed yet must not offer them again.
+    pub spent: HashMap<String, bool>,
     pub items: HashMap<i64, Dialog>,
     // The open chat, whose status is on the screen.
     pub focus: i64,
@@ -796,6 +834,26 @@ impl Dialogs {
             .filter(|d| d.order > 0 && (d.unread > 0 || d.marked) && !self.muted(d))
             .map(|d| d.unread.max(1))
             .sum()
+    }
+    // The circle on the icons: 2 when something waits in the main list, 1 when only in the
+    // archive. Muted chats count as well, the owner wants to know of all of them.
+    pub fn badge(&self) -> u8 {
+        let here = |archive: bool| {
+            self.items.values().any(|d| {
+                (d.unread > 0 || d.marked)
+                    && if archive {
+                        d.order == 0 && d.vault.0 > 0
+                    } else {
+                        d.order > 0
+                    }
+            })
+        };
+        let any = |at: usize| self.counts[at].map_or_else(|| here(at == 1), |n| n > 0);
+        match (any(0), any(1)) {
+            (true, _) => 2,
+            (_, true) => 1,
+            _ => 0,
+        }
     }
     fn group(&self, d: &Dialog) -> Option<&Group> {
         self.groups.get(&(d.id < -1_000_000_000_000, d.peer))
@@ -1009,6 +1067,29 @@ impl Dialogs {
             json!({"id":id,"title":u.name,"avatar":u.photo,"emoji":u.emoji,"premium":u.premium,"username":u.username,"status":u.presence}),
         )
     }
+    // Whether the user may take this member out of the chat, by the rules of Telegram: the
+    // owner may remove everybody else, an administrator those who are not above, and in a
+    // small group also the one who has brought them.
+    pub fn may_remove(&self, chat: i64, m: &Value) -> bool {
+        let who = num(&m["member_id"]["user_id"]);
+        let status = &m["status"];
+        let admin = kind(status) == "chatMemberStatusAdministrator";
+        let here = admin
+            || kind(status) == "chatMemberStatusMember"
+            || kind(status) == "chatMemberStatusRestricted" && status["is_member"] == true;
+        let Some(g) = self.items.get(&chat).and_then(|d| self.group(d)) else {
+            return false;
+        };
+        if who == 0 || who == self.me || !here || !g.member && !g.rights.owner {
+            return false;
+        }
+        g.rights.owner
+            || if chat < -1_000_000_000_000 {
+                g.rights.restrict && (!admin || status["can_be_edited"] == true)
+            } else {
+                !admin && (g.admin || num(&m["inviter_user_id"]) == self.me)
+            }
+    }
     // The public name of a chat or of the person behind it.
     pub fn handle(&self, id: i64) -> &str {
         let Some(d) = self.items.get(&id) else {
@@ -1102,10 +1183,13 @@ impl Dialogs {
             .filter_map(|m| {
                 let mut p = self.person(num(&m["member_id"]["user_id"]))?;
                 p["role"] = json!(match kind(&m["status"]) {
-                    "chatMemberStatusCreator" => "владелец",
-                    "chatMemberStatusAdministrator" => "админ",
-                    _ => "",
+                    "chatMemberStatusCreator" => "owner",
+                    "chatMemberStatusAdministrator" => "admin",
+                    _ => "member",
                 });
+                // The own title of an administrator, or the tag of a member.
+                p["tag"] = json!(string(&m["tag"]));
+                p["kick"] = json!(self.may_remove(id, m));
                 Some(p)
             })
             .collect();
@@ -1144,6 +1228,10 @@ impl Dialogs {
             return true;
         }
         match kind(v) {
+            "updateOption" if v["name"] == "gift_sell_period" => {
+                self.sell_period = string(&v["value"]["value"]).parse().unwrap_or_default();
+                return false;
+            }
             "updateChatFolders" => {
                 let mut old = std::mem::take(&mut self.folders);
                 self.folders = list(&v["chat_folders"])
@@ -1210,6 +1298,28 @@ impl Dialogs {
                 });
                 self.users.insert(id, user);
                 return id == self.focus || id == self.me || shown && self.available(id);
+            }
+            "updateUnreadChatCount" => {
+                let at = match kind(&v["chat_list"]) {
+                    "chatListMain" => 0,
+                    "chatListArchive" => 1,
+                    _ => return false,
+                };
+                let before = self.badge();
+                self.counts[at] = Some(num(&v["unread_count"]));
+                return self.badge() != before;
+            }
+            "updateChatActiveStories" => {
+                let all = &v["active_stories"];
+                if num(&all["chat_id"]) != self.me {
+                    return false;
+                }
+                let read = num(&all["max_read_story_id"]);
+                let stories = list(&all["stories"]).iter();
+                let stories: Vec<_> = stories.filter(|s| s["is_live"] != true).collect();
+                let seen = stories.iter().filter(|s| num(&s["story_id"]) <= read);
+                let live = [stories.len(), seen.count()];
+                return std::mem::replace(&mut self.live, live) != live;
             }
             "updateActiveEmojiReactions" => {
                 self.faces = v["emojis"].clone();
@@ -1416,8 +1526,18 @@ impl Dialogs {
             }
             "updateChatBackground" => d.background = v["background"].clone(),
             "updateChatTheme" => d.theme = string(&v["theme"]["name"]).into(),
-            "updateChatHasProtectedContent" => d.protected = v["has_protected_content"] != false,
-            "updateChatMessageAutoDeleteTime" => d.ttl = num(&v["message_auto_delete_time"]),
+            "updateChatHasProtectedContent" => {
+                d.protected = v["has_protected_content"] != false;
+                if d.protected {
+                    d.document.clear();
+                }
+            }
+            "updateChatMessageAutoDeleteTime" => {
+                d.ttl = num(&v["message_auto_delete_time"]);
+                if d.ttl != 0 {
+                    d.document.clear();
+                }
+            }
             "updateChatTitle" if !d.saved => d.title = string(&v["title"]).into(),
             "updateChatLastMessage" => {
                 d.last(&v["last_message"]);
@@ -1437,6 +1557,7 @@ impl Dialogs {
             "updateChatReadInbox" => d.unread = num(&v["unread_count"]),
             "updateChatReadOutbox" => d.read = num(&v["last_read_outbox_message_id"]),
             "updateMessageContent" if d.last == num(&v["message_id"]) => {
+                d.document_name(&v["new_content"]);
                 d.preview = body(&v["new_content"]).chars().take(160).collect();
                 d.picture(mini(&json!({"content":v["new_content"]})))
             }
@@ -1699,6 +1820,48 @@ fn folders_have_their_own_order() {
     assert_eq!((f.len(), f[0].more), (1, false));
 }
 #[test]
+fn document_names_follow_the_last_message_and_its_protection() {
+    let mut d = Dialogs::default();
+    let doc = |name: &str| json!({"@type":"messageDocument","document":{"file_name":name}});
+    let name = format!("{}.7z", "Я".repeat(190));
+    let m = json!({"id":10,"can_be_saved":true,"content":doc(&name)});
+    d.update(&json!({"@type":"updateNewChat","chat":{"id":8,"has_protected_content":false,"last_message":m}}));
+    assert_eq!(d.items[&8].document, name);
+    let edit = |c: Value| json!({"@type":"updateMessageContent","chat_id":8,"message_id":10,"new_content":c});
+    d.update(&edit(doc("dir/Те\u{202e}ст.pdf")));
+    assert_eq!(d.items[&8].document, "Тест.pdf");
+    d.update(&edit(
+        json!({"@type":"messageAudio","audio":{"file_name":"Песня.mp3"}}),
+    ));
+    assert_eq!(d.items[&8].preview, "Песня.mp3");
+    assert!(d.items[&8].document.is_empty());
+    for key in ["can_be_saved", "auto_delete_in", "self_destruct_type"] {
+        let mut hidden = m.clone();
+        hidden[key] = if key == "can_be_saved" {
+            json!(false)
+        } else {
+            json!(1)
+        };
+        d.items.get_mut(&8).unwrap().last(&hidden);
+        d.update(&edit(doc("Скрыт.txt")));
+        assert!(d.items[&8].document.is_empty());
+    }
+    let mut sent = m.clone();
+    sent["is_outgoing"] = json!(true);
+    d.items.get_mut(&8).unwrap().last(&sent);
+    assert_eq!(d.items[&8].document, name);
+    d.update(&json!({"@type":"updateChatMessageAutoDeleteTime","chat_id":8,"message_auto_delete_time":60}));
+    assert!(d.items[&8].document.is_empty());
+    d.update(&json!({"@type":"updateChatMessageAutoDeleteTime","chat_id":8,"message_auto_delete_time":0}));
+    d.items.get_mut(&8).unwrap().last(&m);
+    d.update(
+        &json!({"@type":"updateChatHasProtectedContent","chat_id":8,"has_protected_content":true}),
+    );
+    d.update(&edit(doc("Скрыт.txt")));
+    assert!(d.items[&8].document.is_empty());
+}
+
+#[test]
 fn a_group_says_who_has_written_last() {
     let mut d = Dialogs::default();
     d.me = 5;
@@ -1778,4 +1941,74 @@ fn archived_chats_and_pictures_in_the_list() {
     assert!(d.vault().is_some());
     d.update(&json!({"@type":"error","code":404,"@extra":"vault"}));
     assert!(!d.vault_more() && d.vault().is_none());
+}
+#[test]
+fn only_those_who_may_be_removed_are_offered() {
+    let mut d = Dialogs::default();
+    d.own(1);
+    for id in [1, 5, 6] {
+        d.update(&json!({"@type":"updateUser","user":{"id":id,"first_name":"Кто-то","last_name":"","type":{"@type":"userTypeRegular"}}}));
+    }
+    let (big, small) = (-1_000_000_000_044i64, -9i64);
+    d.update(&json!({"@type":"updateNewChat","chat":{"id":big,"title":"Клуб","type":{"@type":"chatTypeSupergroup","supergroup_id":44},"positions":[]}}));
+    d.update(&json!({"@type":"updateNewChat","chat":{"id":small,"title":"Дом","type":{"@type":"chatTypeBasicGroup","basic_group_id":9},"positions":[]}}));
+    let me = |d: &mut Dialogs, status: Value| {
+        d.update(&json!({"@type":"updateSupergroup","supergroup":{"id":44,"status":status}}));
+        d.update(&json!({"@type":"updateBasicGroup","basic_group":{"id":9,"status":status}}));
+    };
+    let one = |id: i64, status: Value, by: i64| json!({"member_id":{"@type":"messageSenderUser","user_id":id},"inviter_user_id":by,"tag":"гном","status":status});
+    let plain = || json!({"@type":"chatMemberStatusMember"});
+    let admin = |edit: bool| json!({"@type":"chatMemberStatusAdministrator","can_be_edited":edit,"rights":{"can_restrict_members":true}});
+    let owner = || json!({"@type":"chatMemberStatusCreator","is_member":true});
+    let left = || json!({"@type":"chatMemberStatusLeft"});
+    // Who is looked at: a member, one that I have invited, an administrator above me, one
+    // that I have made, the owner, somebody who has left, and myself.
+    let look = |d: &Dialogs, chat: i64| -> Vec<bool> {
+        [
+            one(5, plain(), 6),
+            one(5, plain(), 1),
+            one(5, admin(false), 6),
+            one(5, admin(true), 1),
+            one(5, owner(), 0),
+            one(5, left(), 1),
+            one(1, plain(), 0),
+        ]
+        .iter()
+        .map(|m| d.may_remove(chat, m))
+        .collect()
+    };
+    let yes = |list: [u8; 7]| list.map(|n| n == 1).to_vec();
+    me(&mut d, owner());
+    assert_eq!(look(&d, big), yes([1, 1, 1, 1, 0, 0, 0]));
+    assert_eq!(look(&d, small), yes([1, 1, 1, 1, 0, 0, 0]));
+    me(&mut d, admin(false));
+    assert_eq!(look(&d, big), yes([1, 1, 0, 1, 0, 0, 0]));
+    assert_eq!(look(&d, small), yes([1, 1, 0, 0, 0, 0, 0]));
+    // An administrator who may not remove anybody.
+    me(
+        &mut d,
+        json!({"@type":"chatMemberStatusAdministrator","rights":{"can_change_info":true}}),
+    );
+    assert_eq!(look(&d, big), yes([0; 7]));
+    me(&mut d, plain());
+    assert_eq!(look(&d, big), yes([0; 7]));
+    assert_eq!(look(&d, small), yes([0, 1, 0, 0, 0, 0, 0]));
+    me(&mut d, left());
+    assert_eq!(look(&d, small), yes([0; 7]));
+    // The card of the group tells the same, with the own titles.
+    me(&mut d, owner());
+    let full = json!({"members":[one(6, owner(), 0), one(5, admin(false), 6), one(1, plain(), 6)]});
+    let card = d.profile(small, &full).unwrap();
+    let told: Vec<_> = list(&card["members"])
+        .iter()
+        .map(|p| (string(&p["role"]), string(&p["tag"]), p["kick"] == true))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("owner", "гном", false),
+            ("admin", "гном", true),
+            ("member", "гном", false)
+        ]
+    );
 }
