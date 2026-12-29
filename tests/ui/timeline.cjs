@@ -241,7 +241,8 @@ module.exports = {
     await p.waitForTimeout(450)
     await p.getByRole("button", { name: "Развернуть список и искать" }).click()
     await p.waitForFunction(() => document.querySelector("aside").offsetWidth === 320)
-    assert.equal(await p.evaluate(() => document.activeElement.type), "search")
+    // Without transitions the width is final before the next frame gives focus to search.
+    await p.waitForFunction(() => document.querySelector("aside input[type=search]") === document.activeElement, null, { timeout: 2000 })
     const samples = await p.evaluate(() => (cancelAnimationFrame(sampleId), layoutSamples))
     assert.ok(samples.some(([w]) => w > 90 && w < 230))
     assert.ok(samples.every(([,h,y,row]) => h === 40 && y === samples[0][2] && row === 72), JSON.stringify(samples))
