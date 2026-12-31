@@ -246,7 +246,19 @@ export function Confirm({
                           ? { kind: "leave" }
                           : { kind: ask, revoke: both || everywhere },
                     },
-            ).catch((e) => report(explain(e)))
+            )
+              // A small group stays in the list after its member has gone. There is nothing in
+              // it any more, and a large one leaves the list by itself.
+              .then(() =>
+                ask === "leave" && chat.kind === "group"
+                  ? command({
+                      kind: "dialog",
+                      chat: chat.id,
+                      action: { kind: "delete", revoke: false },
+                    }).catch(() => {})
+                  : undefined,
+              )
+              .catch((e) => report(explain(e)))
           }}
         >
           {text}

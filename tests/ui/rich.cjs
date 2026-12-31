@@ -958,6 +958,15 @@ const scenarios = {
     await sheet(p).getByRole("checkbox").check()
     await click(p, "Удалить чат")
     assert.deepEqual((await last(p)).action, { kind: "delete", revoke: true })
+    // A small group would stay in the list after its member has gone.
+    for (const [kind, name, end] of [["group", "Выйти из группы", ["leave", "delete"]], ["channel", "Выйти из канала", ["leave"]]]) {
+      await p.evaluate((kind) => (Object.assign(dialogs[1], { kind }), (window.calls = []), bump()), kind)
+      await menu()
+      await pick(p, name)
+      await sheet(p).getByRole("button", { name }).click()
+      await p.waitForTimeout(200)
+      assert.deepEqual(await p.evaluate(() => window.calls.filter((c) => c.kind === "dialog").map((c) => c.action)), end.map((kind) => (kind === "delete" ? { kind, revoke: false } : { kind })))
+    }
   },
   async "no browser menu anywhere, but text can be copied"(p) {
     const shown = (selector) => p.evaluate((q) => {

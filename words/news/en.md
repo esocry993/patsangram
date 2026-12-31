@@ -50,6 +50,7 @@
 - The button of scheduled messages appears right after the first of them.
 - The description of a small group is shown when you manage it.
 - When the last chat leaves the archive, the list of all chats opens by itself.
+- A small group you have left disappears from the chat list.
 - A profile opens at once with its name and photo, without flicker.
 - The views and the time of a round video or a sticker no longer lie on the comments and reactions: on a round video they stand level with its length.
 - The menu on the left has no needless scroll bar, all of it fits into a window of the usual size.

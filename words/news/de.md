@@ -50,6 +50,7 @@
 - Die Schaltfläche für geplante Nachrichten erscheint gleich nach der ersten.
 - Bei einer kleinen Gruppe ist in der Verwaltung ihre Beschreibung zu sehen.
 - Verlässt der letzte Chat das Archiv, öffnet sich die Liste aller Chats von selbst.
+- Eine kleine Gruppe, die du verlassen hast, verschwindet aus der Chatliste.
 - Ein Profil öffnet sich sofort mit Name und Foto, ohne Flackern.
 - Aufrufe und Uhrzeit einer runden Videonachricht oder eines Stickers liegen nicht mehr auf den Kommentaren und Reaktionen: Bei der runden Videonachricht stehen sie auf einer Höhe mit der Länge.
 - Das Menü links hat keinen unnötigen Scrollbalken mehr, es passt ganz in ein Fenster üblicher Größe.
