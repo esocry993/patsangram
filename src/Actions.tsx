@@ -542,7 +542,12 @@ function Remove({
   )
 }
 
-type Version = { seq: number; captured: number; content: { text: string } }
+type Version = {
+  seq: number
+  captured: number
+  deleted: number | null
+  content: { text: string }
+}
 export function History({
   chat,
   id,
@@ -554,19 +559,34 @@ export function History({
 }) {
   const [rows, setRows] = useState<Version[]>()
   const [failed, setFailed] = useState(false)
+  const [more, setMore] = useState(false)
+  const [loading, setLoading] = useState(false)
+  async function load(before: number | null) {
+    setFailed(false)
+    setLoading(true)
+    try {
+      const page = await invoke<{ rows: Version[] }>("archive", {
+        request: { kind: "history", chat, id, before },
+      })
+      setMore(page.rows.length === 30)
+      setRows((previous) =>
+        before ? [...(previous ?? []), ...page.rows] : page.rows,
+      )
+    } catch {
+      setFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }
   useEffect(() => {
-    invoke<{ rows: Version[] }>("archive", {
-      request: { kind: "history", chat, id, before: null },
-    })
-      .then((p) => setRows(p.rows))
-      .catch(() => setFailed(true))
+    void load(null)
   }, [])
   return (
     <Sheet title="История правок" busy={false} close={close} kind="light">
-      {failed ? (
-        <p role="alert">Локальная база недоступна.</p>
-      ) : !rows ? (
-        <p>Загрузка…</p>
+      {!rows ? (
+        failed ? null : (
+          <p>Загрузка…</p>
+        )
       ) : rows.length < 2 ? (
         <p>
           Прежний текст не сохранён: сообщение изменили до того, как его
@@ -576,12 +596,21 @@ export function History({
         rows.map((r, i) => (
           <article className="version" key={r.seq}>
             <small>
-              {i === 0 ? "Сейчас · " : ""}
+              {i === 0 ? (r.deleted ? "Последняя версия · " : "Сейчас · ") : ""}
               {full(r.captured)}
             </small>
             <p dir="auto">{r.content.text}</p>
           </article>
         ))
+      )}
+      {failed && <p role="alert">Локальная база недоступна.</p>}
+      {(more || failed) && (
+        <button
+          disabled={loading}
+          onClick={() => void load(rows?.at(-1)?.seq ?? null)}
+        >
+          {failed ? "Повторить" : "Показать ещё"}
+        </button>
       )}
     </Sheet>
   )

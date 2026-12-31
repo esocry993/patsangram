@@ -84,6 +84,11 @@ impl Model {
                 .as_ref()
                 .is_some_and(|c| c.id == id && c.state != "ended")
         };
+        // The microphone never goes to two conversations.
+        if self.room.is_some() && matches!(action, Action::Start { .. } | Action::Accept { .. }) {
+            let _ = reply.send(Err("busy"));
+            return;
+        }
         let q = match action {
             Action::Start { user, video }
                 if self.call.as_ref().is_none_or(|c| c.state == "ended")

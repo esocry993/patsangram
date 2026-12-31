@@ -1,9 +1,17 @@
+import { Avatar } from "./Avatar"
+import { quietly } from "./native"
 import { invoke } from "./ipc"
 import { useEffect, useRef, useState } from "react"
 import type { Dialog } from "./inbox"
 import { Icon } from "./icons"
 import { beside } from "./Picker"
 
+type Author = {
+  id: number
+  title: string
+  avatar: number
+  status?: { kind: string }
+}
 interface Entry {
   chat: number
   id: number
@@ -13,12 +21,20 @@ interface Entry {
   deleted: number | null
   captured: number
   count: number
-  content: { title: string; sender: string; text: string }
+  content: {
+    title: string
+    sender: string
+    text: string
+    raw?: {
+      sender_id?: { user_id?: number; chat_id?: number }
+      is_outgoing?: boolean
+    }
+  }
 }
-interface Page {
+interface Page<T = Entry> {
   enabled: boolean
   failed: boolean
-  rows: Entry[]
+  rows: T[]
 }
 const views = [
   ["deleted", "Удалённые"],
@@ -32,6 +48,34 @@ type Scope = {
 }
 const date = (n: number) => new Date(n * 1000).toLocaleString("ru")
 const request = (request: object) => invoke<Page>("archive", { request })
+// TDLib file numbers belong to this session. Resolve a page of senders from
+// the current account's directory, keeping the archived name as a fallback.
+async function authors(rows: Entry[]) {
+  const ids = rows.map(
+    ({ content: { raw } }) =>
+      raw?.sender_id?.user_id ?? raw?.sender_id?.chat_id ?? 0,
+  )
+  const unique = [...new Set(ids.filter(Boolean))]
+  const people = unique.length
+    ? await quietly<Author[]>({ kind: "names", ids: unique }).catch(() => [])
+    : []
+  const byId = new Map(people.map((person) => [person.id, person]))
+  return rows.map((row, i) => {
+    const id = ids[i]
+    const person = byId.get(id)
+    const { raw, sender, title } = row.content
+    const author = {
+      id: id || row.chat,
+      title:
+        raw?.is_outgoing && !raw.sender_id?.chat_id
+          ? "Вы"
+          : person?.title || sender || title,
+      avatar: person?.avatar ?? 0,
+      status: person?.status,
+    }
+    return { ...row, author }
+  })
+}
 export function Archive({
   selected,
   close,
@@ -44,7 +88,7 @@ export function Archive({
     chat: selected?.id ?? null,
     view: "deleted",
   })
-  const [page, setPage] = useState<Page>()
+  const [page, setPage] = useState<Page<Entry & { author: Author }>>()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const [confirm, setConfirm] = useState(false)
@@ -75,10 +119,13 @@ export function Archive({
           : { kind: "list", chat: scope.chat, view: scope.view, before },
       )
       if (seq !== version.current) return
+      const rows = await authors(res.rows)
+      if (seq !== version.current) return
       setMore(res.rows.length === 30)
-      setPage((prev) =>
-        before ? { ...res, rows: [...(prev?.rows ?? []), ...res.rows] } : res,
-      )
+      setPage((prev) => ({
+        ...res,
+        rows: before ? [...(prev?.rows ?? []), ...rows] : rows,
+      }))
     } catch {
       if (seq === version.current) setFailed(true)
     } finally {
@@ -86,6 +133,7 @@ export function Archive({
     }
   }
   useEffect(() => {
+    setDoomed(0)
     setPage(undefined)
     void load()
   }, [scope, refresh])
@@ -184,22 +232,39 @@ export function Archive({
         )}
         {page?.rows.map((r) => (
           <article key={r.seq}>
-            <b>
-              {r.content.title} · {r.content.sender}
-            </b>
-            <small>
-              Отправлено {date(r.sent)} · Получено {date(r.received)}
-            </small>
-            {r.deleted && (
-              <small className="deleted">
-                <Icon name="trash" size={14} /> {date(r.deleted)}
-              </small>
-            )}
+            <div className="record-author">
+              <Avatar chat={r.author} />
+              <div>
+                <b dir="auto">
+                  {r.author.status?.kind === "channel" && (
+                    <i aria-label="Канал" role="img">
+                      <Icon name="horn" size={16} />
+                    </i>
+                  )}
+                  {r.author.title}
+                </b>
+                {r.content.title !== r.author.title && (
+                  <span dir="auto">{r.content.title}</span>
+                )}
+              </div>
+              <div className="record-dates">
+                <small
+                  title={`Отправлено ${date(r.sent)} · Получено ${date(r.received)}`}
+                >
+                  {date(r.sent)}
+                </small>
+                {r.deleted && !scope.item && (
+                  <small className="deleted">
+                    <Icon name="trash" size={14} /> {date(r.deleted)}
+                  </small>
+                )}
+              </div>
+            </div>
             <p dir="auto">{r.content.text}</p>
             {scope.item ? (
               <small>Версия получена {date(r.captured)}</small>
             ) : (
-              <>
+              <div className="record-buttons">
                 {r.count > 1 && (
                   <button onClick={() => setScope({ ...scope, item: r })}>
                     Все версии ({r.count})
@@ -219,7 +284,7 @@ export function Archive({
                 >
                   {doomed === r.seq ? "Точно убрать?" : "Убрать"}
                 </button>
-              </>
+              </div>
             )}
           </article>
         ))}

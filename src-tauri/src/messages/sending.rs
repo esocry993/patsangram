@@ -109,7 +109,12 @@ impl Model {
         } = post;
         // Subscribers write to a channel in one chat, an answer goes to one of them.
         let topic = answer.and_then(|id| Some(self.thread.rows.get(&id)?.topic.clone()));
-        let topic = topic.filter(|_| self.dialogs.rights(chat).direct);
+        let topic = self
+            .thread
+            .discussion
+            .as_ref()
+            .map(|d| d.topic())
+            .or_else(|| topic.filter(|_| self.dialogs.rights(chat).direct));
         if topic.is_none() && self.dialogs.rights(chat).direct {
             let _ = reply.send(Err("topic"));
             return;
@@ -122,6 +127,7 @@ impl Model {
             quote => quote.flatten(),
         };
         let mut to = answer
+            .or_else(|| self.thread.discussion.as_ref().map(|d| d.id))
             .map(|id| json!({"@type":"inputMessageReplyToMessage","message_id":id,"quote":quote}));
         self.serial += 1;
         self.pending.insert(self.serial, reply);
@@ -285,6 +291,7 @@ impl Model {
     pub(super) fn draft(
         &self,
         chat: i64,
+        thread: Option<i64>,
         text: &str,
         entities: Vec<Value>,
         answer: Option<i64>,
@@ -299,7 +306,7 @@ impl Model {
                 "reply_to":answer.map(|id| json!({"@type":"inputMessageReplyToMessage","message_id":id}))})
         });
         Some(
-            json!({"@type":"setChatDraftMessage","chat_id":chat,"topic_id":null,"draft_message":draft}),
+            json!({"@type":"setChatDraftMessage","chat_id":chat,"topic_id":thread.map(|id|json!({"@type":"messageTopicThread","message_thread_id":id})),"draft_message":draft}),
         )
     }
 }

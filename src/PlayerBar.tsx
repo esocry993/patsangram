@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Deck } from "./Deck"
 import { Icon } from "./icons"
+import { useFarewell } from "./motion"
 import { Sheet } from "./Picker"
 import {
   Loud,
   Ring,
   Seek,
+  smooth,
   speed,
   step,
   stop,
@@ -13,17 +15,27 @@ import {
   useCover,
   usePlayer,
 } from "./player"
+import { Afloat } from "./RoundVideo"
 import { clean } from "./settings"
 import { length } from "./when"
 
 // What is heard now, under the head of a chat. It stays when another chat is opened,
 // and goes away with the sound.
-export function PlayerBar({
-  jump,
-}: {
-  jump: (chat: number, id: number) => void
-}) {
+type Jump = (chat: number, id: number) => void
+// A recording that is listened to before it is sent stands in the message line.
+export function PlayerBar({ jump }: { jump: Jump }) {
+  return usePlayer().sound?.kind ? <Bar jump={jump} /> : null
+}
+function Bar({ jump }: { jump: Jump }) {
   const now = usePlayer()
+  const bar = useRef<HTMLDivElement>(null)
+  // What stands under it makes room for it, but not when another chat is opened.
+  const [fresh, setFresh] = useState(true)
+  useEffect(() => {
+    const t = setTimeout(() => setFresh(false), 400)
+    return () => clearTimeout(t)
+  }, [])
+  useFarewell(bar)
   const [open, setOpen] = useState(false)
   const { sound: s, queue } = now
   const music = s?.kind === "music"
@@ -31,7 +43,6 @@ export function PlayerBar({
     if (!music) setOpen(false)
   }, [music])
   const [art, lose] = useCover(music ? s : undefined)
-  // A recording that is listened to before it is sent stands in the message line.
   if (!s?.kind) return null
   const at = queue.findIndex((q) => q.id === s.id)
   const whole = now.duration || s.duration
@@ -40,7 +51,13 @@ export function PlayerBar({
     else if (s.chat && s.message) jump(s.chat, s.message)
   }
   return (
-    <div className="player-bar" role="region" aria-label="Плеер">
+    <div
+      className="player-bar"
+      role="region"
+      aria-label="Плеер"
+      data-fresh={fresh || undefined}
+      ref={bar}
+    >
       <button
         className="player-play"
         data-cover={!!art || undefined}
@@ -96,7 +113,7 @@ export function PlayerBar({
           </button>
         </>
       )}
-      {music && <Loud size={19} below />}
+      <Loud key={s.kind} kind={s.kind} size={19} below />
       <button
         className="flat player-speed"
         title="Скорость"
@@ -115,12 +132,18 @@ export function PlayerBar({
         <Icon name="close" size={19} />
       </button>
       <Seek id={s.id} duration={whole} className="player-line">
-        <i
-          style={{
-            transform: `scaleX(${whole ? Math.min(1, now.time / whole) : 0})`,
-          }}
-        />
+        <span>
+          <i
+            // Another track begins from the start at once, not on its way back.
+            key={s.id}
+            data-live={smooth(now)}
+            style={{
+              translate: `${whole ? Math.min(1, now.time / whole) * 100 : 0}%`,
+            }}
+          />
+        </span>
       </Seek>
+      <Afloat />
       {open && music && (
         <Sheet
           title="Музыка"

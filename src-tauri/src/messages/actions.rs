@@ -233,6 +233,14 @@ pub enum Inspect {
     Line {
         call: i64,
     },
+    // A call of several people: without a payload only a link is made, with it the user enters.
+    Room {
+        attempt: u64,
+        link: String,
+        payload: String,
+        source: i64,
+        muted: bool,
+    },
     // Unique gifts of one kind that their owners sell for stars.
     Market {
         gift: String,
@@ -293,6 +301,9 @@ pub(super) enum Step {
     Find(String, Vec<Value>),
     Mention,
     Unseen,
+    Room,
+    Joined(u64),
+    Left,
     Plain,
     Tools(i64),
     Style(i64),
@@ -634,6 +645,7 @@ impl Model {
             | Inspect::Checkout { .. }
             | Inspect::Pay { .. }) => return self.stars_query(request),
             request @ (Inspect::Gifs | Inspect::Hunt { .. }) => return self.gif_query(request),
+            request @ Inspect::Room { .. } => return self.room_query(request),
             request @ (Inspect::Members { .. } | Inspect::Events { .. }) => {
                 return self.crowd_query(request)
             }
@@ -648,6 +660,7 @@ impl Model {
     pub(super) fn inspected(&mut self, step: Step, v: &Value) -> Option<Query> {
         let ready = |v: Value| Some(Query::Ready(v));
         match step {
+            Step::Room | Step::Joined(_) | Step::Left => self.room_result(step, v),
             Step::Card(id) if kind(v) == "supergroupFullInfo" && v["can_get_members"] == true => {
                 // A supergroup lists its members separately.
                 Some(Query::Ask(

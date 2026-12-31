@@ -367,6 +367,9 @@ struct Group {
     username: String,
     // What the user may do there: to be a member, to write, to manage.
     member: bool,
+    guest: bool,
+    join_to_send: bool,
+    linked: bool,
     post: bool,
     admin: bool,
     verified: bool,
@@ -426,7 +429,7 @@ pub struct Draft {
     date: i64,
 }
 impl Draft {
-    fn parse(v: &Value) -> Option<Self> {
+    pub fn parse(v: &Value) -> Option<Self> {
         let text = &v["content"]["text"];
         let draft = Self {
             text: string(&text["text"]).into(),
@@ -956,6 +959,28 @@ impl Dialogs {
     pub fn secret(&self, id: i64) -> bool {
         self.items.get(&id).is_some_and(|d| d.protected)
     }
+    pub fn linked(&self, id: i64) -> bool {
+        self.items
+            .get(&id)
+            .and_then(|d| self.group(d))
+            .is_some_and(|g| g.linked)
+    }
+
+    // The discussion may accept comments from non-members. Being banned is
+    // different from having left a group, even when it allows guest comments.
+    pub fn commenting(&self, id: i64) -> (bool, bool) {
+        let Some(d) = self.items.get(&id).filter(|d| d.kind == "group") else {
+            return (false, false);
+        };
+        let Some(g) = self.group(d) else {
+            return (false, false);
+        };
+        if g.guest {
+            return (!g.join_to_send && !d.closed, g.join_to_send);
+        }
+        (self.writable(id), false)
+    }
+
     // Whether the user may write to the chat.
     pub fn writable(&self, id: i64) -> bool {
         let Some(d) = self.items.get(&id) else {
@@ -1415,6 +1440,9 @@ impl Dialogs {
                 if num(&g["member_count"]) > 0 {
                     entry.members = num(&g["member_count"]);
                 }
+                entry.guest = kind(&g["status"]) == "chatMemberStatusLeft";
+                entry.join_to_send = g["join_to_send_messages"] != false;
+                entry.linked = g["has_linked_chat"] == true;
                 entry.username = username(g);
                 entry.verified = g["verification_status"]["is_verified"] == true;
                 entry.status(&g["status"], g["is_channel"] == true);

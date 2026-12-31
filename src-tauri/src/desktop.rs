@@ -348,13 +348,17 @@ pub async fn close_viewer(window: WebviewWindow) -> Result<(), ()> {
     window.close().map_err(|_| ())
 }
 
-// An incoming call brings the window to the front.
+// An incoming call brings the window to the front. So do files that were let go over it:
+// Windows leaves the folder they came from in front, and the hand is here already, so the
+// button in the taskbar has nothing to call for.
 #[tauri::command]
-pub async fn summon(app: AppHandle) -> Result<(), ()> {
+pub async fn summon(app: AppHandle, here: Option<bool>) -> Result<(), ()> {
     let w = app.get_webview_window("main").ok_or(())?;
     let _ = w.unminimize();
     let _ = w.show();
-    let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+    if here != Some(true) {
+        let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+    }
     w.set_focus().map_err(|_| ())
 }
 

@@ -29,13 +29,7 @@ import { Menu } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 import { quietly } from "./native"
 import { DropArea, MOST } from "./Drop"
-import {
-  prepare,
-  stage,
-  preview,
-  reaches,
-  drop as dropFile,
-} from "./paste"
+import { prepare, stage, preview, reaches, drop as dropFile } from "./paste"
 import { useQuoted } from "./quoted"
 import { RecordButton, Recorder, type Recording } from "./Recorder"
 import { change as setSettings, useSettings } from "./settings"
@@ -85,9 +79,11 @@ export function Silent({
   if (!channel)
     return (
       <div className="read-only">
-        {chat.kind === "group"
-          ? "Писать здесь могут только администраторы"
-          : "Сюда нельзя написать"}
+        {chat.thread
+          ? "Вы не можете комментировать эту публикацию"
+          : chat.kind === "group"
+            ? "Писать здесь могут только администраторы"
+            : "Сюда нельзя написать"}
       </div>
     )
   return (
@@ -249,10 +245,12 @@ export function Composer({
     for (const file of one ? [one] : files) file.pending?.cancel()
     const left = one ? files.filter((f) => f.token !== one.token) : []
     patch({ files: left, ...(left.length ? {} : { manner: undefined }) })
-    if (one?.pending) return
-    command({ kind: "discard", chat: chat.id, token: one?.token }).catch(
-      () => {},
-    )
+    // Files in another topic or the group itself share the chat id.
+    for (const file of one ? [one] : files)
+      if (!file.pending)
+        command({ kind: "discard", chat: chat.id, token: file.token }).catch(
+          () => {},
+        )
   }
   function leave() {
     if (editing) patch({ editing: undefined })
@@ -290,6 +288,7 @@ export function Composer({
         if (selected.length && !attachments.length) return
         await command({
           kind: "send",
+          thread: chat.thread,
           chat: chat.id,
           ...draft,
           answer: work.answer,
@@ -302,8 +301,8 @@ export function Composer({
         if (keyboard?.force && work.answer === keyboard.id)
           command({ kind: "unkey", chat: chat.id }).catch(() => {})
         change(() => blank)
-        if (files.length)
-          command({ kind: "discard", chat: chat.id }).catch(() => {})
+        for (const token of attachments)
+          command({ kind: "discard", chat: chat.id, token }).catch(() => {})
         // What waits for its time does not appear in the chat.
         if (how?.at) report("Сообщение ждёт своего времени.")
         else sent()
@@ -327,7 +326,12 @@ export function Composer({
   }
   async function extra(data: Recording | Special) {
     setIssue("")
-    await command({ ...data, chat: chat.id, answer: work.answer })
+    await command({
+      ...data,
+      chat: chat.id,
+      thread: chat.thread,
+      answer: work.answer,
+    })
     patch({ answer: undefined, quote: undefined })
     sent()
   }
@@ -392,6 +396,7 @@ export function Composer({
       dropFile(slot, chat.id, made.token)
       throw Error("photo")
     }
+    made.row = file.row ?? file.token
     made.preview = await preview(picture, files.length > 1)
     if (!mounted.current) {
       dropFile(slot, chat.id, made.token)
@@ -505,7 +510,10 @@ export function Composer({
     const leave = (e: DragEvent) => !e.relatedTarget && show(0)
     const drop = (e: DragEvent) => {
       show(0)
-      if (files(e) && inside(e)) latest.current([...e.dataTransfer!.files])
+      if (!files(e) || !inside(e)) return
+      latest.current([...e.dataTransfer!.files])
+      // The folder they came from stays in front of the window with the files.
+      void invoke("summon", { here: true }).catch(() => {})
     }
     // While something is carried there are neither keys nor a pointer. When they come, it
     // is over, even if nobody has told so. Escape belongs to it and to nothing below.
@@ -886,13 +894,16 @@ function useDraft(
         draft: { text: theirs.text, entities: theirs.entities },
         answer: theirs.answer || undefined,
       }))
-  }, [chat.draft])
+    // The thread draft is the one from getMessageThread, read once on entry.
+    // A later change of the group must not bring back words already sent.
+  }, [chat.thread ?? chat.draft])
   const save = useRef(() => {})
   save.current = () => {
     if (same(mine, known.current)) return
     known.current = mine
     command({
       kind: "draft",
+      thread: chat.thread,
       chat: chat.id,
       text: mine.text,
       entities: mine.entities,

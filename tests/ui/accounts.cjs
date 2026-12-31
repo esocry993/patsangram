@@ -608,7 +608,7 @@ module.exports = {
     const row = (name) => p.locator(".accounts .row", { hasText: name })
     const item = (label) => p.locator(".sheet.context .row", { hasText: label })
     const asked = () => p.evaluate(() => window.accounted.map(([c, o]) => [c, o.slot]))
-    const sheet = p.locator("dialog.leaving")
+    const sheet = p.locator("dialog.logout")
     await menu(p)
     // Any of them, not only the one that is shown. A question comes first.
     await row("Рабочий").click({ button: "right" })
@@ -648,6 +648,77 @@ module.exports = {
     await p.locator(".dialog-row", { hasText: "Чат аккаунта 2" }).waitFor()
     assert.deepEqual((await asked()).at(-1), ["account_leave", 0])
     assert.equal(await p.locator("dialog[open]").count(), 0)
+    assert.deepEqual(errors, [])
+  },
+  async "the menu of an account: notifications, the number, another account"(_, open) {
+    const { message } = require("./mock.cjs")
+    const { page: p, errors } = await open([message(9, "Последний")], { accounts: [second], settings: { animations: true } })
+    await p.locator('[data-mid="9"]').waitFor({ timeout: 12000 })
+    await p.evaluate(() => {
+      window.copied = []
+      navigator.clipboard.writeText = async (t) => void window.copied.push(t)
+    })
+    const row = (name) => p.locator(".accounts .row", { hasText: name })
+    const labels = () => p.locator("dialog.context[open] .row span").allTextContents()
+    await menu(p)
+    await row("Рабочий").click({ button: "right" })
+    await p.locator("dialog.context[open] .row", { hasText: "номер" }).waitFor()
+    assert.deepEqual(await labels(), ["Выключить уведомления", "Скопировать номер", "Перейти в аккаунт", "Выйти из аккаунта"])
+    await p.waitForTimeout(400)
+    await shot(p, "account-menu")
+    await p.locator("dialog.context[open] .row", { hasText: "Скопировать номер" }).click()
+    await p.waitForFunction(() => window.copied.length)
+    assert.deepEqual(await p.evaluate(() => window.copied), ["+79000000000"])
+    await row("Рабочий").click({ button: "right" })
+    await p.locator("dialog.context[open] .row", { hasText: "Выключить уведомления" }).click()
+    // The one that is shown has nowhere to go to.
+    await row("Тест").click({ button: "right" })
+    assert.ok(!(await labels()).includes("Перейти в аккаунт"))
+    await p.keyboard.press("Escape")
+    await row("Рабочий").click({ button: "right" })
+    await p.locator("dialog.context[open] .row", { hasText: "Перейти в аккаунт" }).click()
+    await p.locator(".dialog-row", { hasText: "Чат аккаунта 1" }).waitFor()
+    assert.equal(await p.evaluate(() => window.roster.active), 1)
+    assert.deepEqual(errors, [])
+  },
+  // The class of a closing window has once hidden this one as soon as it came.
+  async "the question before leaving stays on the screen with movement"(_, open) {
+    const { message } = require("./mock.cjs")
+    const { page: p, errors } = await open([message(9, "Последний")], { accounts: [second], settings: { animations: true } })
+    await p.locator('[data-mid="9"]').waitFor({ timeout: 12000 })
+    const sheet = p.locator("dialog.logout")
+    const stays = async () => {
+      await sheet.waitFor()
+      await p.waitForTimeout(900)
+      const seen = await sheet.evaluate((d) => {
+        const b = d.querySelector(".danger").getBoundingClientRect()
+        return { open: d.open, opacity: getComputedStyle(d).opacity, press: d.querySelector(".danger").contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)) }
+      })
+      assert.deepEqual(seen, { open: true, opacity: "1", press: true })
+    }
+    await menu(p)
+    const row = p.locator(".accounts .row", { hasText: "Рабочий" })
+    await row.click({ button: "right" })
+    await p.locator(".sheet.context .row", { hasText: "Выйти из аккаунта" }).click()
+    await stays()
+    await sheet.getByRole("button", { name: "Отмена" }).click()
+    await sheet.waitFor({ state: "detached" })
+    await p.waitForTimeout(500)
+    await p.locator(".drawer nav .row", { hasText: "Мой профиль" }).click()
+    await p.locator("dialog.profile .row.danger", { hasText: "Выйти из аккаунта" }).click()
+    await stays()
+    await sheet.getByRole("button", { name: "Отмена" }).click()
+    await sheet.waitFor({ state: "detached" })
+    await p.keyboard.press("Escape")
+    await menu(p)
+    await row.click({ button: "right" })
+    await p.locator(".sheet.context .row", { hasText: "Выйти из аккаунта" }).click()
+    await stays()
+    await sheet.getByRole("button", { name: "Выйти", exact: true }).click()
+    await sheet.waitFor({ state: "detached" })
+    // Only the chosen one has gone.
+    assert.deepEqual(await p.evaluate(() => window.accounted.map(([c, o]) => [c, o.slot])), [["account_leave", 1]])
+    assert.deepEqual(await people(p), ["Тест", "Добавить аккаунт"])
     assert.deepEqual(errors, [])
   },
   async "accounts change places with movement and by themselves"(_, open) {

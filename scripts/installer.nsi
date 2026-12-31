@@ -1,10 +1,11 @@
 ; The installer for Windows, see scripts/release.sh. It works for the current user and asks
 ; for no rights of an administrator, so the program can update itself in its own folder.
 Unicode true
-!include MUI2.nsh
-!include nsDialogs.nsh
 !include x64.nsh
-!define NAME "Potsangram"
+; Another name is only for trying the installer beside the real program.
+!ifndef NAME
+  !define NAME "Potsangram"
+!endif
 !define PROGRAM "Potsangram.exe"
 !define LIST "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 !define UNINSTALL "${LIST}\${NAME}"
@@ -22,27 +23,111 @@ InstallDir "$LOCALAPPDATA\Programs\${NAME}"
 InstallDirRegKey HKCU "${UNINSTALL}" "InstallLocation"
 SetCompressor /SOLID lzma
 BrandingText " "
+Caption "${NAME}"
+UninstallCaption "${NAME}"
+Icon "${ROOT}/src-tauri/icons/icon.ico"
+UninstallIcon "${ROOT}/src-tauri/icons/icon.ico"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${NAME}"
 VIAddVersionKey "FileDescription" "${NAME}, установка"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${CALLED}"
 VIAddVersionKey "LegalCopyright" "GPL-3.0"
 
-!define MUI_ICON "${ROOT}/src-tauri/icons/icon.ico"
-!define MUI_UNICON "${ROOT}/src-tauri/icons/icon.ico"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\${PROGRAM}"
-!define MUI_FINISHPAGE_RUN_TEXT "Запустить ${NAME}"
-!define MUI_FINISHPAGE_NOAUTOCLOSE
-!insertmacro MUI_PAGE_DIRECTORY
-!insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_PAGE_FINISH
-UninstPage custom un.Ask un.Answer
-!insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "Russian"
+!include "${ROOT}/scripts/installer/layout.nsh"
+!include "${ROOT}/scripts/installer-view.nsh"
+!insertmacro Window ""
+!insertmacro Window "un."
+Page custom Ask
+Page instfiles Before Copying
+Page custom Ready Start
+UninstPage custom un.Ask
+UninstPage instfiles un.Before un.Removing
+UninstPage custom un.Ready
 
-Var Forget
-Var Box
+Function .onGUIInit
+  Call Open
+FunctionEnd
+Function un.onGUIInit
+  Call un.Open
+FunctionEnd
+Function .onGUIEnd
+  Call Shut
+FunctionEnd
+Function un.onGUIEnd
+  Call un.Shut
+FunctionEnd
+; Where to, or what is there already: a copy that is only renewed stays in its folder.
+Function Ask
+  StrCpy $Update 0
+  ${If} ${FileExists} "$INSTDIR\${PROGRAM}"
+  ${OrIf} ${FileExists} "$INSTDIR\${EARLIER}"
+    StrCpy $Update 1
+    Push "update"
+    Push "update"
+  ${Else}
+    Push "install"
+    Push "install"
+  ${EndIf}
+  Call Begin
+  !insertmacro Place PATH
+  nsDialogs::CreateControl STATIC ${DEFAULT_STYLES}|0x8000 0 $R0 $R1 $R2 $R3 "$INSTDIR"
+  Pop $Where
+  SetCtlColors $Where 0x8DA2B5 ${QUIET}
+  ${If} $Update == 0
+    !insertmacro Load change $FolderPlain
+    !insertmacro Load change-hover $FolderHover
+    !insertmacro Picture CHANGE $FolderPlain $Folder
+    ${NSD_OnClick} $Folder Choose
+  ${EndIf}
+  Call End
+FunctionEnd
+Function Choose
+  Pop $0
+  nsDialogs::SelectFolderDialog "Куда поставить ${NAME}" "$INSTDIR"
+  Pop $0
+  ${If} $0 == error
+    Return
+  ${EndIf}
+  ; The program lives in a folder of its own.
+  StrLen $1 "\${NAME}"
+  StrCpy $2 $0 "" -$1
+  ${If} $2 != "\${NAME}"
+    StrCpy $1 $0 1 -1
+    ${If} $1 == "\"
+      StrCpy $0 $0 -1
+    ${EndIf}
+    StrCpy $0 "$0\${NAME}"
+  ${EndIf}
+  StrCpy $INSTDIR $0
+  ${NSD_SetText} $Where $INSTDIR
+FunctionEnd
+Function Before
+  Push "progress"
+  Call Soon
+FunctionEnd
+Function Copying
+  Push "progress"
+  Call Work
+FunctionEnd
+Function Ready
+  StrCpy $Run 1
+  Push "done"
+  Push "run"
+  Call Begin
+  ${NSD_OnClick} $Quit Later
+  Call End
+FunctionEnd
+Function Later
+  Pop $0
+  StrCpy $Run 0
+  SendMessage $HWNDPARENT ${WM_COMMAND} 1 0
+FunctionEnd
+Function Start
+  ${If} $Run == 1
+    Exec '"$INSTDIR\${PROGRAM}"'
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
   ReadRegStr $0 HKCU "${UNINSTALL}" "InstallLocation"
@@ -121,7 +206,7 @@ Section
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${NAME}"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${CALLED}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\${PROGRAM}"
   WriteRegStr HKCU "${UNINSTALL}" "Publisher" "${NAME}"
   WriteRegStr HKCU "${UNINSTALL}" "InstallLocation" "$INSTDIR"
@@ -153,17 +238,39 @@ Section
 SectionEnd
 
 Function un.Ask
-  !insertmacro MUI_HEADER_TEXT "Удаление" "Программа будет удалена с этого компьютера."
-  nsDialogs::Create 1018
-  Pop $0
-  ${NSD_CreateLabel} 0 0 100% 40u "Вход в Telegram, сохранённые сообщения и настройки лежат отдельно от программы. Если оставить их, после новой установки всё будет на месте."
-  Pop $0
-  ${NSD_CreateCheckbox} 0 48u 100% 12u "Удалить и эти данные, вернуть их будет нельзя"
-  Pop $Box
-  nsDialogs::Show
+  StrCpy $Forget 0
+  Push "remove"
+  Push "remove"
+  Call un.Begin
+  !insertmacro Load box-off $BoxOff
+  !insertmacro Load box-on $BoxOn
+  !insertmacro Picture BOX $BoxOff $Box
+  ${NSD_OnClick} $Box un.Tick
+  Call un.End
 FunctionEnd
-Function un.Answer
-  ${NSD_GetState} $Box $Forget
+Function un.Tick
+  Pop $0
+  ${If} $Forget == 1
+    StrCpy $Forget 0
+    SendMessage $Box ${STM_SETIMAGE} ${IMAGE_BITMAP} $BoxOff
+  ${Else}
+    StrCpy $Forget 1
+    SendMessage $Box ${STM_SETIMAGE} ${IMAGE_BITMAP} $BoxOn
+  ${EndIf}
+FunctionEnd
+Function un.Before
+  Push "removing"
+  Call un.Soon
+FunctionEnd
+Function un.Removing
+  Push "removing"
+  Call un.Work
+FunctionEnd
+Function un.Ready
+  Push "removed"
+  Push "bye"
+  Call un.Begin
+  Call un.End
 FunctionEnd
 
 Section "Uninstall"
@@ -180,8 +287,10 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${NAME}.lnk"
   Delete "$DESKTOP\${NAME}.lnk"
   DeleteRegKey HKCU "${UNINSTALL}"
+  ; The window does not wait here for a button that nobody sees.
+  SetAutoClose true
   ; Only after an explicit choice. A silent uninstallation never touches the data.
-  ${If} $Forget == ${BST_CHECKED}
+  ${If} $Forget == 1
     RMDir /r "$LOCALAPPDATA\dev.potsangram.desktop"
     ; A profile from before 0.8.0 is still there, see desktop.rs.
     RMDir /r "$LOCALAPPDATA\dev.rustgram.desktop"

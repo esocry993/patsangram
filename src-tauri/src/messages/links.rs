@@ -132,6 +132,9 @@ impl Model {
                     json!({"@type":"searchStickerSet","name":v["sticker_set_name"],"ignore_cache":false}),
                     Step::Behind(Value::Null),
                 ),
+                "internalLinkTypeGroupCall" => {
+                    ready(json!({"kind":"room","link":v["invite_link"]}))
+                }
                 // Telegram knows the link, but it leads to something that is not here.
                 k if k.starts_with("internalLinkType") => ready(json!({"kind":"other"})),
                 // Not a link of Telegram at all.

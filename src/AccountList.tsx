@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import {
   addAccount,
   arrange,
@@ -10,7 +10,7 @@ import {
 } from "./roster"
 import { Face } from "./Avatar"
 import { Icon } from "./icons"
-import { account } from "./ipc"
+import { account, invokeFor } from "./ipc"
 import { Menu } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 import { clean } from "./settings"
@@ -21,12 +21,39 @@ const states: Partial<Record<Row["step"], string>> = {
   ready: "Подключение…",
   failed: "Не открывается",
 }
-export const short = (n: number) =>
-  n > 999 ? Math.floor(n / 1000) + "K" : String(n)
+export const short = (n: number) => (n > 99 ? "99+" : String(n))
 const called = (a: Row) =>
   clean(a.name) || (states[a.step] ?? "Вход не закончен")
 // Nobody has entered there yet, so there is nobody to log out.
 const empty = (a: Row) => !["starting", "ready", "closing"].includes(a.step)
+
+// What the menu of an account needs: whether its notifications are on, and its number.
+type About = { on?: boolean; phone?: string }
+function useAbout(list: Row[]) {
+  const [about, setAbout] = useState<Record<number, About>>({})
+  const add = (slot: number, more: About) =>
+    setAbout((old) => ({ ...old, [slot]: { ...old[slot], ...more } }))
+  const inside = list.filter((a) => a.id)
+  const alerts = (slot: number, enabled: boolean | null) =>
+    invokeFor<boolean>(slot, "alerts", { enabled }).then((on) =>
+      add(slot, { on }),
+    )
+  useEffect(() => {
+    // They are also turned on and off in the settings and in the menu near the clock.
+    const again = () =>
+      inside.forEach((a) => void alerts(a.slot, null).catch(() => {}))
+    again()
+    for (const a of inside)
+      invokeFor<{ phone: string }>(a.slot, "inspect", {
+        request: { kind: "profile", id: a.id },
+      })
+        .then(({ phone }) => add(a.slot, { phone }))
+        .catch(() => {})
+    window.addEventListener("alerts", again)
+    return () => window.removeEventListener("alerts", again)
+  }, [inside.map((a) => a.slot + ":" + a.id).join()])
+  return { about, alerts }
+}
 
 // The accounts in the main menu: one press, and another one is on the screen. They stand in
 // the order that the user has given them, the first one is shown when the program starts.
@@ -56,6 +83,8 @@ export function AccountList({ close }: { close: () => void }) {
       .finally(() => setBusy(false))
   }
   const chosen = list.find((a) => a.slot === menu?.slot)
+  const { about, alerts } = useAbout(list)
+  const known: About = (chosen && about[chosen.slot]) ?? {}
   return (
     <div
       className="accounts"
@@ -107,6 +136,32 @@ export function AccountList({ close }: { close: () => void }) {
           at={menu.at}
           close={() => setMenu(undefined)}
           items={[
+            known.on !== undefined && {
+              icon: known.on ? "bell-off" : "bell",
+              label: known.on
+                ? "Выключить уведомления"
+                : "Включить уведомления",
+              run: () =>
+                go(async () => {
+                  await alerts(chosen.slot, !known.on)
+                  window.dispatchEvent(new Event("alerts"))
+                }),
+            },
+            known.phone && {
+              icon: "copy",
+              label: "Скопировать номер",
+              run: () =>
+                go(() =>
+                  navigator.clipboard.writeText("+" + known.phone).catch(() => {
+                    throw "Не удалось скопировать."
+                  }),
+                ),
+            },
+            chosen.slot !== account() && {
+              icon: "user",
+              label: empty(chosen) ? "Продолжить вход" : "Перейти в аккаунт",
+              run: () => go(() => switchTo(chosen.slot), close),
+            },
             empty(chosen)
               ? {
                   icon: "trash",
@@ -142,9 +197,9 @@ export function Leave({ slot, close }: { slot: number; close: () => void }) {
       title="Выйти из аккаунта?"
       busy={busy}
       close={close}
-      kind="light leaving"
+      kind="light logout"
     >
-      <div className="leaving-who">
+      <div className="logout-who">
         <Face slot={a.slot} id={a.id} title={a.name} photo={a.photo} />
         <b dir="auto">{called(a)}</b>
       </div>
@@ -153,7 +208,7 @@ export function Leave({ slot, close }: { slot: number; close: () => void }) {
         этом компьютере. Чтобы вернуться, войдите снова.
       </p>
       {list.length > 1 && (
-        <p className="leaving-note">Другие аккаунты продолжат работать.</p>
+        <p className="logout-note">Другие аккаунты продолжат работать.</p>
       )}
       {error && <p role="alert">{error}</p>}
       <div className="buttons">

@@ -4,8 +4,11 @@ export const chapters = (markdown: string) =>
     .split(/^## /m)
     .slice(1)
     .map((part) => {
-      const [version, ...rest] = part.split(/\r?\n/)
-      return { version: version.trim(), lines: notes(rest.join("\n")) }
+      const [head, ...rest] = part.split(/\r?\n/)
+      const [version, date = ""] = head.split(" · ").map((x) => x.trim())
+      // 0.9.2.1 has four numbers.
+      const small = version.split(".").length > 3
+      return { version, date, small, lines: notes(rest.join("\n")) }
     })
 
 // The list of changes of a release, as it is written on GitHub: headings, points, text.

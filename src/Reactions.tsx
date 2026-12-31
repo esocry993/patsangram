@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import {
+  startTransition,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import {
   bare,
   SearchLine,
@@ -359,6 +366,9 @@ export function Reactions({
                   className="reactions-more"
                   aria-label={open ? "Свернуть реакции" : "Все реакции"}
                   aria-expanded={open}
+                  // Hundreds of emoji are drawn before the press, not at the first frame
+                  // of the movement.
+                  onPointerEnter={() => startTransition(() => setMade(true))}
                   onClick={() => {
                     line.current!.scrollTo({ left: 0, behavior: "smooth" })
                     setMade(true)

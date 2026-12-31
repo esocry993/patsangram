@@ -45,9 +45,10 @@ export type Settings = {
   alertSound: boolean
   // The name of the own sound. Empty means the usual one.
   alertTune: string
-  // How loud videos and the music are, from 0 to 1.
+  // How loud videos, the music, and voices with round videos are, from 0 to 1.
   volume: number
   music: number
+  voice: number
   recent: string[]
   recentCustom: string[]
   // How many times each emoji was used, see often.ts.
@@ -61,8 +62,8 @@ export type Settings = {
   // Whose habits these are.
   owner: number
 }
-// Below this the words are not read over a bright picture.
-export const CLEAREST = 60
+// Below this even a dimmed picture troubles the words over it.
+export const CLEAREST = 40
 export const defaults: Settings = {
   theme: "telegram",
   accent: "",
@@ -98,6 +99,7 @@ export const defaults: Settings = {
   alertTune: "",
   volume: 1,
   music: 1,
+  voice: 1,
   recent: [],
   recentCustom: [],
   used: {},
@@ -273,7 +275,7 @@ export function apply() {
   root.toggleAttribute("data-glass-side", s.glassSide)
   root.toggleAttribute("data-wide", s.wide)
   root.toggleAttribute("data-still", !s.animations || !!less?.matches)
-  root.style.setProperty("--solid", s.solid + "%")
+  root.style.setProperty("--solid", String(s.solid))
   root.style.setProperty("--font", s.font + "px")
   root.style.setProperty("--radius", s.radius + "px")
   if (s.accent) {

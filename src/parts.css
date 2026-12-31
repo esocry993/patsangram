@@ -421,12 +421,19 @@
 }
 /* What is about to be sent */
 .attached-list {
+  position: relative;
+  isolation: isolate;
   display: grid;
+  align-content: start;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
   max-height: min(48vh, 440px);
   overflow-y: auto;
   border-radius: 12px;
+}
+.attached-list > .withdrawn {
+  z-index: -1;
+  pointer-events: none;
 }
 .attached-list:is(.single, .raw) {
   grid-template-columns: minmax(0, 1fr);
@@ -630,12 +637,6 @@ button.primary.wide:hover:enabled {
 .last-words .draft {
   color: var(--danger);
 }
-.last-words em.sign {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  padding: 0;
-}
 /* Chats and people from the whole Telegram */
 .found h4 {
   margin: 0;
@@ -646,6 +647,11 @@ button.primary.wide:hover:enabled {
 }
 .found .last-words {
   height: 20px;
+}
+.found .last-words > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* An invitation */
 .enter .sheet-body > fieldset {

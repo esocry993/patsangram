@@ -114,11 +114,9 @@ export function useEmojiSearch(
     aim.current = id
     const start = performance.now()
     const from = box.scrollTop
-    const step = (now: number) => {
-      if (!box.isConnected || (target && !target.isConnected)) return
-      const t = still() ? 1 : Math.min(1, (now - start) / 320)
-      // A custom pack may get its final height on the way.
-      const to = target
+    // A custom pack may get its final height on the way.
+    const goal = () =>
+      target
         ? Math.min(
             box.scrollHeight - box.clientHeight,
             box.scrollTop +
@@ -126,11 +124,39 @@ export function useEmojiSearch(
               box.getBoundingClientRect().top,
           )
         : 0
-      box.scrollTop = from + (to - from) * (1 - (1 - t) ** 3)
+    // What is near is turned to. What is far is not raced to through hundreds of others:
+    // it comes in its place at once and settles there.
+    const way = goal() - from
+    const far = !still() && Math.abs(way) > box.clientHeight * 1.5
+    const step = (now: number) => {
+      if (!box.isConnected || (target && !target.isConnected)) return
+      const t = still() ? 1 : Math.min(1, (now - start) / 320)
+      const to = goal()
+      box.scrollTop = far ? to : from + (to - from) * (1 - (1 - t) ** 3)
       if (t < 1) frame.current = requestAnimationFrame(step)
       else setHere(id)
     }
     step(start)
+    if (!far) return
+    setHere(id)
+    const all = sections()
+    all
+      .slice(target ? all.indexOf(target) : 0)
+      .slice(0, 3)
+      .forEach((el, i) =>
+        el.animate(
+          [
+            { opacity: 0, transform: `translateY(${way < 0 ? -22 : 22}px)` },
+            { opacity: 1, transform: "none" },
+          ],
+          {
+            duration: 360,
+            delay: i * 40,
+            easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+            fill: "backwards",
+          },
+        ),
+      )
   }
   const asking = !!text.trim()
   useEffect(() => {

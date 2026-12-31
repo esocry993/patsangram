@@ -12,7 +12,9 @@ import {
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 import {
   command,
+  commentCount,
   explain,
+  sentHere,
   set,
   useReadReceipts,
   type Dialog,
@@ -37,7 +39,7 @@ import { LinkCard } from "./LinkCard"
 import { quoteOf, useQuoted } from "./quoted"
 import { RichText } from "./RichText"
 import { head, type Row } from "./rows"
-import { still } from "./motion"
+import { still, useFarewell } from "./motion"
 import { inspect } from "./native"
 import { clean, settings, useSettings } from "./settings"
 import { Shape, StarIcon } from "./Shapes"
@@ -129,6 +131,18 @@ function useEdges(
         if (part.compareDocumentPosition(list) & 4) high += height
         else low += height
       }
+      // Between the plate with the name and the one with the buttons is a gap.
+      const head = chat.querySelector(":scope > .chat-head")
+      const [name, buttons] = [
+        head?.querySelector(":scope > .person"),
+        head?.querySelector(":scope > .head-side:last-child"),
+      ].map((e) => e?.getBoundingClientRect())
+      if (name && buttons) {
+        const { left } = chat.getBoundingClientRect()
+        chat.style.setProperty("--gap-x", name.right - left + "px")
+        chat.style.setProperty("--gap-w", buttons.left - name.right + "px")
+        chat.style.setProperty("--gap-h", head!.clientHeight + "px")
+      }
       // One line in place of another of the same height moves nothing.
       const now = [high, low, list.offsetHeight].join()
       if (now === was) return
@@ -144,8 +158,11 @@ function useEdges(
       // The list itself: a smaller window, or the keyboard of a phone.
       sizes.observe(list)
       for (const part of chat.children)
-        if (part !== list && !part.matches(".walls, .leaving"))
+        if (part !== list && !part.matches(".walls, .leaving")) {
           sizes.observe(part)
+          if (part.matches(".chat-head"))
+            for (const plate of part.children) sizes.observe(plate)
+        }
       measure()
     }
     const parts = new MutationObserver(follow)
@@ -173,8 +190,10 @@ function useEdges(
       // row has already grown. Only moving up leaves the end.
       // Even a slow one does, or the list would be pulled back from under the hand.
       const gap = distance()
-      if (box.scrollTop < top && gap > 1) down.current = false
-      else if (gap <= 1 || (box.scrollTop > top && gap < 40))
+      if (box.scrollTop < top) {
+        // A list that has become shorter also ends up at its end, nobody went there.
+        if (gap > 1) down.current = false
+      } else if (gap <= 1 || (box.scrollTop > top && gap < 40))
         down.current = !newer
       top = box.scrollTop
     }
@@ -257,6 +276,8 @@ export const near = (a: Message | undefined, b: Message | undefined) =>
   Math.abs(a.date - b.date) < 600 &&
   daysAgo(a.date) === daysAgo(b.date)
 
+// How many rows above the screen are loaded beforehand.
+const AHEAD = 70
 const LIST = "#timeline > .scroll-area"
 // Messages that have just come move into their place, the loaded history does not.
 function useArrivals(messages: Message[], down: boolean) {
@@ -328,6 +349,7 @@ function useArrivals(messages: Message[], down: boolean) {
 }
 
 type Calls = {
+  comments: (id: number, target: HTMLElement) => void
   reply: (id: number) => void
   // A double click.
   twice: (id: number) => void
@@ -392,7 +414,7 @@ const Entry = memo(function Entry({
       }
       onDoubleClick={(e) => {
         // The whole line works, beside the bubble as well.
-        if (!(e.target as Element).closest("button, a, .rich, .day, .compact:has(> .voice)"))
+        if (!(e.target as Element).closest("button, a, .rich, .day, .round-video, .compact:has(> .voice)"))
           calls.twice(m.id)
       }}
     >
@@ -400,6 +422,7 @@ const Entry = memo(function Entry({
       {!m.service && m.sponsor === null && <i className="tick" />}
       <Bubble
         message={m}
+        comments={calls.comments}
         album={row.length > 1 ? row : undefined}
         chat={chat}
         first={!near(prev, m)}
@@ -422,6 +445,8 @@ const answerable = (chat: Dialog, m: Message) =>
 
 export function Timeline({
   data,
+  restore,
+  comments,
   chat,
   older,
   newer,
@@ -436,6 +461,8 @@ export function Timeline({
   seek,
 }: {
   data: View
+  comments: Calls["comments"]
+  restore?: { id: number; top: number }
   chat: Dialog
   older: () => void
   newer: () => void
@@ -455,9 +482,26 @@ export function Timeline({
   useReadReceipts(chat.id)
   const ref = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
-  const drawn = useDrawn(box, !!data.messages.length, !data.anchor && !data.newer)
+  // Save the visible post, not a pixel distance from the start of a virtual
+  // list. More rows may have arrived at either end while reading comments.
+  const [place] = useState(restore)
+  const [index] = useState(() => place ? data.rows.findIndex((row) => row.some((m) => m.id === place.id)) : -1)
+  const end = !data.anchor && !data.newer && index < 0
+  const drawn = useDrawn(box, !!data.rows.length, end)
+  useLayoutEffect(() => {
+    if (!drawn || !place || index < 0) return
+    const scroller = box.current?.querySelector<HTMLElement>("[data-virtuoso-scroller]")
+    const align = () => {
+      const row = scroller?.querySelector('[data-index="' + index + '"] .entry')
+      if (scroller && row)
+        scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - place.top
+    }
+    align()
+    const frame = requestAnimationFrame(align)
+    return () => cancelAnimationFrame(frame)
+  }, [drawn])
   // Nothing was known of the chat when it was opened.
-  const [awaited] = useState(!data.messages.length)
+  const [awaited] = useState(!data.rows.length)
   const { reactions } = useSettings()
   const [bottom, setBottom] = useState(true)
   const [action, setAction] = useState<{ id: number; spot: Spot }>()
@@ -477,7 +521,7 @@ export function Timeline({
 
   useEffect(() => arrived(chat.id, data.messages, report), [data])
   const arrivals = useArrivals(data.messages, bottom && !data.newer)
-  const followSent = useEdges(box, drawn && !!data.messages.length, !data.anchor && !data.newer, data.newer, arrivals.slide)
+  const followSent = useEdges(box, drawn && !!data.rows.length, end, data.newer, arrivals.slide)
   // What is already loaded is reached by scrolling, the rest is opened anew.
   const [lit, setLit] = useState(0)
   function show(id: number) {
@@ -499,7 +543,8 @@ export function Timeline({
     tail.current = data.newer ? undefined : last?.id
     if (data.newer || !last || previous === undefined || last.id === previous) return
     const at = data.messages.findLastIndex(m => m.id === previous)
-    if (at < 0 || !data.messages.slice(at + 1).some(m => m.out && !m.service)) return
+    const own = (m: Message) => m.out && !m.service && (m.state === "pending" || sentHere())
+    if (at < 0 || !data.messages.slice(at + 1).some(own)) return
     followSent.current()
   }, [data.messages, data.newer])
   useEffect(() => {
@@ -543,6 +588,7 @@ export function Timeline({
   })
   // The lines get functions that never change, the newest ones stand behind them.
   const latest = {
+    comments,
     reply: (id: number) => reply(id),
     twice: (id: number) => {
       const m = byId.get(id)
@@ -581,6 +627,7 @@ export function Timeline({
   now.current = latest
   const calls = useMemo<Calls>(
     () => ({
+      comments: (id, target) => now.current.comments(id, target),
       reply: (id) => now.current.reply(id),
       twice: (id) => now.current.twice(id),
       person: (id) => now.current.person(id),
@@ -593,6 +640,15 @@ export function Timeline({
     }),
     [],
   )
+  // Older pages come while there is still something to read above. An edge that was
+  // reached during another request would never ask again by itself.
+  const top = useRef<number>(undefined)
+  const early = () => {
+    if (!data.older || data.fetching || data.problem) return
+    if (top.current === undefined || !drawn || (bottom && data.rows.length > 20)) return
+    if (top.current - data.first < AHEAD) older()
+  }
+  useEffect(early, [data.older, data.fetching, data.problem, data.first, bottom, drawn])
   const today = new Date().toDateString()
   const onward = () => {
     if (data.newer && !data.leading && !data.fetching) newer()
@@ -601,6 +657,7 @@ export function Timeline({
     <div
       className="history"
       id="timeline"
+      data-travel={data.discussion ? "in" : place ? "out" : undefined}
       ref={box}
       data-picking={picks ? "" : undefined}
       onDragStart={chat.protected ? (e) => e.preventDefault() : undefined}
@@ -652,7 +709,7 @@ export function Timeline({
           send={
             chat.write
               ? (file) =>
-                  command({ kind: "sticker", chat: chat.id, file }).then(() => {
+                  command({ kind: "sticker", chat: chat.id, thread: chat.thread, file }).then(() => {
                     if (data.newer) jump(0)
                   })
               : undefined
@@ -663,7 +720,7 @@ export function Timeline({
       )}
       {data.problem && (
         <button className="pill" onClick={older}>
-          Не удалось загрузить. Повторить
+          {data.discussion ? "Не удалось загрузить комментарии. Повторить" : "Не удалось загрузить. Повторить"}
         </button>
       )}
       <div className={"scroll-area" + (awaited && drawn ? " awaited" : "")}>
@@ -682,14 +739,15 @@ export function Timeline({
               m.sponsor === null ? "m" + arrivals.key(m.id) : "ad" + m.id
             }
             initialTopMostItemIndex={
-              anchor < 0
+              index >= 0 && place ? { index, align: "start", offset: -place.top } : anchor < 0
                 ? { index: "LAST", align: "end" }
                 : { index: anchor, align: "center" }
             }
             alignToBottom
             increaseViewportBy={{ top: 600, bottom: 200 }}
-            startReached={() => {
-              if (data.older && !data.fetching && !data.problem) older()
+            rangeChanged={({ startIndex }) => {
+              top.current = startIndex
+              early()
             }}
             endReached={onward}
             atBottomStateChange={(at) => {
@@ -727,7 +785,7 @@ export function Timeline({
           </div>
         ) : null}
         {!data.problem && !drawn &&
-          (data.fetching || (awaited && !!data.messages.length)) && <Ghosts />}
+          (data.fetching || (awaited && !!data.rows.length)) && <Ghosts />}
       </div>
       <Unseen
         chat={chat}
@@ -736,23 +794,34 @@ export function Timeline({
         report={report}
       />
       {(!bottom || data.newer) && (
-        <button
-          className="jump"
-          title="К последнему сообщению"
-          onClick={() =>
+        <Down
+          unread={chat.unread}
+          go={() =>
             data.newer
               ? jump(0)
               : ref.current?.scrollToIndex({ index: "LAST", align: "end" })
           }
-        >
-          <Icon name="down" />
-          {chat.unread > 0 && <em>{chat.unread}</em>}
-        </button>
+        />
       )}
     </div>
   )
 }
 
+function Down({ unread, go }: { unread: number; go: () => void }) {
+  const button = useRef<HTMLButtonElement>(null)
+  useFarewell(button)
+  return (
+    <button
+      className="jump"
+      title="К последнему сообщению"
+      onClick={go}
+      ref={button}
+    >
+      <Icon name="down" />
+      {unread > 0 && <em>{unread}</em>}
+    </button>
+  )
+}
 // The ways to the messages that name the user and to new reactions, over the round arrow.
 function Unseen({
   chat,
@@ -863,6 +932,7 @@ function Meta({ m, chat, over }: { m: Message; chat: Dialog; over?: boolean }) {
 
 export function Bubble({
   message: m,
+  comments,
   album,
   chat,
   first,
@@ -878,6 +948,7 @@ export function Bubble({
   report,
 }: {
   message: Message
+  comments?: Calls["comments"]
   // All parts of a post with several photos or files, the message is one of them.
   album?: Message[]
   chat: Dialog
@@ -932,9 +1003,15 @@ export function Bubble({
   const a = m.attachment
   // A channel speaks for itself, also when its owner writes: the posts stand on the left.
   const channel = chat.kind === "channel"
+  const post = channel && !aside && comments
+    ? (album ?? [m]).filter((part) => part.comments && !part.deleted)
+        .reduce<Message | undefined>((best, part) =>
+          !best || part.comments!.count > best.comments!.count ? part : best, undefined)
+    : undefined
+  const info = post?.comments
   const mine = m.out && !channel
   const group = chat.kind === "group" && !m.out
-  const named = (group || channel) && first && !!m.sender
+  const named = (group || channel) && first && !!m.sender && !(chat.thread && !m.from && m.forward)
   const plain = m.caption ?? m.text
   // Ranges are counted in the original text, so only bare text is tidied up.
   const words =
@@ -969,7 +1046,7 @@ export function Bubble({
     <Meta m={m} chat={chat} over={covered || !!emoji} />
   )
   const seen = reactions && m.reactions.length > 0
-  const only = picture && !words && !named && !m.forward && !m.reply
+  const only = !post && picture && !words && !named && !m.forward && !m.reply
   const frame =
     picture && !only ? (frameOf(album ? null : a) as CSSProperties) : undefined
   let body: ReactNode
@@ -1116,7 +1193,10 @@ export function Bubble({
         <button
           className="author"
           aria-label={"Профиль: " + m.sender}
-          onClick={() => m.from && person(m.from)}
+          onClick={() => {
+            if (m.from) person(m.from)
+            else if (m.origin && "chat" in m.origin) person(m.origin.chat)
+          }}
         >
           <Avatar chat={{ id: m.from, title: m.sender, avatar: m.avatar }} />
         </button>
@@ -1214,6 +1294,18 @@ export function Bubble({
           {/* The time shares the line with them, so a message grows by one line at most. */}
           {!covered && !emoji && meta}
         </div>
+      )}
+      {info && post && comments && (
+        <button className="comment-link" onClick={(event) => comments(post.id, event.currentTarget)}>
+          {info.recent.length ? (
+            <span className="reacted" aria-hidden="true">
+              {info.recent.slice(0, 3).map((person) => <Avatar key={person.id} chat={person} />)}
+            </span>
+          ) : <Icon name="chat" size={20} />}
+          <span>{info.count ? commentCount(info.count) : "Прокомментировать"}</span>
+          {info.unread && <i aria-label="Новые комментарии" />}
+          <Icon name="right" size={16} />
+        </button>
       )}
       {reply && (
         <button

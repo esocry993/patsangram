@@ -1,7 +1,7 @@
 {
   "name": "potsangram",
   "private": true,
-  "version": "0.9.2",
+  "version": "0.9.201",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",

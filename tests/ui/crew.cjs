@@ -56,7 +56,8 @@ module.exports = {
     })
     const heart = p.getByLabel("К новой реакции")
     await p.getByLabel("К упоминанию").waitFor()
-    await p.waitForTimeout(500)
+    // The first frames of a new browser may take a second.
+    await p.waitForFunction(() => [...document.querySelectorAll(".ways-up .jump")].every((b) => !b.getAnimations().length))
     // Its place in every frame while the lower button goes away, and while it comes back.
     for (const [n, way] of [[0, 52], [2, -52]]) {
       const seen = await p.evaluate(async (n) => {
@@ -357,6 +358,25 @@ module.exports = {
     const clear = await Promise.all(places.map(alpha))
     await shot(p, "look-glass-60")
     assert.ok(clear.every((x, i) => x < usual[i]), JSON.stringify([usual, clear]))
+    // To the left the glass gets thinner and blurs less. A dark wallpaper is not made darker for
+    // it, a bright one is, or the words on it are lost.
+    const filter = () => p.locator("aside").evaluate((e) => {
+      const f = getComputedStyle(e).backdropFilter
+      return [/blur\(([\d.]+)/, /brightness\(([\d.]+)/].map((r) => Number(r.exec(f)[1]))
+    })
+    await slider.fill("40")
+    const [thin, night] = await filter()
+    await slider.fill("76")
+    const [thick, plain] = await filter()
+    assert.ok(thin < thick / 2 && night === 1 && plain === 1, JSON.stringify([thin, thick, night, plain]))
+    await p.getByRole("tab", { name: "Обои" }).click()
+    await p.getByRole("button", { name: "Утро" }).click()
+    await p.waitForFunction(() => Number(document.documentElement.style.getPropertyValue("--behind")) > 0.8)
+    await p.getByRole("tab", { name: "Стекло" }).click()
+    assert.equal((await filter())[1], 1)
+    await slider.fill("40")
+    assert.ok((await filter())[1] < 0.6, String(await filter()))
+    await shot(p, "look-glass-bright")
     await slider.fill("100")
     assert.ok((await Promise.all(places.map(alpha))).every((x) => x === 1))
     await shot(p, "look-glass-100")
@@ -376,7 +396,7 @@ module.exports = {
     await p.setViewportSize(size)
     await p.reload()
     await p.locator(".dialog-row").first().waitFor()
-    assert.equal(await p.evaluate(() => document.documentElement.style.getPropertyValue("--solid")), "90%")
+    assert.equal(await p.evaluate(() => document.documentElement.style.getPropertyValue("--solid")), "90")
     await p.close()
   },
   async "customization: every tab fits, its plate slides and an own colour can be chosen"(_p, open) {

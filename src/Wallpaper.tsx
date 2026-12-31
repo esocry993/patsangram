@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { behind } from "./behind"
 import { ChatWall } from "./ChatWall"
 import type { Wall } from "./inbox"
 import { still } from "./motion"
@@ -13,6 +14,22 @@ const named = (own?: Wall) =>
 // moves, so it costs nothing while they are scrolled.
 export function Walls({ own, edge }: { own?: Wall; edge?: boolean }) {
   const name = named(own)
+  const s = useSettings()
+  // The glass over it, see behind.ts.
+  useEffect(() => {
+    if (edge) return
+    let live = true
+    void behind(s, own).then((bright) => {
+      if (live)
+        document.documentElement.style.setProperty(
+          "--behind",
+          bright.toFixed(2),
+        )
+    })
+    return () => {
+      live = false
+    }
+  }, [edge, name, own?.ready, s.wallpaper, s.theme, s.dim])
   // Another chat has another background: it comes over the old one, which then goes.
   const [shown, setShown] = useState<{
     name: string

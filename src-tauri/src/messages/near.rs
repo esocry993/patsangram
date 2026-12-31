@@ -33,6 +33,17 @@ impl Thread {
         self.proof.clear();
         self.idle = 0;
     }
+    // A load queued before removal can still arrive. As with own deletions,
+    // ignore that reply. No Telegram request is involved (serial zero).
+    pub(super) fn forget(&mut self, id: Option<i64>) {
+        self.rows.retain(|i, m| {
+            if m.deleted == 0 || id.is_some_and(|id| id != *i) {
+                return true;
+            }
+            self.own.insert(*i, 0);
+            false
+        });
+    }
     fn trim(&mut self, most: usize) {
         while self.rows.len() > most {
             self.rows.pop_first();
@@ -52,7 +63,7 @@ impl Near {
     }
     pub(super) fn keep(&mut self, mut t: Thread) {
         // A part from the middle of a chat is no good for opening it.
-        if t.chat == 0 || t.newer || t.rows.is_empty() {
+        if t.discussion.is_some() || t.chat == 0 || t.newer || t.rows.is_empty() {
             return;
         }
         t.rest();
@@ -73,8 +84,7 @@ impl Near {
     pub(super) fn forget(&mut self, chat: Option<i64>, id: Option<i64>) {
         for t in &mut self.threads {
             if chat.is_none_or(|c| c == t.chat) {
-                t.rows
-                    .retain(|i, m| m.deleted == 0 || id.is_some_and(|id| id != *i))
+                t.forget(id)
             }
         }
     }
@@ -96,6 +106,12 @@ impl Model {
         if chat == 0 || chat == self.thread.chat {
             return None;
         }
+        if self.channel.as_ref().is_some_and(|c| c.chat == chat) {
+            std::mem::swap(&mut self.thread, self.channel.as_mut().unwrap());
+            let result = run(self);
+            std::mem::swap(&mut self.thread, self.channel.as_mut().unwrap());
+            return Some(result);
+        }
         let i = self.near.place(chat)?;
         std::mem::swap(&mut self.thread, &mut self.near.threads[i]);
         let dirty = self.dirty;
@@ -108,6 +124,10 @@ impl Model {
     pub(super) fn follow(&mut self, v: &Value) {
         let of = &v["message"]["chat_id"];
         let chat = num(if of.is_null() { &v["chat_id"] } else { of });
+        if self.channel.as_ref().is_some_and(|c| c.chat == chat) {
+            self.beside(chat, |m| m.happen(v, |_| {}));
+            return;
+        }
         if chat == 0 || self.near.place(chat).is_none() {
             return;
         }
@@ -215,11 +235,22 @@ impl Model {
     // Takes a part of the end of a chat that is shown from memory. Says whether it is enough:
     // at first TDLib may know only the last message.
     pub(super) fn proved(&mut self, rows: &[Value], cursor: i64) -> bool {
-        rows.iter().for_each(|m| self.renew(m));
         let ids = rows.iter().map(|m| num(&m["id"]));
+        // Whether this part has reached what was shown from memory: no hole is between them.
+        let joined = ids
+            .clone()
+            .any(|id| id != cursor && self.thread.rows.get(&id).is_some_and(|m| m.deleted == 0));
+        rows.iter().for_each(|m| self.renew(m));
         let on = ids.clone().any(|id| cursor == 0 || id < cursor);
         self.thread.proof.extend(ids);
         if on && self.thread.proof.len() < 20 {
+            return false;
+        }
+        // The user may be reading the older rows already: they are not taken away and loaded
+        // again, the comparison goes on to the first of them.
+        let low = self.thread.proof.iter().copied().min().unwrap_or(0);
+        let left = |m: &Message| m.id < low && m.deleted == 0 && m.state == "sent";
+        if on && joined && self.thread.rows.values().any(left) {
             return false;
         }
         self.confirm(!on);
@@ -333,10 +364,41 @@ mod tests {
         // It is compared with Telegram from its end.
         let q = history(&sent);
         assert_eq!(q["from_message_id"], 0);
-        answer(&mut m, &q, page(1, 3..=31));
-        assert!(!m.thread.stale);
-        assert_eq!(m.thread.rows.len(), 29);
-        assert!(!m.thread.end);
+        let next = answer(&mut m, &q, page(1, 3..=31));
+        // What stands above is still being read, so it stays until its turn comes.
+        assert!(m.thread.stale);
+        assert_eq!(m.thread.rows.len(), 31);
+        let q = history(&next);
+        assert_eq!(q["from_message_id"], 3);
+        let q = history(&answer(&mut m, &q, page(1, 2..=2)));
+        answer(&mut m, &q, json!({"@type":"messages","messages":[]}));
+        assert!(!m.thread.stale && m.thread.end);
+        assert_eq!(m.thread.rows.len(), 30);
+    }
+
+    #[test]
+    fn rows_above_do_not_go_while_the_chat_is_compared() {
+        let mut m = model();
+        let q = history(&open(&mut m, 1));
+        answer(&mut m, &q, page(1, 1..=70));
+        open(&mut m, 2);
+        let mut q = history(&open(&mut m, 1));
+        // Telegram answers with small parts, and one message is gone.
+        for (from, to) in [(45, 70), (20, 44), (1, 19)] {
+            assert_eq!(m.thread.rows.len(), 70);
+            let mut v = page(1, from..=to);
+            v["messages"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|r| r["id"] != 30);
+            let sent = answer(&mut m, &q, v);
+            if from > 1 {
+                q = history(&sent)
+            }
+        }
+        assert!(!m.thread.stale && !m.thread.fetching);
+        assert_eq!(m.thread.rows.len(), 69);
+        assert!(!m.thread.rows.contains_key(&30));
     }
 
     #[test]
@@ -363,6 +425,58 @@ mod tests {
         assert!(rows.contains(&(31, "Новое".into())));
         assert!(rows.contains(&(5, "Изменено".into())));
         assert!(!rows.iter().any(|(id, _)| *id == 7));
+    }
+
+    #[test]
+    fn an_album_edited_then_deleted_in_a_closed_chat() {
+        let root = tempfile::tempdir().unwrap();
+        let mut m = left();
+        m.archive = Some(crate::archive::Archive::start(root.path().to_owned(), 1));
+        let settle = |m: &mut Model| {
+            let (tx, rx) = oneshot::channel();
+            m.archive
+                .as_ref()
+                .unwrap()
+                .query(crate::archive::Request::Info, tx);
+            rx.blocking_recv().unwrap().unwrap();
+            m.restore();
+        };
+        settle(&mut m);
+        let photo = |caption: &str| json!({"@type":"messagePhoto","caption":{"text":caption}});
+        for id in [31, 32] {
+            let mut row = msg(1, id, "");
+            row["can_be_saved"] = json!(true);
+            row["media_album_id"] = json!("123");
+            row["content"] = photo("Начало");
+            m.event(&json!({"@type":"updateNewMessage","message":row}), |_| {});
+        }
+        m.event(
+            &json!({"@type":"updateMessageContent","chat_id":1,"message_id":31,
+            "new_content":photo("Итог")}),
+            |_| {},
+        );
+        m.event(
+            &json!({"@type":"updateDeleteMessages","chat_id":1,"message_ids":[31,32],
+            "is_permanent":true,"from_cache":false}),
+            |_| {},
+        );
+        settle(&mut m);
+        assert!(m.thread.rows.is_empty());
+        open(&mut m, 1);
+        for id in [31, 32] {
+            let row = &m.thread.rows[&id];
+            assert!(row.deleted > 0);
+            assert_eq!(row.album, "123");
+            assert_eq!(
+                row.text,
+                if id == 31 {
+                    "Фото · Итог"
+                } else {
+                    "Фото · Начало"
+                }
+            );
+        }
+        assert!(m.thread.rows[&31].edited);
     }
 
     #[test]
@@ -420,9 +534,12 @@ mod tests {
             |_| {},
         );
         let q = history(&open(&mut m, 1));
-        answer(&mut m, &q, page(1, 60..=100));
-        assert_eq!(m.oldest(), 60);
-        assert!(!m.thread.end);
+        let q = history(&answer(&mut m, &q, page(1, 60..=100)));
+        // The page before it does not reach what was known, so that part goes.
+        assert_eq!(q["from_message_id"], 60);
+        answer(&mut m, &q, page(1, 35..=59));
+        assert_eq!(m.oldest(), 35);
+        assert!(!m.thread.end && !m.thread.stale);
     }
 
     #[test]

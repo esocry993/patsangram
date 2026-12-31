@@ -84,7 +84,7 @@ test("damaged settings fall back to the defaults field by field", () => {
   // The glass of the list of chats came later than the rest, once it is turned on for everybody.
   assert.equal(restore('{"glassSide":false,"look":2}').glassSide, true)
   assert.equal(restore('{"glassSide":false,"look":3}').glassSide, false)
-  assert.equal(restore('{"solid":3}').solid, 60)
+  assert.equal(restore('{"solid":3}').solid, 40)
   assert.equal(restore('{"solid":400}').solid, 100)
   assert.equal(restore('{"solid":88}').solid, 88)
   const s = restore(

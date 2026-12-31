@@ -1,11 +1,13 @@
 import type { Paint } from "./Backdrop"
+import type { Guest } from "./call/crowd"
 import type { Entity } from "./format"
 import { invoke } from "./ipc"
 import { useEffect, useState } from "react"
 import { group, type Row } from "./rows"
-import type { Presence } from "./when"
+import { plural, type Presence } from "./when"
 
 export interface Dialog {
+  thread?: number
   kind: "user" | "group" | "channel"
   peer: number
   online: boolean
@@ -90,7 +92,15 @@ export type Action =
 // A reaction: a usual emoji or a custom one by its identifier.
 export type Emote = { emoji: string; custom: string | null }
 
+export const commentCount = (n: number) =>
+  plural(n, "комментарий", "комментария", "комментариев")
+
 export interface Message {
+  comments?: {
+    count: number
+    unread: boolean
+    recent: { id: number; title: string; avatar: number }[]
+  }
   entities: Entity[]
   plain: boolean
   caption: string | null
@@ -172,6 +182,17 @@ export type Call = {
   reason: string
   emojis: string[]
 }
+// A call by a link that the user is in, see RoomView.tsx.
+export type Room = {
+  id: number
+  attempt: number
+  link: string
+  state: "joining" | "joined" | "again" | "ended"
+  owned: boolean
+  count: number
+  emojis: string[]
+  people: Guest[]
+}
 export type Wall = {
   kind: "image" | "pattern" | "fill"
   key: string
@@ -200,8 +221,16 @@ export type Account =
   | { kind: "birthday"; day: number; month: number; year: number }
 
 export interface Inbox {
+  discussion?: {
+    channel: number
+    post: number
+    id: number
+    count: number
+    roots: number[]
+  } | null
   wall: Wall | null
   call: Call | null
+  room?: Room | null
   // Nothing until Telegram has told the number.
   stars: number | null
   // The quick reaction of the account, the same on all of its devices.
@@ -284,9 +313,16 @@ export type Poll = {
 export type Pin = { id: number; text: string; mini: string }
 type Command =
   | { kind: "act"; chat: number; id: number; action: Action }
-  | { kind: "sticker"; chat: number; file: number; answer?: number }
+  | {
+      kind: "sticker"
+      thread?: number
+      chat: number
+      file: number
+      answer?: number
+    }
   | {
       kind: "voice"
+      thread?: number
       chat: number
       audio: string
       duration: number
@@ -295,6 +331,7 @@ type Command =
     }
   | {
       kind: "round"
+      thread?: number
       chat: number
       video: string
       duration: number
@@ -359,12 +396,22 @@ type Command =
           }
         | { kind: "clear" }
     }
+  | {
+      kind: "room"
+      action:
+        | { kind: "mute"; attempt: number; on: boolean }
+        | { kind: "leave"; attempt: number; whole: boolean }
+        | { kind: "clear"; attempt: number }
+    }
+  | { kind: "comments"; chat: number; id: number }
+  | { kind: "leaveComments"; channel: number; post: number }
+  | { kind: "locateComment"; chat: number; thread: number; id: number }
   | { kind: "jump"; chat: number; id: number }
   | { kind: "fetch"; chat: number; id: number; key: string }
   | { kind: "cancel"; key: string }
   | { kind: "pack"; id: string; on: boolean }
   | { kind: "favorite"; file: number; on: boolean }
-  | { kind: "gif"; chat: number; key: string; answer?: number }
+  | { kind: "gif"; thread?: number; chat: number; key: string; answer?: number }
   | { kind: "saveGif"; key: string; on: boolean }
   | { kind: "more" | "back" | "stowed" }
   // One of the methods listed in manage.rs.
@@ -392,6 +439,7 @@ type Command =
   | { kind: "open" | "older" | "newer" | "warm"; chat: number }
   | {
       kind: "send"
+      thread?: number
       entities: Entity[]
       chat: number
       text: string
@@ -429,6 +477,7 @@ type Command =
     }
   | {
       kind: "draft"
+      thread?: number
       chat: number
       text: string
       entities: Entity[]
@@ -446,8 +495,25 @@ type Command =
   | { kind: "seen"; chat: number; ids: number[] }
   | { kind: "sponsor"; chat: number; id: number }
 
-export const command = (command: Command) =>
-  invoke<void>("messaging", { command })
+// What puts a message of the user into the open chat.
+const sends = [
+  "send",
+  "sticker",
+  "voice",
+  "round",
+  "gif",
+  "poll",
+  "many",
+  "planned",
+  "press",
+]
+let sent = -Infinity
+// The user can write on another device too, and that does not move the chat here.
+export const sentHere = () => performance.now() - sent < 15_000
+export const command = (command: Command) => {
+  if (sends.includes(command.kind)) sent = performance.now()
+  return invoke<void>("messaging", { command })
+}
 
 export const set = (name: string, args: object) =>
   command({ kind: "set", name, args })
@@ -464,6 +530,9 @@ const reasons: Record<string, string> = {
   sold: "Этот подарок уже раскупили.",
   price: "Цена выросла, подарок не куплен. Список обновлён.",
   invalid: "Действие сейчас недоступно.",
+  busy: "Сначала завершите текущий звонок.",
+  discussion:
+    "Обсуждение недоступно. Возможно, публикацию удалили или доступ к группе закрыт.",
   closed: "Этот канал закрыт, его видят только участники.",
   requested: "Заявка отправлена. Администраторы её рассмотрят.",
 }
@@ -496,23 +565,35 @@ export function keep<T extends { id: number }>(old: T[], next: T[]): T[] {
 
 // Photos of one post are one row.
 export type View = Inbox & { first: number; rows: Row[] }
-// The list grows upwards, so its first index has to move back with every older page.
+// The list grows upwards, so its first index has to move back with every older page, and
+// forward when the rows above go: a row that stays keeps its number.
 export function merge(old: View | null, next: Inbox): View {
-  const here = old?.active === next.active
+  const here =
+    old?.active === next.active && old?.discussion?.id === next.discussion?.id
+  if (next.current && next.discussion)
+    next.current = { ...next.current, thread: next.discussion.id }
   const messages = here ? keep(old!.messages, next.messages) : next.messages
+  // Until older pages reach the post, show it in the bar above the list.
+  // A permanent first row would make prepended comments move the viewport.
+  const roots = next.discussion?.roots
   const rows =
-    here && messages === old!.messages
+    here && messages === old!.messages && (!roots || old!.older === next.older)
       ? old!.rows
-      : group(messages, here ? old!.rows : [])
+      : group(
+          roots && next.older
+            ? messages.filter((m) => !roots.includes(m.id))
+            : messages,
+          here ? old!.rows : [],
+        )
   let first = 1_000_000
-  if (
-    old?.active === next.active &&
-    old.anchor === next.anchor &&
-    old.messages.length
-  ) {
-    const top = old.messages[0].id
-    const added = rows.findIndex((r) => r.some((m) => m.id === top))
-    first = old.first - Math.max(0, added)
+  if (old && here && old.anchor === next.anchor && old.messages.length) {
+    first = old.first
+    if (rows !== old.rows) {
+      const places = new Map(rows.flatMap((r, i) => r.map((m) => [m.id, i])))
+      const stayed = old.rows.findIndex((r) => r.some((m) => places.has(m.id)))
+      const kept = old.rows[stayed]?.find((m) => places.has(m.id))
+      if (kept) first += stayed - places.get(kept.id)!
+    }
   }
   if (!old) return { ...next, first, rows }
   return {

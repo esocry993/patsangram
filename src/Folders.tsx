@@ -85,7 +85,9 @@ export function Tabs({
         >
           {"name" in f ? <Name of={f} /> : "Все"}
           {"name" in f && f.unread > 0 && (
-            <em className={f.loud ? undefined : "quiet"}>{f.unread}</em>
+            <em className={f.loud ? undefined : "quiet"}>
+              {f.unread > 99 ? "99+" : f.unread}
+            </em>
           )}
         </button>
       ))}

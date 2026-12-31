@@ -374,6 +374,7 @@ export function Profile({
   go,
   write,
   call,
+  unreachable,
   contact,
   gift,
   wall,
@@ -397,6 +398,8 @@ export function Profile({
   go: (chat: number) => void
   write?: (id: number) => void
   call: (video: boolean) => void
+  // This person takes no calls.
+  unreachable: (title: string) => void
   contact: () => void
   gift: (title: string, avatar: number) => void
   wall: () => void
@@ -541,9 +544,8 @@ export function Profile({
         callable && {
           icon: "phone",
           label: "Звонок",
-          off: !card.call,
-          hint: card.call ? undefined : "Человек не принимает звонки",
-          run: () => call(false),
+          // Telegram says beforehand that the call would be refused.
+          run: () => (card.call ? call(false) : unreachable(card.title)),
         },
         chat && {
           icon: muted ? "mute" : "bell",
@@ -557,12 +559,6 @@ export function Profile({
         },
         card.kind !== "user" &&
           search && { icon: "search", label: "Поиск", run: search },
-        person &&
-          !card.contact && {
-            icon: "user",
-            label: "В контакты",
-            run: contact,
-          },
         {
           icon: "dots",
           label: "Ещё",
@@ -618,13 +614,6 @@ export function Profile({
           label: "Удалённые сообщения",
           run: archive,
         },
-        person && "line",
-        person && {
-          icon: "block",
-          label: card.blocked ? "Разблокировать" : "Заблокировать",
-          danger: !card.blocked,
-          run: () => setAsk("block"),
-        },
         card.kind !== "user" &&
           card.member && {
             icon: "logout",
@@ -649,8 +638,9 @@ export function Profile({
         report={report}
         close={() => {
           setAsk(undefined)
-          if (ask !== "block") close()
-          else setTimeout(load, 400)
+          // The answer of Telegram comes a moment later.
+          if (ask === "block" || ask === "uncontact") setTimeout(load, 400)
+          else close()
         }}
       />
     )
@@ -865,6 +855,32 @@ export function Profile({
                     <em>{card.common}</em>
                   </button>
                 )}
+              </div>
+            )}
+            {person && (
+              <div className="part">
+                {!card.bot && (
+                  <button
+                    className={"row" + (card.contact ? " danger" : "")}
+                    onClick={card.contact ? () => setAsk("uncontact") : contact}
+                  >
+                    <Icon name="user" size={24} />
+                    <span>
+                      {card.contact
+                        ? "Удалить из контактов"
+                        : "Добавить в контакты"}
+                    </span>
+                  </button>
+                )}
+                <button
+                  className={"row" + (card.blocked ? "" : " danger")}
+                  onClick={() => setAsk("block")}
+                >
+                  <Icon name="block" size={24} />
+                  <span>
+                    {card.blocked ? "Разблокировать" : "Заблокировать"}
+                  </span>
+                </button>
               </div>
             )}
             {card.members.length > 0 && (

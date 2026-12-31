@@ -195,6 +195,49 @@ module.exports = {
     ])
     assert.notEqual(removed, kept)
   },
+  async "paste: a row stays the same when its file is ready"(p) {
+    await setup(p)
+    await p.evaluate(() =>
+      paste([
+        ["a.pdf", "1"],
+        ["b.pdf", "2"],
+        ["c.pdf", "3"],
+      ]),
+    )
+    await p.waitForFunction(() => !!waitingFiles["a.pdf"])
+    await p.evaluate(
+      () => (window.rows = [...document.querySelectorAll(".attached-file")]),
+    )
+    for (const name of ["a.pdf", "b.pdf", "c.pdf"]) await release(p, name)
+    await ready(p, 3)
+    const same = () =>
+      p.evaluate(() =>
+        [...document.querySelectorAll(".attached-file:not(.withdrawn)")].map(
+          (el) => rows.indexOf(el),
+        ),
+      )
+    assert.deepEqual(await same(), [0, 1, 2])
+    if (process.env.MOVE) {
+      await p.waitForTimeout(500)
+      await p.evaluate(() => {
+        document.querySelector('[aria-label="Убрать b.pdf"]').click()
+        for (const a of document.getAnimations()) a.pause()
+      })
+      for (const at of [0, 40, 80, 120]) {
+        await p.evaluate((at) => {
+          for (const a of document.getAnimations()) a.currentTime = at
+        }, at)
+        await p.locator(".attached").screenshot({
+          path: process.env.SHOTS + "/row" + at + ".png",
+        })
+      }
+      await p.evaluate(() => {
+        for (const a of document.getAnimations()) a.play()
+      })
+    } else await p.getByLabel("Убрать b.pdf").click()
+    await p.locator(".withdrawn").waitFor({ state: "detached" })
+    assert.deepEqual(await same(), [0, 2])
+  },
   async "paste: one error prevents a partial send and allows retry"(p) {
     await setup(p)
     await p.evaluate(() =>

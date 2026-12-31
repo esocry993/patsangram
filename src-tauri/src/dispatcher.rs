@@ -52,6 +52,10 @@ struct Core {
     again: bool,
     // The account is being logged out by the user, not by Telegram.
     leaving: bool,
+    // The session was ended by Telegram: the user has done it on another device.
+    lost: bool,
+    // The user has asked for the entrance here, it is not an empty place left from before.
+    wanted: bool,
     // It was entered since this client was made.
     entered: bool,
     // The client has shown any step at all.
@@ -106,6 +110,8 @@ impl Core {
             closed: false,
             again: false,
             leaving: false,
+            lost: false,
+            wanted: false,
             entered: false,
             alive: false,
             twin: None,
@@ -196,6 +202,7 @@ impl Core {
             ));
         }
         self.model.event(event, send);
+        crate::messages::rooms::door(lib, self.slot, client, self.model.room());
         if let Some(id) = event["@extra"].as_u64() {
             if self.pending == Some(id) && event["@type"] == "error" {
                 self.pending = None;
@@ -246,6 +253,8 @@ impl Core {
     // The next step of the entrance or of the way out.
     fn turn(&mut self, state: &Value, lib: Telegram, others: &[i64]) {
         let next = auth::state(state["@type"].as_str().unwrap_or_default());
+        self.lost |=
+            state["@type"] == "authorizationStateLoggingOut" && self.ready() && !self.leaving;
         self.pending = None;
         if next != Step::Setup {
             self.entering = false;
@@ -416,11 +425,13 @@ impl Core {
                 break;
             };
             if self.ready() {
-                self.model.command(task, |q| lib.send(client, q))
+                self.model.command(task, |q| lib.send(client, q));
+                crate::messages::rooms::door(lib, self.slot, client, self.model.room());
             } else {
                 let _ = task.1.send(Err("closed"));
             }
         }
+        self.model.check_discussion();
         self.model.restore();
         // Nobody looks at the other accounts, only their number of unread messages is counted.
         let pause = Duration::from_millis(if active { 35 } else { 500 });
@@ -705,6 +716,7 @@ impl Desk {
         // An entrance that was begun and left is continued.
         let open = |c: &&Core| self.book.slots.contains(&c.slot) && c.view.step == Step::Phone;
         if let Some(slot) = self.cores.iter().find(open).map(|c| c.slot) {
+            self.core(slot).unwrap().wanted = true;
             self.activate(slot, lib);
             return Ok(slot);
         }
@@ -726,12 +738,14 @@ impl Desk {
         }
         furnish(&folder(&self.root, self.book.active), &dir);
         self.place(slot);
+        self.core(slot).unwrap().wanted = true;
         self.activate(slot, lib);
         Ok(slot)
     }
     // What has become of the accounts since the last time.
     fn settle(&mut self, lib: Telegram) {
         for slot in self.book.slots.clone() {
+            let several = self.book.slots.len() > 1;
             let Some(core) = self.core(slot) else {
                 continue;
             };
@@ -742,8 +756,18 @@ impl Desk {
                     .find(|c| c.slot != slot && c.ready() && !c.leaving && c.owner == Some(id));
                 self.back = first.map(|c| c.slot).or(self.back);
                 self.leave(slot, lib);
-            } else if core.leaving && !core.closed && self.book.slots.len() > 1 {
+            } else if several && (core.leaving && !core.closed || core.lost) {
+                // The copies of deleted messages lie apart by the user and stay, see archive.rs.
                 self.leave(slot, lib);
+            } else if core.view.step == Step::Phone && !core.wanted && !core.again {
+                // Nobody has begun to enter here, and somebody is entered already.
+                if self
+                    .cores
+                    .iter()
+                    .any(|c| c.slot != slot && c.ready() && !c.leaving)
+                {
+                    let _ = self.drop(slot, lib);
+                }
             }
         }
         let closed: Vec<u32> = self
@@ -776,6 +800,7 @@ impl Desk {
                 }
             }
             core.leaving = false;
+            core.lost = false;
             core.entered = false;
             // The pictures and files of the user who was here.
             if slot > 0 {
@@ -812,6 +837,9 @@ impl Desk {
                 }
             }
             if let Some(event) = lib.next() {
+                if crate::messages::rooms::heard(&event) {
+                    continue;
+                }
                 let who = event["@client_id"].as_i64().unwrap_or_default();
                 let at = self.cores.iter().position(|c| i64::from(c.client) == who);
                 match at {
@@ -881,7 +909,11 @@ impl Desk {
                 .map(|u| u.name.as_str()),
         };
         if kind == "updateNotificationGroup" {
-            let open = if active { core.model.active() } else { 0 };
+            let open = if active {
+                core.model.visible_chat(event)
+            } else {
+                0
+            };
             listener.event(from, event, &core.model.dialogs, open)
         } else if !active {
             // The window for a call belongs to the account that is shown.
@@ -958,6 +990,76 @@ mod tests {
         wait("the link", || view().step == Step::Qr);
         assert!(view().details.link.starts_with("tg://login?token="));
         hub.close();
+    }
+    // Three accounts, none of them real: what Telegram says about them is said by the test.
+    #[test]
+    fn a_session_ended_elsewhere_leaves_the_list() {
+        let _turn = crate::telegram::TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let mut book = Book::default();
+        book.add();
+        book.add();
+        book.save(&root).unwrap();
+        for slot in 0..3 {
+            let mut session = Session::new().unwrap();
+            session.api_id = 1;
+            session.api_hash = "0".repeat(32);
+            session.save(&folder(&root, slot)).unwrap();
+        }
+        let (tell, roster) = watch::channel(Roster::default());
+        let mut desk = Desk::new(root.clone(), Default::default(), tell, None);
+        let lib = Telegram::open().unwrap();
+        let list = |desk: &Desk| {
+            desk.report();
+            let r = roster.borrow();
+            (r.active, r.list.iter().map(|a| a.slot).collect::<Vec<_>>())
+        };
+        let say = |desk: &mut Desk, at: usize, state: &str| {
+            let state =
+                json!({"@type":"updateAuthorizationState","authorization_state":{"@type":state}});
+            desk.event(at, &state, lib);
+            desk.settle(lib)
+        };
+        for core in &mut desk.cores {
+            core.opened = Some(Instant::now());
+        }
+        // An empty place goes only when somebody is entered.
+        say(&mut desk, 2, "authorizationStateWaitPhoneNumber");
+        assert_eq!(list(&desk), (0, vec![0, 1, 2]));
+        for at in [0, 1] {
+            desk.cores[at].view.step = Step::Ready;
+            desk.cores[at].entered = true;
+            desk.cores[at].alive = true;
+        }
+        desk.settle(lib);
+        assert_eq!(list(&desk), (0, vec![0, 1]));
+        // The one that is shown was ended on another device: the next one is shown.
+        say(&mut desk, 0, "authorizationStateLoggingOut");
+        assert_eq!(list(&desk), (1, vec![1]));
+        say(&mut desk, 0, "authorizationStateClosed");
+        assert!(desk.book.leaving.is_empty() || desk.book.leaving == [2]);
+        assert!(root.join("session.dpapi").is_file());
+        // The last one stays with the entrance, and it is said why.
+        let at = desk.cores.iter().position(|c| c.slot == 1).unwrap();
+        say(&mut desk, at, "authorizationStateLoggingOut");
+        assert_eq!(list(&desk), (1, vec![1]));
+        say(&mut desk, at, "authorizationStateClosed");
+        assert_eq!(list(&desk), (1, vec![1]));
+        assert_eq!(desk.core(1).unwrap().note, Some("ended"));
+        // An entrance that the user has asked for waits for him.
+        desk.core(1).unwrap().view.step = Step::Ready;
+        let slot = desk.add(lib).unwrap();
+        desk.core(slot).unwrap().view.step = Step::Phone;
+        desk.settle(lib);
+        assert_eq!(list(&desk), (slot, vec![1, slot]));
+        for core in desk.cores.iter().filter(|c| c.client != 0) {
+            lib.send(core.client, json!({"@type":"close"}))
+        }
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end && lib.next().is_some() {}
     }
     // The real library without a network account: sessions are opened, left and kept apart.
     // The numbers of the program are made up, so nothing gets further than the first screen.

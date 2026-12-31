@@ -20,7 +20,14 @@ function place({ x, y }: Point) {
   // For what grows wider later, see the reactions.
   const up = y > window.innerHeight / 2
   const room = up ? y - 8 - bar : window.innerHeight - y - 8
-  const edge = { "--left": left + "px", "--room": room + "px" }
+  // It comes out of the button that was pressed, or of the pointer, and goes back there.
+  const button = opener?.isConnected && opener.getBoundingClientRect()
+  const from = (button ? button.left + button.width / 2 : x) - left
+  const edge = {
+    "--left": left + "px",
+    "--room": room + "px",
+    "--from-x": Math.max(0, Math.min(from, 250)) + "px",
+  }
   return up
     ? {
         ...edge,

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Channel, invoke } from "@tauri-apps/api/core"
-import { version } from "../package.json"
 import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { chapters, notes, type Line } from "./notes"
 import { Sheet } from "./Picker"
+import { called, version } from "./version"
 import { size } from "./when"
 
 type Release = { version: string; notes: string; size: number }
@@ -125,18 +125,34 @@ export function Fresh() {
   )
 }
 
-// What has changed in every version, also from the settings.
-export function Changes({ close }: { close: () => void }) {
-  const [list, setList] = useState<{ version: string; lines: Line[] }[]>([])
-  useEffect(() => void log().then(setList).catch(close), [])
+// What has changed: in this version, or in all that were before it, with their days.
+export function Changes({ all, close }: { all?: boolean; close: () => void }) {
+  const [list, setList] = useState<ReturnType<typeof chapters>>([])
+  useEffect(
+    () =>
+      void log()
+        .then((l) =>
+          setList(l.filter((c) => (c.version === version) !== !!all)),
+        )
+        .catch(close),
+    [],
+  )
   return (
-    <Sheet title="Что нового" kind="light news" close={close} busy={false}>
+    <Sheet
+      title={all ? "История изменений" : "Что нового"}
+      kind="light news"
+      close={close}
+      busy={false}
+    >
       <div className="news-list all">
         {list.map((c) => (
-          <Lines
-            key={c.version}
-            lines={[{ kind: "head", text: c.version }, ...c.lines]}
-          />
+          // A small update is told a step lower than the large one it belongs to.
+          <section key={c.version} data-small={c.small || undefined}>
+            <h3>
+              {c.version} <small>{c.date}</small>
+            </h3>
+            <Lines lines={c.lines} />
+          </section>
         ))}
       </div>
     </Sheet>
@@ -145,13 +161,66 @@ export function Changes({ close }: { close: () => void }) {
 const Lines = ({ lines }: { lines: Line[] }): ReactNode =>
   lines.map((l, i) =>
     l.kind === "head" ? (
-      <h3 key={i}>{l.text}</h3>
+      <h4 key={i}>{l.text}</h4>
     ) : (
       <p key={i} className={l.kind}>
         {l.text}
       </p>
     ),
   )
+
+// A look for a new version by hand. The answer stands in the row itself.
+export function Check() {
+  const [said, setSaid] = useState("")
+  const [release, setRelease] = useState<Release>()
+  const [open, setOpen] = useState(false)
+  const [error, setError] = useState("")
+  const ask = () => {
+    if (release) return setOpen(true)
+    setSaid("Проверяем…")
+    invoke<Release | null>("release", { again: true })
+      .then((found) => {
+        setRelease(found ?? undefined)
+        setSaid(
+          found
+            ? "Доступна " + called(found.version)
+            : "Установлена последняя версия",
+        )
+        setOpen(!!found)
+      })
+      .catch((e) =>
+        setSaid(
+          e === "own"
+            ? "Эта сборка обновляется из своей папки"
+            : "Не удалось проверить. Попробуйте ещё раз.",
+        ),
+      )
+  }
+  return (
+    <>
+      <button className="row" disabled={said === "Проверяем…"} onClick={ask}>
+        <Icon name="save" size={24} />
+        <span>Проверить обновления</span>
+        <em role="status">{said}</em>
+      </button>
+      {error && <p role="alert">{error}</p>}
+      {open && release && (
+        <News
+          release={release}
+          install={() =>
+            invoke("update").catch(() => {
+              setOpen(false)
+              setError(TRY)
+            })
+          }
+          close={() => setOpen(false)}
+        />
+      )}
+    </>
+  )
+}
+const TRY =
+  "Не удалось обновиться. Выйдите через значок у часов и откройте программу снова."
 
 // A small button below the chats. It appears when a new version is on GitHub, or when one
 // that has been built here waits in its folder.
@@ -191,9 +260,7 @@ export function Update({ report }: { report: (text: string) => void }) {
     setBusy(true)
     invoke("update").catch(() => {
       setBusy(false)
-      report(
-        "Не удалось обновиться. Выйдите через значок у часов и откройте программу снова.",
-      )
+      report(TRY)
     })
   }
   if (!ready && !release) return null
@@ -257,7 +324,7 @@ function News({
     >
       <div className="news-head">
         <img src="/mark.svg" alt="" />
-        <b>{release.version}</b>
+        <b>{called(release.version)}</b>
         <small>{size(release.size)}</small>
       </div>
       <div className="news-list">

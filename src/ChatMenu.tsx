@@ -10,7 +10,7 @@ import {
 import { Menu, type Item } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 
-export type Ask = "clear" | "delete" | "leave" | "block"
+export type Ask = "clear" | "delete" | "leave" | "block" | "uncontact"
 const hour = 3600
 const pauses: [string, number][] = [
   ["На час", hour],
@@ -193,12 +193,14 @@ export function Confirm({
   close: () => void
 }) {
   const [both, setBoth] = useState(false)
-  const both_ = chat.kind === "user" && !chat.saved && ask !== "block"
+  const both_ =
+    chat.kind === "user" && !chat.saved && (ask === "clear" || ask === "delete")
   const text = {
     clear: "Очистить историю",
     delete: "Удалить чат",
     leave: chat.kind === "group" ? "Выйти из группы" : "Отписаться",
     block: chat.blocked ? "Разблокировать" : "Заблокировать",
+    uncontact: "Удалить из контактов",
   }[ask]
   return (
     <Sheet title={text + "?"} busy={false} close={close} kind="light">
@@ -207,11 +209,13 @@ export function Confirm({
           ? chat.blocked
             ? `${chat.title} снова сможет писать и звонить.`
             : `${chat.title} не сможет писать и звонить вам.`
-          : ask === "leave"
-            ? chat.title
-            : everywhere
-              ? `Все сообщения в «${chat.title}» пропадут у всех, вернуть их нельзя.`
-              : `Сообщения с «${chat.title}» пропадут, вместе с сохранёнными на этом компьютере.`}
+          : ask === "uncontact"
+            ? `Имя, которое вы дали, пропадёт. Переписка с «${chat.title}» останется.`
+            : ask === "leave"
+              ? chat.title
+              : everywhere
+                ? `Все сообщения в «${chat.title}» пропадут у всех, вернуть их нельзя.`
+                : `Сообщения с «${chat.title}» пропадут, вместе с сохранёнными на этом компьютере.`}
       </p>
       {both_ && (
         <label className="check">
@@ -232,14 +236,16 @@ export function Confirm({
             command(
               ask === "block"
                 ? { kind: "block", user: chat.peer, on: !chat.blocked }
-                : {
-                    kind: "dialog",
-                    chat: chat.id,
-                    action:
-                      ask === "leave"
-                        ? { kind: "leave" }
-                        : { kind: ask, revoke: both || everywhere },
-                  },
+                : ask === "uncontact"
+                  ? { kind: "uncontact", user: chat.peer }
+                  : {
+                      kind: "dialog",
+                      chat: chat.id,
+                      action:
+                        ask === "leave"
+                          ? { kind: "leave" }
+                          : { kind: ask, revoke: both || everywhere },
+                    },
             ).catch((e) => report(explain(e)))
           }}
         >

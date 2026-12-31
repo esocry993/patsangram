@@ -16,6 +16,8 @@ import { change, settings, useSettings } from "./settings"
 import { length, size } from "./when"
 import { outline } from "./wave"
 
+// Voices and the music each have a speed and a level of their own.
+export type Kind = "voice" | "music"
 // One sound that can be played, wherever it is shown.
 export type Sound = {
   // The same for one message everywhere: in its chat, in the shared files and in the bar.
@@ -26,7 +28,9 @@ export type Sound = {
   duration: number
   ready: boolean
   // Without it the sound is only listened to on the spot, nothing is told about it above.
-  kind?: "voice" | "music"
+  kind?: Kind
+  // A round video: a voice with a picture, see RoundVideo.tsx.
+  round?: boolean
   title: string
   // The artist, or when it was said.
   note: string
@@ -50,6 +54,8 @@ type Playing = {
   duration: number
   rate: number
   failed: boolean
+  // Of a round video: its message is on the screen. Otherwise it floats, see Afloat.
+  seen: boolean
 }
 const idle: Playing = {
   id: "",
@@ -61,6 +67,7 @@ const idle: Playing = {
   duration: 0,
   rate: 1,
   failed: false,
+  seen: true,
 }
 let track = idle
 // Voices are often heard faster, music is not: each has a speed of its own.
@@ -69,10 +76,41 @@ const rates = { voice: 1, music: 1 }
 const here = new Set<string>()
 export const isHere = (s: Sound) => s.ready || here.has(s.key)
 const listeners = new Set<() => void>()
-let audio: HTMLAudioElement | undefined
+let audio: HTMLMediaElement | undefined
 // A voice keeps playing under the preview. Even if the sound ends, the
 // player and the captured pointer stay alive until release or cancellation.
-let preview: { line: HTMLDivElement; pointer: number } | undefined
+// A round video stops for that time and shows the frames it is led over.
+let preview:
+  | {
+      line: HTMLDivElement
+      pointer: number
+      film?: { from: number; went: boolean }
+    }
+  | undefined
+// Where the video is led while it is still on its way to the frame before.
+let aimed: number | undefined
+function aim(to: number) {
+  if (!audio) return
+  if (audio.seeking) aimed = to
+  else {
+    aimed = undefined
+    audio.currentTime = to
+  }
+}
+// The picture of a round video. A message takes it into its circle and gives it back when
+// it goes away: a video that is nowhere on the page is stopped by the browser.
+export const film = () =>
+  audio instanceof HTMLVideoElement ? audio : undefined
+let wings: HTMLElement | undefined
+export function park(video: HTMLVideoElement) {
+  if (video !== audio) return video.remove()
+  if (!wings) {
+    wings = document.createElement("div")
+    wings.hidden = true
+    document.body.append(wings)
+  }
+  wings.append(video)
+}
 let turn = 0
 let fetching = false
 function set(patch: Partial<Playing>) {
@@ -84,10 +122,12 @@ function release() {
   if (!audio) return
   fetching = false
   audio.ontimeupdate = audio.ondurationchange = audio.onplaying = null
-  audio.onpause = audio.onerror = audio.onended = null
+  audio.onpause = audio.onerror = audio.onended = audio.onseeked = null
+  aimed = undefined
   audio.pause()
   audio.removeAttribute("src")
   audio.load()
+  audio.remove()
   audio = undefined
 }
 function failed() {
@@ -95,15 +135,25 @@ function failed() {
   if (track.sound) here.delete(track.sound.key)
   set({ playing: false, failed: true })
 }
-function play(a: HTMLAudioElement) {
+function play(a: HTMLMediaElement) {
   void a.play().catch((e) => {
     if (a === audio && e?.name !== "AbortError") failed()
   })
 }
-function element() {
+function element(round?: boolean) {
   // Events already queued for the old source must never reach the next track.
   release()
-  audio = new Audio()
+  if (round) {
+    const video = document.createElement("video")
+    video.playsInline = true
+    // Until its first frame the circle shows what was there before.
+    video.onloadeddata = () => (video.dataset.seen = "")
+    audio = video
+    park(video)
+  } else audio = new Audio()
+  audio.onseeked = () => {
+    if (aimed !== undefined) aim(aimed)
+  }
   audio.ontimeupdate = () => {
     if (!preview) set({ time: audio!.currentTime })
   }
@@ -123,6 +173,11 @@ function element() {
   }
   return audio
 }
+export function see(id: string, seen: boolean) {
+  if (track.id === id && track.seen !== seen) set({ seen })
+}
+// While the time goes by itself it is drawn evenly, under the hand it stands where it is led.
+export const smooth = (now: Playing) => (now.playing && !preview) || undefined
 // How many of the neighbours stay at hand in another chat.
 const AROUND = 40
 export function toggle(sound: Sound, queue: Sound[] = [sound]) {
@@ -136,7 +191,7 @@ export function toggle(sound: Sound, queue: Sound[] = [sound]) {
   void start(sound, queue)
 }
 async function start(sound: Sound, queue: Sound[]) {
-  const a = element()
+  const a = element(sound.round)
   const mine = ++turn
   const kind = sound.kind ?? "voice"
   set({
@@ -172,7 +227,7 @@ async function start(sound: Sound, queue: Sound[]) {
     }
   if (mine !== turn) return
   a.src = sound.src ?? convertFileSrc(sound.key, "rgmedia")
-  a.volume = kind === "music" ? settings().music : 1
+  a.volume = settings()[kind]
   a.playbackRate = rates[kind]
   set({ busy: false })
   play(a)
@@ -211,9 +266,9 @@ export function speed() {
   if (audio) audio.playbackRate = rate
   set({ rate })
 }
-export function loud(music: number) {
-  change({ music })
-  if (audio && track.sound?.kind === "music") audio.volume = music
+export function loud(kind: Kind, level: number) {
+  change({ [kind]: level })
+  if (audio && (track.sound?.kind ?? "voice") === kind) audio.volume = level
 }
 const listen = (f: () => void) => {
   listeners.add(f)
@@ -224,9 +279,18 @@ export const useTrack = (id: string) =>
   useSyncExternalStore(listen, () => (track.id === id ? track : idle))
 export const usePlayer = () => useSyncExternalStore(listen, () => track)
 function finishPreview(share?: number) {
+  const led = preview?.film
   preview = undefined
   if (!audio) return
-  if (share === undefined) {
+  if (led) {
+    aimed = undefined
+    if (share === 1 && led.went) return stop()
+    if (share === undefined) {
+      audio.currentTime = led.from
+      set({ time: led.from })
+    } else seek(share)
+    if (led.went) play(audio)
+  } else if (share === undefined) {
     if (audio.ended) return stop()
     set({ time: audio.currentTime })
   } else if (share === 1) stop()
@@ -235,16 +299,21 @@ function finishPreview(share?: number) {
     if (audio.paused) play(audio)
   }
 }
+const along = (e: PointerEvent, box: DOMRect) =>
+  (e.clientX - box.left) / box.width
 // Moves through the sound that is playing now.
 export function Seek({
   id,
   duration,
   className,
+  measure = along,
   children,
 }: {
   id: string
   duration: number
   className: string
+  // What share of the sound is under the pointer.
+  measure?: (e: PointerEvent, box: DOMRect) => number
   children: ReactNode
 }) {
   const now = useTrack(id)
@@ -252,6 +321,7 @@ export function Seek({
   const line = useRef<HTMLDivElement>(null)
   const whole = (mine && now.duration) || duration
   const voice = now.sound?.kind === "voice"
+  const round = now.sound?.round
   const dragged = useRef(false)
   useEffect(() => {
     if (!voice) return
@@ -267,14 +337,17 @@ export function Seek({
   }, [id, voice])
   function share(e: PointerEvent) {
     const box = line.current!.getBoundingClientRect()
-    return Math.min(1, Math.max(0, (e.clientX - box.left) / box.width))
+    return Math.min(1, Math.max(0, measure(e, box)))
   }
   function held(e: PointerEvent) {
     return preview?.line === e.currentTarget && preview.pointer === e.pointerId
   }
   function scrub(e: PointerEvent) {
-    if (held(e)) set({ time: share(e) * whole })
-    else if (mine && !preview && !dragged.current) seek(share(e))
+    if (held(e)) {
+      const time = share(e) * whole
+      set({ time })
+      if (round) aim(time)
+    } else if (mine && !preview && !dragged.current) seek(share(e))
   }
   return (
     <div
@@ -291,7 +364,16 @@ export function Seek({
         if (voice && !now.playing && className === "wave") return
         e.preventDefault()
         e.currentTarget.setPointerCapture(e.pointerId)
-        if (voice && now.playing) {
+        if (round) {
+          const went = !audio!.paused
+          preview = {
+            line: e.currentTarget,
+            pointer: e.pointerId,
+            film: { from: audio!.currentTime, went },
+          }
+          dragged.current = true
+          audio!.pause()
+        } else if (voice && now.playing) {
           preview = { line: e.currentTarget, pointer: e.pointerId }
           dragged.current = true
         }
@@ -348,7 +430,7 @@ export function Wave({
   return (
     <Seek id={id} duration={duration} className="wave">
       <i
-        data-live={(now.playing && !preview) || undefined}
+        data-live={smooth(now)}
         style={{
           width,
           height: high,
@@ -358,6 +440,38 @@ export function Wave({
       />
     </Seek>
   )
+}
+
+// Plays what stands in a message. When its file is not here yet, continues after the chat's
+// download unless another track took over.
+export function useListen({
+  sound,
+  start,
+  played,
+  failed,
+}: Pick<Playable, "sound" | "start" | "played"> & { failed: boolean }) {
+  const mine = useTrack(sound.id).id === sound.id
+  const pending = useRef<number | undefined>(undefined)
+  const wait = () => void (pending.current = turn)
+  const forget = () => void (pending.current = undefined)
+  const listen = () => {
+    if (start && !mine) {
+      wait()
+      start()
+      return
+    }
+    if (!mine) played?.()
+    toggle(sound)
+  }
+  useEffect(() => {
+    if (pending.current === undefined) return
+    if (failed || mine || pending.current !== turn) forget()
+    else if (sound.ready) {
+      forget()
+      listen()
+    }
+  }, [sound.ready, failed, mine])
+  return { listen, wait, forget }
 }
 
 type Playable = {
@@ -386,25 +500,7 @@ export function Voice({
   const busy = loading ?? (mine && now.busy ? 30 : undefined)
   const whole = (mine && now.duration) || duration
   const count = Math.round(Math.min(52, Math.max(38, 35 + duration * 0.5)))
-  const pending = useRef<number | undefined>(undefined)
-  // Continue after the chat's download unless another track took over.
-  const listen = () => {
-    if (start && !mine) {
-      pending.current = turn
-      start()
-      return
-    }
-    if (!mine) played?.()
-    toggle(sound)
-  }
-  useEffect(() => {
-    if (pending.current === undefined) return
-    if (failed || mine || pending.current !== turn) pending.current = undefined
-    else if (sound.ready) {
-      pending.current = undefined
-      listen()
-    }
-  }, [sound.ready, failed, mine])
+  const { listen, wait, forget } = useListen({ sound, start, played, failed })
   return (
     <div
       className="voice"
@@ -412,7 +508,7 @@ export function Voice({
       onDoubleClick={(e) => e.stopPropagation()}
       onClick={(e) => {
         if ((e.target as Element).closest("button") || now.playing) return
-        if (loading !== undefined) pending.current = turn
+        if (loading !== undefined) wait()
         else if (!now.busy) listen()
       }}
     >
@@ -426,7 +522,7 @@ export function Voice({
               : "Слушать"
         }
         onClick={() => {
-          pending.current = undefined
+          forget()
           if (mine && now.busy) return stop()
           if (busy !== undefined) return cancel?.()
           listen()
@@ -603,51 +699,59 @@ export function Track({
   )
 }
 
-// How much has come. The cross inside stops it.
-// The level of the music stands over its button, or under it when there is no room above.
-export function Loud({ size, below }: { size: number; below?: boolean }) {
-  const { music } = useSettings()
+// The level stands over its button, or under it when there is no room above.
+export function Loud({
+  kind = "music",
+  size,
+  below,
+}: {
+  kind?: Kind
+  size: number
+  below?: boolean
+}) {
+  const level = useSettings()[kind]
   // What the sound comes back to when it is turned on again.
   const before = useRef(1)
-  if (music > 0) before.current = music
+  if (level > 0) before.current = level
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // React listens to the wheel passively, and the list under it would scroll.
     const wheel = (e: WheelEvent) => {
       e.preventDefault()
-      const to = settings().music + (e.deltaY < 0 ? 0.05 : -0.05)
-      loud(Math.round(Math.min(1, Math.max(0, to)) * 100) / 100)
+      const to = settings()[kind] + (e.deltaY < 0 ? 0.05 : -0.05)
+      loud(kind, Math.round(Math.min(1, Math.max(0, to)) * 100) / 100)
     }
     const box = ref.current!
     box.addEventListener("wheel", wheel, { passive: false })
     return () => box.removeEventListener("wheel", wheel)
-  }, [])
+  }, [kind])
   return (
     <div className="deck-loud" data-below={below || undefined} ref={ref}>
       <button
         className="flat"
-        aria-label={music ? "Выключить звук" : "Включить звук"}
-        onClick={() => loud(music ? 0 : before.current)}
+        aria-label={level ? "Выключить звук" : "Включить звук"}
+        onClick={() => loud(kind, level ? 0 : before.current)}
       >
-        <Icon name={music ? "volume" : "mute"} size={size} />
+        <Icon name={level ? "volume" : "mute"} size={size} />
       </button>
       <div className="deck-level">
         <input
           type="range"
           aria-label="Громкость"
           aria-orientation="vertical"
-          aria-valuetext={Math.round(music * 100) + "%"}
+          aria-valuetext={Math.round(level * 100) + "%"}
           min={0}
           max={1}
           step={0.01}
-          value={music}
-          style={{ "--at": music * 100 + "%" } as React.CSSProperties}
-          onChange={(e) => loud(Number(e.target.value))}
+          value={level}
+          style={{ "--at": level * 100 + "%" } as React.CSSProperties}
+          onChange={(e) => loud(kind, Number(e.target.value))}
         />
       </div>
     </div>
   )
 }
+// How much has come. The cross inside stops it.
 export function Ring({ value, size = 30 }: { value: number; size?: number }) {
   const around = 2 * Math.PI * 10
   return (

@@ -18,6 +18,7 @@ import { showGallery } from "./gallery"
 import { Icon } from "./icons"
 import { inspect } from "./native"
 import { Ring, Track, Voice, type Sound } from "./player"
+import { Round } from "./RoundVideo"
 import { length, moment, size } from "./when"
 
 export interface Attachment {
@@ -72,6 +73,8 @@ export const view = (chat: number, m: Message, file: Attachment) =>
     chat,
   )
 
+const spoken = (a: Attachment) =>
+  a.kind === "round" ? "Видеосообщение" : "Голосовое сообщение"
 // A voice or a track for the player. The message tells who speaks and when.
 export function soundOf(
   a: Attachment,
@@ -86,13 +89,14 @@ export function soundOf(
     duration: a.duration,
     ready: a.ready,
     kind: music ? "music" : "voice",
+    round: a.kind === "round" || undefined,
     title: music
       ? a.song?.title || a.name.replace(/\.\w+$/, "")
       : m
         ? m.out
           ? "Вы"
           : m.sender
-        : "Голосовое сообщение",
+        : spoken(a),
     note: music ? (a.song?.artist ?? "") : m?.date ? moment(m.date) : "",
     chat: chat || undefined,
     message: m?.id,
@@ -244,8 +248,6 @@ export function Media({
       }
     : file
   const [broken, setBroken] = useState(false)
-  const [sound, setSound] = useState(false)
-  const clip = useRef<HTMLVideoElement>(null)
   const src = source(a.key)
   const sticker = isSticker(a)
   const bring = async () => {
@@ -300,10 +302,16 @@ export function Media({
         : undefined) ?? {
         id,
         out: false,
-        sender: "Голосовое сообщение",
+        sender: spoken(a),
         date: 0,
       },
     )
+  const played = () => {
+    if (!aside)
+      void command({ kind: "act", chat, id, action: { kind: "listen" } }).catch(
+        () => {},
+      )
+  }
   // A single emoji stays readable while its animation loads or cannot be played.
   if (fallback && (!a.ready || broken)) return <>{fallback}</>
   if (a.lost)
@@ -341,15 +349,7 @@ export function Media({
         busy={busy}
         start={a.ready ? undefined : load}
         stop={stop}
-        played={() => {
-          if (!aside)
-            void command({
-              kind: "act",
-              chat,
-              id,
-              action: { kind: "listen" },
-            }).catch(() => {})
-        }}
+        played={played}
       />
     )
   if (a.kind === "file")
@@ -418,35 +418,18 @@ export function Media({
   }
   if (a.kind === "round")
     return (
-      <button
-        className="round-video"
-        style={{ backgroundImage: preview(a) }}
-        aria-label={
-          busy !== undefined
-            ? "Отменить загрузку"
-            : sound
-              ? "Выключить звук"
-              : "Смотреть со звуком"
-        }
-        onClick={() => {
-          if (busy !== undefined) return stop()
-          if (!a.ready) return load()
-          if (!sound && clip.current) clip.current.currentTime = 0
-          setSound(!sound)
-        }}
-      >
-        {a.ready ? (
-          <Clip box={clip} src={src} autoPlay loop muted={!sound} />
-        ) : (
-          <Badge busy={busy} />
-        )}
-        {!sound && (
-          <span className="length">
-            <Icon name="mute" size={13} /> {length(a.duration)}
-          </span>
-        )}
-        {overlay}
-      </button>
+      <Round
+        sound={sounding()}
+        src={src}
+        poster={preview(a)}
+        heard={a.heard !== false}
+        failed={a.failed}
+        busy={busy}
+        start={a.ready ? undefined : load}
+        stop={stop}
+        played={played}
+        overlay={overlay}
+      />
     )
   // A photo, a video or a GIF: the same frame, opened in its own window.
   const box = fit(a.width || 320, a.height || 240)

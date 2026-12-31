@@ -36,6 +36,10 @@ const bound = (() => {
 exports.fixtures = fixtures
 exports.mini = mini
 exports.start = async (messages, options = {}, hash = "", saved = {}) => {
+  // As the program does, see main.rs.
+  // UI_ARGS=--disable-gpu: a game takes the graphics card, and frames come half a second late.
+  const asked = process.env.UI_ARGS?.split(" ") ?? []
+  saved = { ...saved, args: [...(saved.args ?? []), "--disable-accelerated-video-encode", ...asked] }
   const browser = await chromium.launch(
     process.env.CHROME
       ? {
@@ -57,7 +61,7 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
   }
 }
 async function prepare(browser, messages, options, hash, saved) {
-  saved = { version: require("../../package.json").version, ...saved }
+  saved = { version: require("../../scripts/version.mjs").called(require("../../package.json").version), ...saved }
   const page = await browser.newPage({
     viewport: { width: 1080, height: 740 },
     locale: "ru-RU",
@@ -75,6 +79,11 @@ async function prepare(browser, messages, options, hash, saved) {
   })
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
   await page.exposeFunction("mediaError", (src) => errors.push("media " + src))
+  // INIT=file.js NOTES=out.txt: a script of a check looks on, see abrupt.js.
+  if (process.env.INIT) {
+    await page.exposeFunction("note", (s) => fs.appendFileSync(process.env.NOTES, s + "\n"))
+    await page.addInitScript({ path: process.env.INIT })
+  }
   await page.route("**/*", (r) => {
     const url = new URL(r.request().url())
     if (url.hostname === "rgmedia.localhost") {
@@ -102,6 +111,13 @@ async function prepare(browser, messages, options, hash, saved) {
       },
     })
   })
+  await exports.installFixtures(page, messages, saved)
+  await page.goto("http://localhost/" + hash, { timeout: 12000 })
+  return { browser, page, errors }
+}
+exports.installFixtures = async (page, messages, saved) => {
+  // MOVE=1: the same scenarios as users see them, with movement.
+  if (process.env.MOVE) saved = { ...saved, settings: { animations: true, ...saved.settings } }
   await page.addInitScript(
     ({ messages, fixtures, avatars, saved, bound }) => {
       // The bang of the start would shake everything that is measured.
@@ -133,7 +149,7 @@ async function prepare(browser, messages, options, hash, saved) {
       window.calls = []
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
-      const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, current: dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: false, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
+      const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, discussion: state.discussion, current: state.discussion?.dialog ?? dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(state.discussion?.messages ?? chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: !!window.behind?.length, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, room: state.room ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
       // Several accounts, see accounts.rs. Everything above is of the first one, the others
       // have one chat each.
       const roster = { revision: 1, active: 0, list: [{ slot: 0, id: 7, name: "Тест", photo: 0, step: "ready", unread: 0 }, ...(saved.accounts ?? [])], waiting: [] }
@@ -238,7 +254,7 @@ async function prepare(browser, messages, options, hash, saved) {
       }
       window.replies = [{ id: 1, name: "hello", text: "Привет! Скоро отвечу", count: 1 }, { id: 3, name: "price", text: "Цены на сайте", count: 1 }]
       window.callbacks = {}
-      window.__TAURI_INTERNALS__ = {
+      const ipc = {
         transformCallback: (f) => {
           const id = Object.keys(window.callbacks).length + 1
           window.callbacks[id] = f
@@ -355,12 +371,15 @@ async function prepare(browser, messages, options, hash, saved) {
             if (r.kind === "toggle") base.enabled = r.enabled
             if (r.kind === "media") base.limit = r.limit
             const row = (seq, text, more) => ({ chat: 1, id: 5, seq, sent: now - 900, received: now - 900, deleted: null, captured: now - 60 * seq, count: 2, content: { title: "Тест", sender: "Тест", text }, ...more })
+            if (r.kind === "history" && window.versions) {
+              return { ...base, rows: window.versions.filter((x) => !r.before || x.seq < r.before).slice(0, 30).map((x) => row(x.seq, x.text, { captured: now - 300 + x.seq, deleted: x.deleted })) }
+            }
             if (r.kind === "history") return { ...base, rows: [row(1, "Встретимся в восемь"), row(9, "Встретимся в семь")] }
             if (r.kind === "forget") (window.forgotten ??= []).push(r.id)
             if (r.kind === "list") {
-              const all = [row(1, "Это я удалил", { deleted: now - 40, count: 1 }), row(2, "Встретимся в восемь", { id: 6 }), row(3, "Просто сообщение", { id: 7, count: 1 })]
-              const fits = { deleted: (x) => x.deleted, edited: (x) => !x.deleted && x.count > 1, all: () => true }[r.view]
-              return { ...base, rows: all.filter((x) => fits(x) && !window.forgotten?.includes(x.id)) }
+              const all = window.records?.map((x) => row(x.seq, "", { deleted: now - 40, ...x })) ?? [row(1, "Это я удалил", { deleted: now - 40, count: 1 }), row(2, "Встретимся в восемь", { id: 6 }), row(3, "Просто сообщение", { id: 7, count: 1 })]
+              const fits = { deleted: (x) => x.deleted, edited: (x) => x.count > 1, all: () => true }[r.view]
+              return { ...base, rows: all.filter((x) => fits(x) && !window.forgotten?.includes(x.id)).map((x) => r.view === "edited" && x.deleted ? { ...x, content: { ...x.content, text: window.versions[1].text } } : x) }
             }
             return { ...base }
           }
@@ -368,12 +387,13 @@ async function prepare(browser, messages, options, hash, saved) {
           if (cmd === "pay_page") return new Promise((f) => (window.leave = f))
           if (cmd === "export_start") return window.nowhere ? null : { token: "t1", path: "D:\\Чаты\\" + o.name }
           if (cmd === "export_file") return o.id + " файл.jpg"
+          if (cmd === "room_piece") return window.pieced(o, options.headers.from)
           if (cmd === "inspect") {
             const r = o.request
             if (r.kind === "get") return structuredClone(window.got[r.name + (r.args.setting?.["@type"] ?? "")] ?? window.got[r.name]) ?? Promise.reject("failed")
             // Questions with one prepared answer, or a function of the question.
-            if (window.told?.[r.kind] !== undefined) return structuredClone(typeof window.told[r.kind] === "function" ? window.told[r.kind](r) : window.told[r.kind])
-            if (r.kind === "names") return r.ids.map((id) => ({ id, title: { 31: "Аня", 32: "Пётр" }[id] ?? "Кто-то", username: id === 31 ? "anya" : "", avatar: id === 31 ? 501 : 0 }))
+            if (window.told?.[r.kind] !== undefined) return structuredClone(await (typeof window.told[r.kind] === "function" ? window.told[r.kind](r) : window.told[r.kind]))
+            if (r.kind === "names") return r.ids.map((id) => window.authors?.[id] ?? ({ id, title: { 31: "Аня", 32: "Пётр" }[id] ?? "Кто-то", username: id === 31 ? "anya" : "", avatar: id === 31 ? 501 : 0 }))
             if (r.kind === "replies") return window.replies
             if (r.kind === "tools" && window.pendingTools) await window.pendingTools
             if (r.kind === "tools") return { info: false, story: false, stories: false, owner: false, boost: false, poll: false, export: true, protected: false, sign: false, clear: true, revoke: false, group: null, discussion: 0, direct: 0, reactions: { all: true, emoji: [], custom: [], limit: 11, known: ["👍", "👎", "❤️", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🤬", "😢", "🎉", "🤩", "🤮", "💩", "🙏", "👌", "🕊", "🤡", "🥱", "🥴", "😍", "🐳"] }, stickers: "", symbols: "", title: dialogs.find((d) => d.id === r.chat).title, avatar: 501, username: "", about: "", link: "", admins: 0, members: 0, ...window.may }
@@ -501,15 +521,41 @@ async function prepare(browser, messages, options, hash, saved) {
             const c = o.command
             // Asked once at the start of every page, nobody presses anything for it.
             if (c.kind === "seen" || c.kind === "warm" || c.name === "loadActiveStories") return
-            window.calls.push(structuredClone(c))
+            window.calls.push(JSON.parse(JSON.stringify(c)))
             if (window.refuse) throw window.refuse
-            const list = chats[c.chat]
+            if (c.kind === "comments") {
+              const serial = state.opening = (state.opening ?? 0) + 1
+              const thread = window.discussions?.[c.id]
+              if (thread?.lag) await new Promise((resolve) => setTimeout(resolve, thread.lag))
+              if (serial !== state.opening) throw "cancelled"
+              if (!thread) throw "discussion"
+              state.discussion = thread
+              if (thread.behind) window.behind = thread.behind
+              state.active = thread.dialog.id
+              state.anchor = 0
+            }
+            if (["leaveComments", "open", "back", "jump"].includes(c.kind)) {
+              state.opening = (state.opening ?? 0) + 1
+              state.discussion = undefined
+              if (c.kind === "leaveComments") state.active = c.channel
+            }
+            if (c.kind === "locateComment") state.anchor = c.id
+            const list = state.discussion?.messages ?? chats[c.chat]
             if (c.kind === "open" || c.kind === "jump") state.active = c.chat
             if (c.kind === "back") state.active = 0
             if (c.kind === "jump") Object.assign(state, { anchor: c.id, newer: c.id > 0 && !!window.ahead?.length })
             if (c.kind === "newer") {
               list.push(...window.ahead.shift())
               state.newer = window.ahead.length > 0
+            }
+            // The pages before those that are shown, the nearest one is the last.
+            if (c.kind === "older" && window.behind?.length && !state.fetching) {
+              state.fetching = true
+              setTimeout(() => {
+                state.fetching = false
+                list.splice(state.discussion?.roots?.length ?? 0, 0, ...window.behind.pop())
+                window.bump()
+              }, window.lag ?? 100)
             }
             if (c.kind === "stowed") state.stowed = false
             if (c.kind === "chat") state.active = c.user
@@ -531,12 +577,18 @@ async function prepare(browser, messages, options, hash, saved) {
           }
         },
       }
+      if (saved.qaWindow) {
+        // Keep window activation real in the isolated Windows drag test.
+        const fake = ipc.invoke
+        ipc.invoke = (cmd, ...args) => cmd === "summon"
+          ? window.__TAURI_INTERNALS__.invoke(cmd)
+          : fake(cmd, ...args)
+        window.__QA_INTERNALS__ = ipc
+      } else window.__TAURI_INTERNALS__ = ipc
       window.blank = saved.blank
     },
     { messages, bound, fixtures: { ...fixtures, ...saved.clips }, avatars: { 501: data("ava1.png"), 502: data("ava2.png"), ...saved.faces }, saved: { ...saved, blank: base, art: data("ava2.png"), mini: mini.photo1, shots: [exports.file("photo", "photo1.jpg", { width: 1280, height: 860 }), exports.file("photo", "photo2.jpg", { width: 900, height: 1200 }), exports.file("photo", "ava1.png", { width: 200, height: 200 })] } },
   )
-  await page.goto("http://localhost/" + hash, { timeout: 12000 })
-  return { browser, page, errors }
 }
 const base = { plain: true, caption: null, state: "sent", date: Math.floor(Date.now() / 1000) - 3600, sponsor: null, reply: 0, reactions: [], attachment: null, avatar: 0, sender: "Тест", emoji: "", premium: false, views: 0, shares: 0, call: null, gift: null, poll: null, out: true, edited: false, entities: [], from: 1, forward: "", album: "", service: false, deleted: 0 }
 exports.message = (id, text, entities = [], more = {}) => ({ ...base, id, text, entities: entities.map((e) => ({ "@type": "textEntity", ...e })), ...more })

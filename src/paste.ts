@@ -186,6 +186,7 @@ export function prepare(
       drop(slot, chat, staged.token)
       return undefined
     }
+    staged.row = token
     if (staged.format === "photo")
       staged.preview = await (small ?? preview(file, many, signal))
     return signal.aborted ? undefined : staged

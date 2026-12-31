@@ -689,11 +689,6 @@
 .painted > .drawer-turn .avatar {
   box-shadow: 0 0 0 2px rgb(0 0 0 / 25%);
 }
-.drawer-turn .count {
-  z-index: 1;
-  margin: -16px 0 0 -9px;
-  box-shadow: 0 0 0 2px var(--menu);
-}
 .drawer-turn .icon {
   margin-left: 6px;
 }
@@ -792,33 +787,33 @@
   color: #fff;
 }
 /* Whom the question is about. */
-.sheet.box.leaving {
+.sheet.box.logout {
   width: min(340px, calc(100vw - 24px));
 }
-.leaving-who {
+.logout-who {
   display: grid;
   gap: 9px;
   justify-items: center;
   margin: 2px 0 10px;
 }
-.leaving-who .avatar {
+.logout-who .avatar {
   width: 64px;
   height: 64px;
   font-size: 25px;
 }
-.leaving-who b {
+.logout-who b {
   overflow: hidden;
   max-width: 100%;
   font-size: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.leaving p {
+.logout p {
   line-height: 1.4;
   text-align: center;
   text-wrap: balance;
 }
-.leaving .leaving-note {
+.logout .logout-note {
   color: var(--dim);
   font-size: 13px;
 }
@@ -851,19 +846,6 @@ aside > header .flat .dot {
   color: var(--dim);
   font-size: 12.5px;
   font-weight: 500;
-}
-:is(.accounts, .drawer-turn) .count {
-  min-width: 21px;
-  margin-left: auto;
-  padding: 0 6px;
-  border-radius: 11px;
-  background: var(--count);
-  color: #fff;
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
-  line-height: 21px;
-  text-align: center;
 }
 
 :root[data-still] :is(.login-error, .phone-name, .phone-flag i),

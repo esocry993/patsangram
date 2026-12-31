@@ -29,7 +29,9 @@ const saved = {
     { id: -6, title: "Настолки по пятницам 🎲", kind: "group", preview: "Лёша: сегодня в семь", unread: 3 },
   ],
 }
-;(async () => {
+// The site shows the same people, see site/pictures.cjs.
+module.exports = { rows, saved }
+if (require.main === module) (async () => {
   const { browser, page: p, errors } = await start(rows, {}, "", { ...saved, settings: { ...saved.settings, glass: true } })
   await p.setViewportSize({ width: 1100, height: 700 })
   const shot = async (name) => (await p.waitForTimeout(500), p.screenshot({ path: `${dir}/${name}.png` }))

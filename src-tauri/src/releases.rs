@@ -33,6 +33,14 @@ fn number(version: &str) -> Option<[u32; 3]> {
     let found = [next()?, next()?, next()?];
     parts.next().is_none().then_some(found)
 }
+// How this program is called for people, the same rule as in src/version.ts: 0.9.201 is 0.9.2.1.
+pub fn called(version: &str) -> String {
+    match number(version) {
+        Some([a, b, c]) if c >= 100 && c % 100 > 0 => format!("{a}.{b}.{}.{}", c / 100, c % 100),
+        Some([a, b, c]) if c >= 100 => format!("{a}.{b}.{}", c / 100),
+        _ => version.into(),
+    }
+}
 fn file(version: &str) -> String {
     format!("Potsangram-{version}-windows-x64.zip")
 }
@@ -75,12 +83,14 @@ fn newer(answer: &Value, repo: &str, current: &str) -> Option<Release> {
         sum: sum.to_lowercase(),
     })
 }
-fn look() -> Result<Option<Release>, ()> {
+// `again` is a look by hand: it does not want an answer of half an hour ago, but a hand that
+// presses all the time does not ask GitHub more than once in ten seconds.
+fn look(again: bool) -> Result<Option<Release>, ()> {
     let Some(repo) = REPO.filter(|r| !r.is_empty()) else {
         return Ok(None);
     };
     if let Some((at, known)) = &*KNOWN.lock().map_err(|_| ())? {
-        if at.elapsed() < Duration::from_secs(1800) {
+        if at.elapsed() < Duration::from_secs(if again { 10 } else { 1800 }) {
             return Ok(known.clone());
         }
     }
@@ -113,17 +123,22 @@ fn look() -> Result<Option<Release>, ()> {
     Ok(found)
 }
 #[tauri::command]
-pub async fn release() -> Result<Option<Release>, ()> {
-    tauri::async_runtime::spawn_blocking(look)
+pub async fn release(again: Option<bool>) -> Result<Option<Release>, &'static str> {
+    let again = again == Some(true);
+    if again && REPO.is_none_or(str::is_empty) {
+        return Err("own");
+    }
+    tauri::async_runtime::spawn_blocking(move || look(again))
         .await
-        .map_err(|_| ())?
+        .map_err(|_| "network")?
+        .map_err(|_| "network")
 }
 
 // Downloads the new version, compares its sum and leaves it where update.rs finds it.
 #[tauri::command]
 pub async fn fetch_release(progress: Channel<u8>) -> Result<(), &'static str> {
     tauri::async_runtime::spawn_blocking(move || {
-        let release = look().map_err(|_| "network")?.ok_or("network")?;
+        let release = look(false).map_err(|_| "network")?.ok_or("network")?;
         let mut body = Vec::with_capacity(release.size as usize);
         let mut told = 0;
         let status = web::send(
@@ -229,6 +244,20 @@ mod tests {
         let mut v = answer("v0.10.0");
         v["prerelease"] = json!(true);
         assert_eq!(newer(&v, "a/b", "0.9.9"), None);
+    }
+    #[test]
+    fn a_small_update_is_found_by_copies_that_know_three_numbers() {
+        assert!(newer(&answer("v0.9.201"), "a/b", "0.9.2").is_some());
+        assert!(newer(&answer("v0.9.300"), "a/b", "0.9.212").is_some());
+        assert!(newer(&answer("v0.9.2.1"), "a/b", "0.9.2").is_none());
+        for (inner, shown) in [
+            ("0.9.2", "0.9.2"),
+            ("0.9.201", "0.9.2.1"),
+            ("0.9.300", "0.9.3"),
+            ("0.10.101", "0.10.1.1"),
+        ] {
+            assert_eq!(called(inner), shown);
+        }
     }
     #[test]
     fn a_release_is_unpacked() {

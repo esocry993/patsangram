@@ -36,7 +36,7 @@ pub struct Attachment {
     width: i64,
     height: i64,
     waveform: String,
-    // A voice message that somebody has listened to has no dot any more.
+    // A voice or a round video that somebody has listened to has no dot any more.
     pub heard: bool,
     // A tiny blurred preview from the message itself.
     mini: String,
@@ -282,7 +282,11 @@ impl Attachment {
             a.song = Some(Song::parse(media));
         }
         a.spoiler = c["has_spoiler"] == true;
-        a.heard = kind(c) != "messageVoiceNote" || c["is_listened"] != false;
+        a.heard = match kind(c) {
+            "messageVoiceNote" => c["is_listened"] != false,
+            "messageVideoNote" => c["is_viewed"] != false,
+            _ => true,
+        };
         // The set of the usual animated emoji belongs to Telegram itself.
         let s = sticker(c);
         if kind(c) == "messageSticker"

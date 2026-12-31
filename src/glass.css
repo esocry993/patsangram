@@ -1,26 +1,46 @@
 /* Glass, as on an iPhone: what lies over a chat lets its background through.
    Turned on in the settings, without it nothing here works and costs nothing. */
-/* One number rules it all: --solid is what the slider says, 76 % is the look it began with and
-   100 % lets nothing through. Every thickness is counted from it, so they change together. */
+/* One number rules it all: --solid is what the slider says, 76 is the look it began with and
+   100 lets nothing through. Every thickness is counted from it, so they change together. */
+[data-glass],
+[data-glass-side] :is(aside, .sample-side) {
+  --clear: calc((100 - var(--solid, 76)) * 1%);
+  /* Thinner than usual, it blurs less as well: what is behind is seen, not only its colours. */
+  --thin: max(0, 76 - var(--solid, 76));
+  --soften: calc(1 - var(--thin) * 0.0195);
+  /* Then words need what lies behind a little darker, but only as far as it is bright: over a
+     dark wallpaper nothing is dimmed, see behind.ts. */
+  --glass-tone: brightness(
+    min(
+      100%,
+      max(166% - var(--clear) * 2.75, 92% - var(--clear) * 0.8) /
+        max(0.44, var(--behind, 1))
+    )
+  );
+  --glass-ink: 0 0 4px rgb(0 0 0 / calc(var(--thin) * 1.6%));
+}
 [data-glass] {
-  --clear: calc(100% - var(--solid, 76%));
-  --glass: rgb(36 42 51 / calc(100% - var(--clear) * 1.75));
+  --glass: rgb(36 42 51 / max(4%, 100% - var(--clear) * 1.75));
   --glass-rim:
     inset 0 0 0 0.5px rgb(255 255 255 / 13%),
     inset 0 0.5px 0 rgb(255 255 255 / 16%), 0 2px 14px rgb(0 0 0 / 20%);
-  /* The thinner the glass, the darker it makes what is behind: the words stay readable. */
-  --glass-tone: brightness(clamp(64%, 166% - var(--clear) * 2.75, 100%));
-  --glass-blur: blur(14px) saturate(180%) var(--glass-tone);
+  --glass-blur: blur(calc(14px * var(--soften))) saturate(180%)
+    var(--glass-tone);
 }
 [data-glass][data-theme="violet"] {
-  --glass: rgb(42 39 62 / calc(100% - var(--clear) * 1.6667));
+  --glass: rgb(42 39 62 / max(4%, 100% - var(--clear) * 1.6667));
 }
 [data-glass][data-theme="black"] {
-  --glass: rgb(36 36 40 / calc(100% - var(--clear) * 1.5833));
+  --glass: rgb(36 36 40 / max(4%, 100% - var(--clear) * 1.5833));
 }
 [data-glass][data-theme="light"] {
-  --glass: rgb(255 255 255 / max(60%, 100% - var(--clear) * 1.0833));
+  /* Dark words: here it is a dark wallpaper that keeps the glass thick. */
+  --lit: min(0.75, var(--behind, 0));
+  --glass: rgb(
+    255 255 255 / max(60% - var(--lit) * 45%, 100% - var(--clear) * 1.0833)
+  );
   --glass-tone: brightness(1);
+  --glass-ink: none;
   --glass-rim:
     inset 0 0 0 0.5px rgb(255 255 255 / 70%), 0 0 0 0.5px rgb(20 40 30 / 7%),
     0 2px 12px rgb(20 40 30 / 12%);
@@ -42,6 +62,7 @@
   background: var(--glass);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-rim);
+  text-shadow: var(--glass-ink);
 }
 [data-glass] .composer .round:not(.line-pill *, .send):hover:enabled,
 [data-glass] .keys button:not(.primary, .danger, .success):hover:enabled,
@@ -108,7 +129,8 @@
     .fresh-news
   ) {
   background: color-mix(in srgb, var(--menu) var(--middle), transparent);
-  backdrop-filter: blur(24px) saturate(180%) var(--glass-tone);
+  backdrop-filter: blur(calc(24px * var(--soften))) saturate(180%)
+    var(--glass-tone);
 }
 [data-glass] :is(.context.sheet, .sheet.drawer, .emoji-panel) {
   box-shadow: var(--lift-high);
@@ -116,7 +138,8 @@
 :root[data-glass] .sheet.box:not(.drawer, [data-deck]) {
   --pane: var(--menu);
   background: color-mix(in srgb, var(--pane) var(--thick), transparent);
-  backdrop-filter: blur(38px) saturate(170%) var(--glass-tone);
+  backdrop-filter: blur(calc(38px * var(--soften))) saturate(170%)
+    var(--glass-tone);
 }
 :root[data-glass]
   .sheet.box:is(
@@ -147,8 +170,8 @@
   --dim: #aeaeb6;
 }
 [data-glass][data-theme="light"] {
-  --thick: max(74%, 100% - var(--clear) * 0.75);
-  --middle: max(70%, 100% - var(--clear) * 0.9167);
+  --thick: max(74% - var(--lit) * 40%, 100% - var(--clear) * 0.75);
+  --middle: max(70% - var(--lit) * 40%, 100% - var(--clear) * 0.9167);
 }
 [data-glass][data-theme="light"] :is(.sheet.box, .context.sheet, .emoji-panel) {
   --card: rgb(255 255 255 / 66%);
@@ -203,7 +226,6 @@
 
 /* The list of chats has a switch of its own and does not wait for the rest of the glass. */
 [data-glass-side] :is(aside, .sample-side) {
-  --clear: calc(100% - var(--solid, 76%));
   --field: rgb(255 255 255 / 10%);
   --line: rgb(255 255 255 / 10%);
   --dim: #b3bfcb;
@@ -212,8 +234,8 @@
     var(--side) calc(100% - var(--clear) * 0.9167),
     transparent
   );
-  backdrop-filter: blur(26px) saturate(170%)
-    brightness(clamp(64%, 166% - var(--clear) * 2.75, 100%));
+  backdrop-filter: blur(calc(26px * var(--soften))) saturate(170%)
+    var(--glass-tone);
 }
 [data-glass-side][data-theme="light"] :is(aside, .sample-side) {
   --field: rgb(30 45 60 / 8%);
@@ -221,10 +243,11 @@
   --dim: #535e69;
   background: color-mix(
     in srgb,
-    var(--side) max(70%, 100% - var(--clear) * 0.8333),
+    var(--side)
+      max(70% - min(0.75, var(--behind, 0)) * 40%, 100% - var(--clear) * 0.8333),
     transparent
   );
-  backdrop-filter: blur(26px) saturate(170%);
+  backdrop-filter: blur(calc(26px * var(--soften))) saturate(170%);
 }
 [data-glass-side] .dialog-list > [data-virtuoso-scroller] {
   background: none;

@@ -44,8 +44,18 @@ module.exports = {
     await p.getByLabel("Меню").click()
     await p.getByRole("button", { name: "Настройки" }).click()
     await p.getByRole("button", { name: "О программе" }).click()
+    // This version alone, and all that were before it with their days.
+    const heads = p.locator(".sheet:not(.leaving) .news-list h3")
     await p.getByRole("button", { name: "Что нового" }).click()
-    await p.locator(".news-list h3", { hasText: "0.8.0" }).waitFor()
+    await heads.first().waitFor()
+    assert.equal(await heads.count(), 1)
+    const latest = await heads.innerText()
+    assert.match(latest, /^\d+\.\d+\.\d+(\.\d+)? \d\d\.\d\d\.\d{4}$/)
+    await p.keyboard.press("Escape")
+    await p.getByRole("button", { name: "История изменений" }).click()
+    await heads.filter({ hasText: "0.8.0" }).waitFor()
+    assert.ok((await heads.count()) >= 7)
+    assert.ok((await heads.allInnerTexts()).every((t) => t !== latest && /\d\d\.\d\d\.\d{4}$/.test(t)))
     await shot(p, "fresh-all")
     assert.deepEqual(errors, [])
   },
@@ -124,14 +134,17 @@ module.exports = {
       // From the clearest glass to none at all, as the slider in the settings goes.
       const check = async (name, where, veil) => {
         const alphas = []
-        for (const solid of [60, 68, 76, 88, 100]) {
-          await p.evaluate((solid) => document.documentElement.style.setProperty("--solid", solid + "%"), solid)
+        // The wallpaper is as bad for the words as it can be.
+        await p.waitForFunction(() => document.documentElement.style.getPropertyValue("--behind"))
+        await p.evaluate((behind) => document.documentElement.style.setProperty("--behind", behind), theme === "light" ? "0" : "1")
+        for (const solid of [40, 50, 60, 68, 76, 88, 100]) {
+          await p.evaluate((solid) => document.documentElement.style.setProperty("--solid", solid), String(solid))
           const r = await worst(where, veil)
           alphas.push(r.alpha)
           one(name + " " + solid, r)
         }
-        await p.evaluate(() => document.documentElement.style.setProperty("--solid", "76%"))
-        assert.ok(alphas.every((a, i) => !i || a >= alphas[i - 1]) && alphas[0] < alphas[2] && alphas[2] < 250 && alphas[4] === 255, [theme, name, alphas].join(" "))
+        await p.evaluate(() => document.documentElement.style.setProperty("--solid", "76"))
+        assert.ok(alphas.every((a, i) => !i || a >= alphas[i - 1]) && alphas[0] < alphas[4] && alphas[4] < 250 && alphas[6] === 255, [theme, name, alphas].join(" "))
       }
       const one = (name, r) => {
         assert.ok(r.blur !== "none", name + " is not glass")

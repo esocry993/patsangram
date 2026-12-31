@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'"
+    />
+    <title>Potsangram: Telegram, в котором удалённое остаётся</title>
+    <meta
+      name="description"
+      content="Неофициальный клиент Telegram для Windows. Удалённые и изменённые сообщения остаются в чате и хранятся на вашем компьютере."
+    />
+    <meta name="theme-color" content="#101d2b" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Potsangram" />
+    <meta property="og:description" content="Telegram для Windows, в котором удалённые сообщения остаются на месте." />
+    <meta property="og:url" content="{{home}}" />
+    <meta property="og:image" content="{{home}}pictures/share.jpg" />
+    <link rel="canonical" href="{{home}}" />
+    <link rel="icon" href="mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/dela-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script src="script.js" type="module"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">К содержанию</a>
+    <header class="top">
+      <nav class="glass" aria-label="Разделы">
+        <a class="name" href="#main"><img src="mark.svg" width="30" height="30" alt="" />Potsangram</a>
+        <a class="wide" href="#features">Возможности</a>
+        <a class="wide" href="#news">Что нового</a>
+        <a href="{{repo}}">GitHub</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero wrap">
+        <div class="words">
+          <h1>Potsangram</h1>
+          <p>Telegram для Windows, в котором удалённые сообщения остаются на месте.</p>
+          <div class="get">
+            <a class="go" data-get href="{{setup}}">Скачать для Windows</a>
+            <span data-about>{{about}}</span>
+          </div>
+        </div>
+        <div class="stage">
+          <p class="says">Тут за слова отвечают</p>
+          {{lad}}
+        </div>
+      </section>
+
+      <section class="kept wrap">
+        <div class="words">
+          <h2>Он удалил, а&nbsp;сообщение осталось</h2>
+          <p>
+            Собеседник стёр сообщение у всех, а здесь оно лежит на своём месте, с красной корзиной. С фото, голосовыми и
+            файлами так же. У изменённых хранится каждая прежняя версия.
+          </p>
+          <p class="small">
+            Остаётся то, что программа успела получить. Одноразовые фото, исчезающие сообщения и защищённые чаты она не
+            сохраняет.
+          </p>
+        </div>
+        <div class="demo" data-side="you">
+          <div class="switch glass" role="group" aria-label="Чей экран показать">
+            <button type="button" data-to="him" aria-pressed="false">У него</button>
+            <button type="button" data-to="you" aria-pressed="true">У вас</button>
+          </div>
+          <div class="chat" aria-live="polite">
+            <div class="row gone" data-gone>
+              <div>
+                <p class="bubble">Верну тысячу в пятницу<time>{{trash}}18:02</time></p>
+              </div>
+            </div>
+            <div class="row"><p class="bubble mine">Записал 😎<time>18:03</time></p></div>
+            <div class="row"><p class="bubble">Какую тысячу?<time>20:41</time></p></div>
+            <div class="row">
+              <div class="bubble mine">
+                <blockquote>
+                  <b>Кирилл</b>
+                  <span class="was">Верну тысячу в пятницу</span>
+                  <span class="lost">Удалённое сообщение</span>
+                </blockquote>
+                Вот эту<time>20:41</time>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="pane wrap">
+        <div class="words">
+          <h2>Стекло любой густоты</h2>
+          <p>Влево окна прозрачнее, вправо закрываются полностью. Такой же ползунок стоит в настройках программы.</p>
+        </div>
+        <div class="window">
+          <div>
+            <img src="pictures/glass-solid.webp" width="2200" height="1400" loading="lazy" decoding="async" alt="Окно Potsangram: список чатов и переписка с удалёнными сообщениями" />
+            <img class="clear" src="pictures/glass-clear.webp" width="2200" height="1400" loading="lazy" decoding="async" alt="" />
+          </div>
+          <label class="glass">
+            <span>Прозрачнее</span>
+            <input type="range" min="0" max="100" value="0" aria-label="Густота стекла" />
+            <span>Плотнее</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="features wrap" id="features">
+        <h2>И весь обычный Telegram</h2>
+        <div class="cards">
+          <article class="glass">
+            <div>
+              <h3>До десяти аккаунтов</h3>
+              <p>Переключаются без перезапуска, уведомления приходят от всех. Чаты, настройки и ключи у каждого свои.</p>
+            </div>
+            <img src="pictures/accounts.webp" width="600" height="1214" loading="lazy" decoding="async" alt="Меню с тремя аккаунтами" />
+          </article>
+          <article class="glass">
+            <div>
+              <h3>Профили целиком</h3>
+              <p>Музыка, истории, подарки, альбомы и QR-код. Свой профиль открывается так же, как чужой.</p>
+            </div>
+            <img src="pictures/profile.webp" width="784" height="1228" loading="lazy" decoding="async" alt="Профиль с музыкой и днём рождения" />
+          </article>
+        </div>
+        <ul class="list">
+          {{features}}
+        </ul>
+      </section>
+
+      <section class="yours wrap">
+        <h2>Своего сервера у&nbsp;программы нет</h2>
+        <div class="facts">
+          <p><b>Переписка у вас на диске.</b> Программа соединяется прямо с Telegram. Сохранённые тексты и ключ входа зашифрованы средствами Windows.</p>
+          <p><b>Статистику никто не собирает.</b> Кроме Telegram, программа обращается к GitHub: раз в шесть часов спрашивает, нет ли новой версии.</p>
+          <p><b>Код открыт.</b> Каждый выпуск собирается на серверах GitHub из того же кода, рядом лежат контрольные суммы. <a href="{{repo}}/blob/main/docs/PRIVACY.md">Где лежат данные</a></p>
+        </div>
+      </section>
+
+      <section class="news wrap" id="news">
+        {{news}}
+      </section>
+
+      <section class="last wrap">
+        <div class="rug" aria-hidden="true">{{rug}}</div>
+        <div class="plate glass">
+          <h2>Как поставить</h2>
+          <ol>
+            <li>Скачайте установщик и запустите. Права администратора не нужны.</li>
+            <li>Windows может предупредить о неизвестном издателе: платной подписи у установщика нет. Нажмите «Подробнее», потом «Выполнить в любом случае».</li>
+            <li>Войдите по номеру телефона или по QR-коду.</li>
+          </ol>
+          <div class="get">
+            <a class="go" data-get href="{{setup}}">Скачать для Windows</a>
+            <a href="{{repo}}/releases/latest">Все файлы и контрольные суммы</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap">
+      <p>Неофициальный клиент, с Telegram не связан. Люди и переписка на снимках выдуманные.</p>
+      <p><a href="{{repo}}">Код на GitHub</a><a href="{{repo}}/issues">Сообщить об ошибке</a><a href="{{repo}}/blob/main/LICENSE">Лицензия GPL-3.0</a></p>
+    </footer>
+  </body>
+</html>

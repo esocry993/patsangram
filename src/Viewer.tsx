@@ -807,7 +807,7 @@ function Film({
     time: 0,
     duration: 0,
     come: 0,
-    playing: false,
+    playing: true,
     muted: loop,
     volume: settings().volume,
   })
@@ -826,10 +826,18 @@ function Film({
     wake()
     return () => clearTimeout(rest.current)
   }, [])
+  // It begins by itself as soon as there is enough of it. Until then the button already
+  // shows a pause, and a press means one.
+  const waits = (v: HTMLVideoElement) =>
+    v.paused && v.autoplay && !v.played.length && v.readyState < 3
   const toggle = () => {
     const v = video.current!
-    if (v.paused) v.play().catch(() => {})
-    else v.pause()
+    if (v.paused && !waits(v)) v.play().catch(() => {})
+    else {
+      v.autoplay = false
+      v.pause()
+      sync()
+    }
   }
   useEffect(() => {
     video.current!.volume = settings().volume
@@ -852,7 +860,7 @@ function Film({
       time,
       duration: v.duration || 0,
       come,
-      playing: !v.paused,
+      playing: !v.paused || waits(v),
       muted: v.muted,
       volume: v.volume,
     })

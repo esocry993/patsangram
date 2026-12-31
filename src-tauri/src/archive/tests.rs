@@ -62,6 +62,11 @@ fn a_picture_shown_once_leaves_only_its_name() {
     settle(&worker);
     assert!(worker.wanted(&m, &d).is_none());
     worker.observe(&json!({"@type":"updateNewMessage","message":m}), &d);
+    // A late content update must never turn a placeholder into a real copy.
+    worker.observe(
+        &json!({"@type":"updateMessageContent","chat_id":42,"message_id":7,"new_content":m["content"]}),
+        &d,
+    );
     // The user has looked at it on the phone, later it was deleted.
     worker.observe(
         &json!({"@type":"updateMessageContent","chat_id":42,"message_id":7,"new_content":{"@type":"messageExpiredPhoto"}}),
@@ -218,13 +223,16 @@ fn encrypted_versions_and_cleanup() {
             .unwrap();
         assert_eq!(history.rows[0].content.text, "second version");
         assert_eq!(history.rows[1].content.text, "first version");
-        // Deleted, so it is not among the edited ones.
+        // Deleting a message must not hide its earlier versions.
         let edited = || Request::List {
             chat: None,
             before: None,
             view: View::Edited,
         };
-        assert!(db.request(edited()).await.unwrap().rows.is_empty());
+        let edits = db.request(edited()).await.unwrap();
+        assert_eq!(edits.rows.len(), 1);
+        assert_eq!(edits.rows[0].count, 2);
+        assert_eq!(edits.rows[0].content.text, "first version");
         db.request(Request::Clear { chat: Some(42) }).await.unwrap();
         assert_eq!(db.request(list()).await.unwrap().rows.len(), 1);
         db.request(Request::Clear { chat: None }).await.unwrap();
@@ -238,15 +246,197 @@ fn encrypted_versions_and_cleanup() {
     })
 }
 
+fn query(worker: &Archive, req: Request) -> Page {
+    let (tx, rx) = oneshot::channel();
+    worker.query(req, tx);
+    rx.blocking_recv().unwrap().unwrap()
+}
+
+#[test]
+fn captions_survive_edits_restart_and_deletion() {
+    let root = tempfile::tempdir().unwrap();
+    let worker = Archive::start(root.path().to_owned(), 1);
+    let d = dialogs();
+    let media =
+        |s: &str| json!({"@type":"messageAudio","audio":{"title":"Track"},"caption":{"text":s}});
+    let mut original = message(42);
+    original["sender_id"] = json!({"chat_id":43});
+    original["media_album_id"] = json!("123");
+    original["content"] = media("one");
+    original["edit_date"] = json!(0);
+    worker.observe(&json!({"@type":"updateNewMessage","message":original}), &d);
+    for caption in ["two", "two", "three"] {
+        worker.observe(
+            &json!({"@type":"updateMessageContent","chat_id":42,"message_id":7,
+            "new_content":media(caption)}),
+            &d,
+        );
+    }
+    worker.observe(
+        &json!({"@type":"updateMessageEdited","chat_id":42,"message_id":7,
+        "reply_markup":{"rows":[]}}),
+        &d,
+    );
+    worker.observe(
+        &json!({"@type":"updateMessageInteractionInfo","chat_id":42,"message_id":7,
+        "interaction_info":{"view_count":3,"reactions":{}}}),
+        &d,
+    );
+    // A slow history answer must not roll the edit back to the original.
+    worker.observe(
+        &json!({"@type":"messages","@extra":{"warm":42},"messages":[original]}),
+        &d,
+    );
+    drop(worker);
+    let worker = Archive::start(root.path().to_owned(), 1);
+    worker.observe(
+        &json!({"@type":"updateDeleteMessages","chat_id":42,"message_ids":[7],
+        "from_cache":false,"is_permanent":true}),
+        &d,
+    );
+    let list = |view| Request::List {
+        chat: None,
+        before: None,
+        view,
+    };
+    let history = || Request::History {
+        chat: 42,
+        id: 7,
+        before: None,
+    };
+    let rows = query(&worker, list(View::Deleted)).rows;
+    assert_eq!(rows[0].content.text, "Track · three");
+    assert_eq!(rows[0].count, 3);
+    assert_eq!(rows[0].content.raw["media_album_id"], "123");
+    assert_eq!(rows[0].content.raw["sender_id"]["chat_id"], 43);
+    assert_eq!(
+        query(&worker, list(View::Edited)).rows[0].content.text,
+        "Track · two"
+    );
+    let versions = query(&worker, history()).rows;
+    assert_eq!(
+        versions
+            .iter()
+            .map(|x| x.content.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Track · three", "Track · two", "Track · one"]
+    );
+    let other = Archive::start(root.path().to_owned(), 2);
+    assert!(query(&other, history()).rows.is_empty());
+    query(&worker, Request::Forget { chat: 42, id: 7 });
+    assert!(query(&worker, history()).rows.is_empty());
+    assert!(query(&worker, list(View::Edited)).rows.is_empty());
+    assert!(query(&worker, list(View::Deleted)).rows.is_empty());
+}
+
+#[test]
+fn old_duplicates_do_not_split_pages_or_hide_recent_edits() {
+    let root = tempfile::tempdir().unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let opts = SqliteConnectOptions::new().filename(root.path().join("archive-1.sqlite")).create_if_missing(true);
+        let mut db = SqliteConnection::connect_with(&opts).await.unwrap();
+        for migration in [include_str!("../../migrations/001_archive.sql"), include_str!("../../migrations/002_kept.sql")] {
+            sqlx::raw_sql(migration).execute(&mut db).await.unwrap();
+        }
+        sqlx::query("INSERT INTO messages VALUES(42,7,80,81,600,504)").execute(&mut db).await.unwrap();
+        let label = |text:&str| seal(&Content {text:text.into(),..Default::default()}).unwrap();
+        // The latest 30 distinct versions end with two adjacent identical copies.
+        sqlx::query("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<504)
+            INSERT INTO versions SELECT i,42,7,i,CASE WHEN i>=474 AND i<=475 THEN ?1 WHEN i%2=0 THEN ?2 ELSE ?3 END FROM n")
+            .bind(label("duplicate")).bind(label("even")).bind(label("odd")).execute(&mut db).await.unwrap();
+        db.close().await.unwrap();
+    });
+    let worker = Archive::start(root.path().to_owned(), 1);
+    let page = |before| {
+        query(
+            &worker,
+            Request::History {
+                chat: 42,
+                id: 7,
+                before,
+            },
+        )
+        .rows
+    };
+    let first = page(None);
+    assert_eq!(first.len(), PAGE);
+    assert_eq!(first[0].seq, 504);
+    assert_eq!(first.last().unwrap().captured, 474);
+    assert_eq!(page(Some(first.last().unwrap().seq))[0].seq, 473);
+    let edits = query(
+        &worker,
+        Request::List {
+            chat: None,
+            before: None,
+            view: View::Edited,
+        },
+    )
+    .rows;
+    assert_eq!(edits[0].count, 503);
+    assert_eq!(edits[0].content.text, "odd");
+    assert_eq!(edits[0].seq, 504);
+}
+
+#[test]
+fn restricted_messages_never_acquire_versions_from_content_updates() {
+    let root = tempfile::tempdir().unwrap();
+    let worker = Archive::start(root.path().to_owned(), 1);
+    let mut d = dialogs();
+    for (field, value) in [
+        ("can_be_saved", json!(false)),
+        ("auto_delete_in", json!(9)),
+        ("self_destruct_type", json!({})),
+    ] {
+        let mut m = message(42);
+        m[field] = value;
+        worker.observe(&json!({"@type":"updateNewMessage","message":m}), &d);
+        worker.observe(
+            &json!({"@type":"updateMessageContent","chat_id":42,"message_id":7,
+            "new_content":{"@type":"messageText","text":{"text":"later"}}}),
+            &d,
+        );
+        assert!(query(
+            &worker,
+            Request::History {
+                chat: 42,
+                id: 7,
+                before: None
+            }
+        )
+        .rows
+        .is_empty());
+    }
+    worker.observe(
+        &json!({"@type":"updateNewMessage","message":message(42)}),
+        &d,
+    );
+    let timer = json!({"@type":"updateChatMessageAutoDeleteTime","chat_id":42,"message_auto_delete_time":30});
+    d.update(&timer);
+    worker.observe(&timer, &d);
+    worker.observe(
+        &json!({"@type":"updateNewMessage","message":message(42)}),
+        &d,
+    );
+    assert!(query(
+        &worker,
+        Request::History {
+            chat: 42,
+            id: 7,
+            before: None
+        }
+    )
+    .rows
+    .is_empty());
+}
+
 #[test]
 fn worker_reopens_and_ignores_cache_eviction() {
     let dir = std::env::temp_dir().join(format!("potsangram-test-{}", getrandom::u64().unwrap()));
     std::fs::create_dir(&dir).unwrap();
-    let query = |worker: &Archive, req| {
-        let (tx, rx) = oneshot::channel();
-        worker.query(req, tx);
-        rx.blocking_recv().unwrap().unwrap()
-    };
     let d = dialogs();
     let worker = Archive::start(dir.clone(), 1);
     query(&worker, Request::Toggle { enabled: true });
@@ -289,9 +479,7 @@ fn wait(worker: &Archive) -> Kept {
     panic!("no answer from the worker")
 }
 fn settle(worker: &Archive) -> Page {
-    let (tx, rx) = oneshot::channel();
-    worker.query(Request::Info, tx);
-    rx.blocking_recv().unwrap().unwrap()
+    query(worker, Request::Info)
 }
 
 #[test]
@@ -346,6 +534,22 @@ fn deleted_message_keeps_its_file() {
     rx.blocking_recv().unwrap().unwrap();
     settle(&worker);
     assert!(worker.wanted(&voice, &d).is_none() && worker.enabled());
+}
+
+#[test]
+fn saved_comments_keep_their_topic_after_an_edit() {
+    let root = tempfile::tempdir().unwrap();
+    let d = dialogs();
+    let worker = Archive::start(root.path().to_owned(), 1);
+    let mut m = message(42);
+    m["topic_id"] = json!({"@type":"messageTopicThread","message_thread_id":3});
+    worker.observe(&json!({"@type":"updateNewMessage","message":m}), &d);
+    worker.observe(&json!({"@type":"updateMessageContent","chat_id":42,"message_id":7,"new_content":{"@type":"messageText","text":{"text":"edited"}}}),&d);
+    worker.observe(&json!({"@type":"updateDeleteMessages","chat_id":42,"message_ids":[7],"from_cache":false,"is_permanent":true}),&d);
+    worker.load(42, 1, i64::MAX);
+    let kept = wait(&worker);
+    assert_eq!(kept.rows[0].raw["topic_id"], m["topic_id"]);
+    assert_eq!(kept.rows[0].raw["content"]["text"]["text"], "edited");
 }
 
 #[test]

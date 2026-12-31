@@ -1,4 +1,4 @@
-import { version } from "../package.json"
+import { version } from "./version"
 import {
   useEffect,
   useLayoutEffect,
@@ -8,7 +8,7 @@ import {
 } from "react"
 import { invoke } from "./ipc"
 import { Sheet } from "./Picker"
-import { Changes } from "./Update"
+import { Changes, Check } from "./Update"
 import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { change, defaults, useSettings, type Settings } from "./settings"
@@ -170,7 +170,7 @@ export function SettingsView({
   const [at, setAt] = useState(section)
   // Pages move aside, but the first one appears together with the window.
   const [came, setCame] = useState("")
-  const [news, setNews] = useState(false)
+  const [news, setNews] = useState<"" | "now" | "all">("")
   const body = useRef<HTMLDivElement>(null)
   const history = useRef<{ section?: Section; top: number }[]>([])
   const position = useRef(0)
@@ -289,18 +289,24 @@ export function SettingsView({
           </button>
         </Group>
         <div className="part">
-          <button className="row" onClick={() => setNews(true)}>
+          <button className="row" onClick={() => setNews("now")}>
             <Icon name="info" size={24} />
             <span>Что нового</span>
             <Icon name="right" size={17} />
           </button>
+          <button className="row" onClick={() => setNews("all")}>
+            <Icon name="clock" size={24} />
+            <span>История изменений</span>
+            <Icon name="right" size={17} />
+          </button>
+          <Check />
           <button className="row" onClick={() => go("licenses")}>
             <Icon name="file" size={24} />
             <span>Лицензии</span>
             <Icon name="right" size={17} />
           </button>
         </div>
-        {news && <Changes close={() => setNews(false)} />}
+        {news && <Changes all={news === "all"} close={() => setNews("")} />}
       </>
     ),
     licenses: <Licenses />,
@@ -333,7 +339,7 @@ export function SettingsView({
           pages[at]
         ) : (
           <>
-            <Me id={me} card={card} open={() => go("account")} />
+            <Me id={me} card={card} open={() => person(me)} />
             {sections.map((group, i) => (
               <div className="part" key={i}>
                 {group.map(([name, icon]) => (
@@ -378,12 +384,13 @@ export function SettingsView({
     </Sheet>
   )
 }
-// The own card above the list of settings, on the background of the worn gift.
+// The own card above the list of settings, on the background of the worn gift. It leads to the
+// own profile, where the gifts are, and everything can be changed from the line below it.
 function Me({ id, card, open }: { id: number; card?: Card; open: () => void }) {
   return (
     <button
       className={"me" + (card?.paint ? " painted" : "")}
-      title="Изменить"
+      title="Мой профиль"
       onClick={open}
     >
       {card?.paint && (

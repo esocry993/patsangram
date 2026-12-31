@@ -1,8 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import type { Entity } from "./format"
 import type { Dialog } from "./inbox"
+import { useFarewell } from "./motion"
 import { get, quietly } from "./native"
 import { clean } from "./settings"
 
@@ -171,14 +179,7 @@ export function Suggest({
   }, [at])
   if (!rows.length) return null
   return (
-    <div
-      className={"suggest" + (rows[0].face ? " faces" : "")}
-      role="listbox"
-      aria-label="Подсказки"
-      ref={box}
-      // The field keeps the focus.
-      onMouseDown={(e) => e.preventDefault()}
-    >
+    <Plate faces={!!rows[0].face} box={box}>
       {rows.map((r, i) => (
         <button
           type="button"
@@ -203,6 +204,29 @@ export function Suggest({
           )}
         </button>
       ))}
+    </Plate>
+  )
+}
+function Plate({
+  faces,
+  box,
+  children,
+}: {
+  faces: boolean
+  box: RefObject<HTMLDivElement | null>
+  children: ReactNode
+}) {
+  useFarewell(box)
+  return (
+    <div
+      className={"suggest" + (faces ? " faces" : "")}
+      role="listbox"
+      aria-label="Подсказки"
+      ref={box}
+      // The field keeps the focus.
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      {children}
     </div>
   )
 }

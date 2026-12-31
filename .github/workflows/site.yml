@@ -1,0 +1,43 @@
+# The site: https://esocry993.github.io/patsangram/
+# Built again after every release, so that the button leads to the newest installer.
+name: Сайт
+on:
+  push:
+    branches: [main]
+    paths: [site/**, CHANGELOG.md, src/notes.ts, src/icons.tsx, src/assets/**, .github/workflows/site.yml]
+  workflow_run:
+    workflows: [Выпуск]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: site
+  cancel-in-progress: true
+
+jobs:
+  site:
+    name: Сборка и публикация
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node site/build.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist-site
+      - id: publish
+        uses: actions/deploy-pages@v5

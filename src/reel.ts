@@ -149,6 +149,9 @@ export type Stage = {
   ) => () => void
   close: () => void
 }
+// A window that is closing keeps its pictures until it is not seen, see motion.ts.
+const part = (from: Element, end: () => void) =>
+  from.closest("[data-parting]") ? void setTimeout(end, 500) : end()
 function build(
   box: HTMLElement,
   width: number,
@@ -209,17 +212,21 @@ function build(
       return () => {
         if (!screens.delete(id)) return
         watcher?.unobserve(target)
-        target.removeAttribute("data-drawn")
-        tell(own, { kind: "close", id })
-        settle()
+        part(target, () => {
+          target.removeAttribute("data-drawn")
+          tell(own, { kind: "close", id })
+          settle()
+        })
       }
     },
     close() {
-      own.stages--
-      own.load -= count
-      tell(own, { kind: "strike", id: stage })
-      canvas.remove()
-      settle()
+      part(box, () => {
+        own.stages--
+        own.load -= count
+        tell(own, { kind: "strike", id: stage })
+        canvas.remove()
+        settle()
+      })
     },
   }
 }

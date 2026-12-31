@@ -9,6 +9,7 @@ mod dialogs;
 mod dispatcher;
 mod downloads;
 mod export;
+mod film;
 mod ghost;
 mod guard;
 mod handed;
@@ -102,11 +103,13 @@ fn main() {
     // WebView2 merges disabled features with Wry's own options. All windows
     // sharing the profile need identical arguments. Leave any host override
     // intact and never change the Windows pointer setting or visibility count.
+    // Without the last one the first call of the day stops the window for six seconds while a
+    // game is running: Windows asks the graphics card about every kind of video it can make.
     #[cfg(windows)]
     if std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
         std::env::set_var(
             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            "--disable-features=HideCursorWhileTyping",
+            "--disable-features=HideCursorWhileTyping --disable-accelerated-video-encode",
         );
     }
     tauri::Builder::default()
@@ -140,6 +143,7 @@ fn main() {
             guard::unveil,
             messaging,
             messages::actions::inspect,
+            messages::rooms::room_piece,
             search::find_messages,
             downloads::save_attachment,
             downloads::save_picture,

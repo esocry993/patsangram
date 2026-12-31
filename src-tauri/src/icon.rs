@@ -29,43 +29,56 @@ const fn scaled(size: f64, scale: f64) -> i32 {
     (size * scale + 0.5) as i32
 }
 
-// A light face with an ink rim and a tilted flat cap. Unlike the full icon it
-// leaves clear space around the silhouette, including on a 16 px system tray.
+// The face of the icon without its background: a flat cap, a warm face, a wide grin. It takes
+// the whole place near the clock, and the ink rim keeps it apart from a light taskbar.
 fn face(size: i32) -> Vec<u8> {
+    const INK: [u32; 3] = [26, 20, 19];
+    const SKIN: [u32; 3] = [250, 196, 152];
+    const CAP: [u32; 3] = [138, 129, 120];
+    const GRIN: [u32; 3] = [255; 3];
+    let round = |dx: f32, dy: f32, w: f32, h: f32| (dx / w).powi(2) + (dy / h).powi(2) <= 1.0;
+    let paint = |u: f32, v: f32| {
+        let cap = v + u * 0.13;
+        let head = round(u, v - 9.1, 6.7, 6.7);
+        let ear = round(u.abs() - 6.5, v - 9.4, 1.4, 1.8);
+        if round(u - 0.55, cap - 6.35, 7.45, 1.35) {
+            Some(INK)
+        } else if round(u, cap - 5.6, 7.3, 5.2) && cap < 6.1 {
+            Some(if round(u, cap - 5.6, 6.35, 4.2) {
+                CAP
+            } else {
+                INK
+            })
+        } else if !head && !ear {
+            None
+        } else if round(u.abs() - 2.45, v - 9.5, 0.95, 1.25) {
+            Some(INK)
+        } else if round(u, v - 11.7, 3.1, 2.6) && v > 11.75 {
+            Some(GRIN)
+        } else if round(u, v - 9.1, 5.7, 5.75) || round(u.abs() - 6.3, v - 9.4, 0.7, 1.0) {
+            Some(SKIN)
+        } else {
+            Some(INK)
+        }
+    };
     let mut data = vec![0; (size * size * 4) as usize];
     let step = 16.0 / size as f32;
     for (i, p) in data.chunks_exact_mut(4).enumerate() {
-        let x = (i as i32 % size) as f32;
-        let y = (i as i32 / size) as f32;
-        let (mut light, mut alpha) = (0, 0);
-        for j in 0..16 {
-            let u = (x + ((j % 4) as f32 + 0.5) * 0.25) * step - 8.0;
-            let v = (y + ((j / 4) as f32 + 0.5) * 0.25) * step;
-            let ellipse =
-                |dx: f32, dy: f32, w: f32, h: f32| (dx / w).powi(2) + (dy / h).powi(2) <= 1.;
-            let cap = v + u * 0.15;
-            let crown = ellipse(u, cap - 5.3, 6.0, 3.8) && cap < 6.7;
-            let brim = ellipse(u - 0.5, cap - 6.1, 6.0, 1.15);
-            if !crown
-                && !brim
-                && !ellipse(u, v - 9.0, 5.45, 5.5)
-                && !ellipse(u.abs() - 5.3, v - 9., 1.25, 1.6)
-            {
-                continue;
-            }
-            alpha += 1;
-            let eye = ellipse(u.abs() - 2., v - 8.85, 0.8, 1.05);
-            let smile = (v - 11.85 + 0.18 * u * u).abs() < 0.56 && u.abs() < 2.1;
-            if !brim
-                && (ellipse(u, cap - 5.3, 5., 2.75) && cap < 4.9
-                    || !crown && ellipse(u, v - 9., 4.35, 4.55) && !eye && !smile)
-            {
-                light += 1
+        let (x, y) = ((i as i32 % size) as f32, (i as i32 / size) as f32);
+        let (mut sum, mut hits) = ([0u32; 3], 0u32);
+        for j in 0..64 {
+            let u = (x + ((j % 8) as f32 + 0.5) / 8.0) * step - 8.0;
+            let v = (y + ((j / 8) as f32 + 0.5) / 8.0) * step;
+            if let Some(colour) = paint(u, v) {
+                sum.iter_mut().zip(colour).for_each(|(s, c)| *s += c);
+                hits += 1;
             }
         }
-        if alpha > 0 {
-            let shade = (26 + (light * 221) / alpha) as u8;
-            p.copy_from_slice(&[shade, shade, shade, (alpha * 255 / 16) as u8]);
+        if hits > 0 {
+            for (to, s) in p.iter_mut().zip(sum) {
+                *to = (s / hits) as u8;
+            }
+            p[3] = (hits * 255 / 64) as u8;
         }
     }
     data
@@ -215,7 +228,13 @@ fn mark(app: &AppHandle) {
 pub fn watch(app: &AppHandle, mut roster: tokio::sync::watch::Receiver<crate::accounts::Roster>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut shown = roster.borrow().active;
         loop {
+            // The account can go by itself, and its photo window goes with it.
+            let active = roster.borrow().active;
+            if std::mem::replace(&mut shown, active) != active {
+                crate::accounts::close_viewer(&app)
+            }
             let now = combine(
                 roster
                     .borrow_and_update()
@@ -287,9 +306,12 @@ fn a_count_covers_all_accounts_and_fits_a_small_taskbar() {
     for size in [16, 20, 24, 28, 32] {
         let face = face(size);
         assert_eq!(face[3], 0);
-        assert!(
-            face.chunks_exact(4).filter(|p| p[3] > 128).count() < (size * size * 2 / 3) as usize
-        );
+        // It reaches every side of its place, there is no empty rim around it.
+        let seen = |x: i32, y: i32| face[((y * size + x) * 4 + 3) as usize] > 40;
+        for side in [0, size - 1] {
+            assert!((0..size).any(|y| seen(side, y)), "{size}");
+            assert!((0..size).any(|x| seen(x, side)), "{size}");
+        }
         for n in 1..=100 {
             let mut data = vec![0; (size * size * 4) as usize];
             dot(&mut data, size, size as f32 * 0.5, 0., RED);

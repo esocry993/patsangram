@@ -27,6 +27,7 @@ type Found =
   | { kind: "user"; user: number; draft?: string }
   | { kind: "message"; chat: number; id: number }
   | { kind: "pack"; id: string }
+  | { kind: "room"; link: string }
   | { kind: "none" | "other" | "web" }
   | Invite
 
@@ -38,11 +39,14 @@ export function Follow({
   dialogs,
   person,
   search,
+  room,
   report,
 }: {
   chat?: Dialog
   dialogs: Dialog[]
   person: (id: number) => void
+  // A call of several people.
+  room: (link: string) => void
   search: (text: string) => void
   report: (text: string) => void
 }) {
@@ -58,6 +62,7 @@ export function Follow({
     const fail = (e: unknown) => report(explain(e))
     if (found.kind === "invite") setInvite(found)
     else if (found.kind === "pack") setPack(found.id)
+    else if (found.kind === "room") room(found.link)
     else if (found.kind === "user") person(found.user)
     else if (found.kind === "message") {
       if (dialogs.some((d) => "chat" in found && d.id === found.chat))

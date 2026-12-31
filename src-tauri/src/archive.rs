@@ -50,7 +50,7 @@ pub enum Request {
 #[serde(rename_all = "camelCase")]
 pub enum View {
     Deleted,
-    // Edited by the author, not deleted.
+    // A later deletion does not hide earlier edits.
     Edited,
     All,
 }
@@ -281,7 +281,11 @@ impl Archive {
         };
         match kind(v) {
             "updateNewMessage" | "updateMessageSendSucceeded" => record(&v["message"]),
-            "messages" if v["@extra"]["page"].is_number() || v["@extra"]["warm"].is_number() => {
+            "messages"
+                if ["page", "warm", "next"]
+                    .iter()
+                    .any(|key| v["@extra"][*key].is_number()) =>
+            {
                 for m in list(&v["messages"]) {
                     record(m)
                 }
@@ -314,14 +318,14 @@ impl Archive {
                     .is_some_and(|d| !d.protected && d.ttl == 0) =>
             {
                 let c = &v["new_content"];
-                if expired(kind(c)) {
-                    // It was looked at. The mark that it was here stays as it is.
+                if expired(kind(c)) || c["is_secret"] == true {
+                    // Never replace a one-time placeholder with its content.
                 } else if supported(c) {
                     self.push(Job::Change {
                         chat,
                         id,
                         time,
-                        text: body(c),
+                        text: archive_text(c),
                         content: slim(c),
                     })
                 } else {
@@ -398,6 +402,15 @@ pub fn recordable(m: &Value, d: &Dialog) -> bool {
 pub fn keepable(m: &Value, d: &Dialog) -> bool {
     recordable(m, d) || (!d.protected && d.ttl == 0 && once(m).is_some())
 }
+fn archive_text(c: &Value) -> String {
+    let label = body(c);
+    let caption = string(&c["caption"]["text"]);
+    if kind(c) == "messageAudio" && !caption.is_empty() {
+        format!("{label} · {caption}")
+    } else {
+        label
+    }
+}
 fn capture(m: &Value, dialogs: &Dialogs, time: i64) -> Option<Job> {
     let chat = num(&m["chat_id"]);
     let id = num(&m["id"]);
@@ -410,14 +423,13 @@ fn capture(m: &Value, dialogs: &Dialogs, time: i64) -> Option<Job> {
     }
     let hidden = once(m);
     let content = hidden.as_ref().unwrap_or(&m["content"]);
-    let sender = if m["is_outgoing"] == true {
+    let name = dialogs.name(&m["sender_id"]);
+    let sender = if m["is_outgoing"] == true && m["sender_id"]["chat_id"].is_null() {
         "Вы".into()
+    } else if name.is_empty() {
+        d.title.clone()
     } else {
-        dialogs
-            .users
-            .get(&num(&m["sender_id"]["user_id"]))
-            .map(|u| u.name.clone())
-            .unwrap_or_else(|| d.title.clone())
+        name
     };
     Some(Job::Record {
         chat,
@@ -427,9 +439,9 @@ fn capture(m: &Value, dialogs: &Dialogs, time: i64) -> Option<Job> {
         content: Content {
             title: d.title.clone(),
             sender,
-            text: body(content),
+            text: archive_text(content),
             raw: json!({"id":id,"chat_id":chat,"date":m["date"],"edit_date":m["edit_date"],
-                "is_outgoing":m["is_outgoing"],"sender_id":m["sender_id"],"reply_to":m["reply_to"],
+                "topic_id":m["topic_id"],"media_album_id":m["media_album_id"],"is_outgoing":m["is_outgoing"],"sender_id":m["sender_id"],"reply_to":m["reply_to"],
                 "forward_info":m["forward_info"],"content":slim(content)}),
         },
     })
@@ -443,6 +455,7 @@ fn words(c: &Content) -> Option<String> {
         // Saved by the first version of the program, only with the label.
         "" => None,
         "messageText" => Some(string(&raw["text"]["text"]).into()),
+        "messageAnimatedEmoji" => Some(string(&raw["emoji"]).into()),
         "messagePoll" => {
             let poll = &raw["poll"];
             let options = list(&poll["options"])
@@ -723,7 +736,22 @@ impl Store {
                 return Ok(());
             }
             let previous = open_content(row.try_get(1)?)?;
-            if same(&previous, &content) {
+            // A bare content update has no privacy flags from the enclosing message.
+            // A one-time message can only ever have the original, empty marker.
+            if expired(kind(&previous.raw["content"])) {
+                return Ok(());
+            }
+            if expired(kind(&content.raw["content"])) {
+                self.erase(Some(chat), Some(id)).await?;
+            } else if sent.is_some()
+                && content.raw["edit_date"].as_i64().is_some_and(|date| {
+                    let known = num(&previous.raw["edit_date"]);
+                    date < known || (date == known && previous.raw["edited"] == true)
+                })
+            {
+                // History can arrive after a newer edit.
+                return Ok(());
+            } else if same(&previous, &content) {
                 return Ok(());
             }
             if sent.is_none() {
@@ -731,10 +759,20 @@ impl Store {
                 content.title = previous.title;
                 let fresh = content.raw["content"].take();
                 content.raw = previous.raw;
-                if !content.raw.is_null() {
-                    content.raw["content"] = fresh;
-                    content.raw["edit_date"] = json!(time);
+                if content.raw.is_null() {
+                    // The first schema had only a label. Keep the actual new content.
+                    let date: i64 =
+                        sqlx::query_scalar("SELECT sent FROM messages WHERE chat=? AND mid=?")
+                            .bind(chat)
+                            .bind(id)
+                            .fetch_one(&mut self.conn)
+                            .await?;
+                    content.raw = json!({"id":id,"chat_id":chat,"date":date,"is_outgoing":content.sender=="Вы"});
                 }
+                content.raw["content"] = fresh;
+                // No server timestamp comes with updateMessageContent. Keep the last
+                // known server date as a lower bound, never compare against our clock.
+                content.raw["edited"] = json!(true);
             }
         } else if sent.is_none() {
             return Ok(());
@@ -820,10 +858,7 @@ impl Store {
                 return Ok(page);
             }
             Request::History { chat, id, before } => {
-                let mut rows = self.versions(chat, id).await?;
-                rows.retain(|r| before.is_none_or(|b| r.seq < b));
-                rows.truncate(PAGE);
-                page.rows = rows;
+                page.rows = self.versions(chat, id, before, false).await?.0;
                 return Ok(page);
             }
         }
@@ -844,7 +879,15 @@ impl Store {
             for mut row in rows {
                 before = row.seq;
                 if row.count > 1 {
-                    row.count = self.versions(row.chat, row.id).await?.len() as i64;
+                    let (versions, count) = self.versions(row.chat, row.id, None, true).await?;
+                    row.count = count;
+                    if view == View::Edited && row.deleted.is_some() {
+                        if let Some(previous) = versions.into_iter().nth(1) {
+                            // Keep the list cursor on last_version, even when showing the previous text.
+                            row.content = previous.content;
+                            row.captured = previous.captured;
+                        }
+                    }
                 }
                 if view != View::Edited || row.count > 1 {
                     found.push(row);
@@ -859,29 +902,62 @@ impl Store {
         }
     }
     // The versions of a message that differ from each other, newest first.
-    async fn versions(&mut self, chat: i64, id: i64) -> DbResult<Vec<Entry>> {
-        let rows = sqlx::query(
-            "SELECT m.chat,m.mid,v.seq,m.sent,m.received,m.deleted,v.captured,v.sealed,1 AS n
-            FROM versions v JOIN messages m ON m.chat=v.chat AND m.mid=v.mid
-            WHERE m.chat=? AND m.mid=? ORDER BY v.seq LIMIT 500",
-        )
-        .bind(chat)
-        .bind(id)
-        .fetch_all(&mut self.conn)
-        .await?;
-        let mut kept: Vec<Entry> = vec![];
-        for row in entries(rows)? {
-            match kept.last_mut() {
-                // The later one knows more, the time is that of the first.
-                Some(last) if same(&last.content, &row.content) => {
-                    let captured = last.captured;
-                    *last = Entry { captured, ..row };
+    async fn versions(
+        &mut self,
+        chat: i64,
+        id: i64,
+        before: Option<i64>,
+        summary: bool,
+    ) -> DbResult<(Vec<Entry>, i64)> {
+        // Bound the memory even for very long histories. Lists need an exact count
+        // but only the first two distinct entries. History needs just one page.
+        let mut cursor = before.unwrap_or(i64::MAX);
+        let mut kept = vec![];
+        let mut pending: Option<Entry> = None;
+        let mut count = 0;
+        loop {
+            let rows = sqlx::query(
+                "SELECT m.chat,m.mid,v.seq,m.sent,m.received,m.deleted,v.captured,v.sealed,1 AS n
+                FROM versions v JOIN messages m ON m.chat=v.chat AND m.mid=v.mid
+                WHERE v.chat=? AND v.mid=? AND v.seq<? ORDER BY v.seq DESC LIMIT 64",
+            )
+            .bind(chat)
+            .bind(id)
+            .bind(cursor)
+            .fetch_all(&mut self.conn)
+            .await?;
+            let end = rows.len() < 64;
+            for row in entries(rows)? {
+                cursor = row.seq;
+                if let Some(last) = pending.as_mut() {
+                    if same(&last.content, &row.content) {
+                        // Legacy duplicates: retain the richest payload, but page
+                        // from the oldest duplicate so it cannot reappear.
+                        last.captured = row.captured;
+                        last.seq = row.seq;
+                        continue;
+                    }
                 }
-                _ => kept.push(row),
+                if let Some(last) = pending.replace(row) {
+                    count += 1;
+                    if !summary || kept.len() < 2 {
+                        kept.push(last);
+                    }
+                    if !summary && kept.len() == PAGE {
+                        return Ok((kept, count));
+                    }
+                }
+            }
+            if end {
+                if let Some(last) = pending {
+                    count += 1;
+                    if !summary || kept.len() < 2 {
+                        kept.push(last);
+                    }
+                }
+                return Ok((kept, count));
             }
         }
-        kept.reverse();
-        Ok(kept)
     }
     async fn rows(&mut self, chat: Option<i64>, before: i64, view: View) -> DbResult<Vec<Entry>> {
         let rows = sqlx::query(
@@ -889,7 +965,7 @@ impl Store {
         (SELECT count(*) FROM versions x WHERE x.chat=m.chat AND x.mid=m.mid) AS n
         FROM versions v JOIN messages m ON m.chat=v.chat AND m.mid=v.mid
         WHERE (?1 IS NULL OR m.chat=?1) AND m.last_version=v.seq AND v.seq<?2
-        AND (?3=0 OR (?3=1 AND m.deleted IS NOT NULL) OR (?3=2 AND m.deleted IS NULL AND n>1))
+        AND (?3=0 OR (?3=1 AND m.deleted IS NOT NULL) OR (?3=2 AND n>1))
         ORDER BY v.seq DESC LIMIT 30",
         )
         .bind(chat)
@@ -916,7 +992,13 @@ fn entries(rows: Vec<sqlx::sqlite::SqliteRow>) -> DbResult<Vec<Entry>> {
                 received: row.try_get(4)?,
                 deleted: row.try_get(5)?,
                 captured: row.try_get(6)?,
-                content: open_content(row.try_get(7)?)?,
+                content: {
+                    let mut content = open_content(row.try_get(7)?)?;
+                    if kind(&content.raw["content"]) == "messageAudio" {
+                        content.text = archive_text(&content.raw["content"]);
+                    }
+                    content
+                },
                 count: row.try_get(8)?,
             })
         })

@@ -7,6 +7,7 @@ import { Shape } from "./Shapes"
 export type Item =
   | "line"
   | false
+  | ""
   | undefined
   | {
       icon: string

@@ -7,7 +7,14 @@ import {
 } from "react"
 import { AccountList, short } from "./AccountList"
 import { arrived, folded, keepFolded, useAccounts, whyNot } from "./roster"
-import { command, explain, useInbox, type Message, type View } from "./inbox"
+import {
+  command,
+  commentCount,
+  explain,
+  useInbox,
+  type Message,
+  type View,
+} from "./inbox"
 import { Avatar, Face } from "./Avatar"
 import { Blast } from "./Blast"
 import { Archive } from "./Archive"
@@ -39,6 +46,7 @@ import { account } from "./ipc"
 import { quietly } from "./native"
 import { SettingsView, type Section } from "./SettingsView"
 import { StarsHome } from "./Ledger"
+import { RoomView, Unreachable, type Invited } from "./RoomView"
 import { Sidebar } from "./Sidebar"
 import { Splash } from "./Splash"
 import { Timeline } from "./Timeline"
@@ -71,6 +79,7 @@ type Window =
   | { kind: "peek"; id: number }
   | { kind: "head"; at: Point }
   | { kind: "contact"; user: number }
+  | { kind: "unreachable"; user: number; title: string }
   | { kind: "gift"; user: number; title: string; avatar: number }
   | { kind: "wall"; chat: number; title: string }
   | { kind: "manage"; chat: number; of: string; title: string }
@@ -81,7 +90,7 @@ type Window =
   | { kind: "search"; text: string; here: boolean }
 
 // What was being written and what was chosen to be sent waits for the account to come back.
-const works = new Map<number, Record<number, Work>>()
+const works = new Map<number, Record<string, Work>>()
 
 export function Messenger({ network, authError }: Props) {
   const { data, error, act } = useInbox()
@@ -107,9 +116,55 @@ export function Messenger({ network, authError }: Props) {
   const [notice, setNotice] = useState("")
   const [seek, setSeek] = useState<{ id: number; time: number }>()
   const chat = data?.active ?? 0
+  const thread = data?.discussion
+  const key = thread ? chat + "/" + thread.id : String(chat)
+  const [opening, setOpening] = useState<{ channel: number; post: number }>()
+  const place = useRef<{ channel: number; id: number; top: number }>(undefined)
+  const pending = opening?.channel === chat ? opening : undefined
+  const discussion = thread ?? pending
+  function comments(id: number, target: HTMLElement) {
+    if (pending?.post === id) return
+    const request = { channel: chat, post: id }
+    const row = target.closest(".entry")!
+    const list = row.closest("[data-virtuoso-scroller]")!
+    place.current = {
+      channel: chat,
+      id,
+      top: row.getBoundingClientRect().top - list.getBoundingClientRect().top,
+    }
+    setOpening(request)
+    command({ kind: "comments", chat, id }).catch((error) => {
+      if (error !== "cancelled") setNotice(explain(error))
+      setOpening((old) => (old === request ? undefined : old))
+    })
+  }
+  const leave = () => {
+    if (!discussion) return act({ kind: "back" })
+    const { channel, post } = discussion
+    setOpening(undefined)
+    act({ kind: "leaveComments", channel, post })
+  }
+  const locate = (id: number) =>
+    thread
+      ? act({ kind: "locateComment", chat, thread: thread.id, id })
+      : act({ kind: "jump", chat, id })
+  useLayoutEffect(() => {
+    if (thread || opening?.channel !== chat) setOpening(undefined)
+    if (!thread && !pending) place.current = undefined
+  }, [chat, thread?.id, pending])
+  useEffect(() => {
+    if (!pending) return
+    const timer = setTimeout(() => {
+      leave()
+      setNotice(
+        "Не удалось открыть обсуждение. Проверьте соединение и попробуйте снова.",
+      )
+    }, 15000)
+    return () => clearTimeout(timer)
+  }, [pending])
   // The messages that are being chosen, only in the open chat.
   const [picks, setPicks] = useState<Set<number>>()
-  useEffect(() => setPicks(undefined), [chat])
+  useEffect(() => setPicks(undefined), [key])
   // The last of them was deleted, here or on another device.
   const chosen = picks && !!data?.messages.some((m) => picks.has(m.id))
   useEffect(() => {
@@ -119,10 +174,11 @@ export function Messenger({ network, authError }: Props) {
   // A channel has a colour of its own.
   const tone = selected?.kind === "channel" ? selected.tone : undefined
   const sign = useSign(selected?.sign, tone ?? 0)
-  const change = (id: number) => (patch: (old: Work) => Work) =>
+  const change = (id: string) => (patch: (old: Work) => Work) =>
     setWork((old) => ({ ...old, [id]: patch(old[id] ?? blank) }))
   const open = (id: number) => {
-    if (chat !== id || data?.anchor) act({ kind: "open", chat: id })
+    if (discussion && id === discussion.channel) return leave()
+    if (thread || chat !== id || data?.anchor) act({ kind: "open", chat: id })
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
@@ -132,12 +188,28 @@ export function Messenger({ network, authError }: Props) {
         show({ kind: "search", text: "", here: true })
       } else if (e.key === "Escape" && chat && !e.defaultPrevented) {
         if (picks) setPicks(undefined)
-        else act({ kind: "back" })
+        else leave()
       }
     }
+    function mouse(e: MouseEvent) {
+      if (
+        e.button !== 3 ||
+        !discussion ||
+        document.querySelector("dialog[open]")
+      )
+        return
+      e.preventDefault()
+      if (e.type === "mouseup") leave()
+    }
     window.addEventListener("keydown", keys)
-    return () => window.removeEventListener("keydown", keys)
-  }, [chat, picks])
+    window.addEventListener("mousedown", mouse)
+    window.addEventListener("mouseup", mouse)
+    return () => {
+      window.removeEventListener("keydown", keys)
+      window.removeEventListener("mousedown", mouse)
+      window.removeEventListener("mouseup", mouse)
+    }
+  }, [chat, picks, discussion])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(""), 6000)
@@ -150,7 +222,7 @@ export function Messenger({ network, authError }: Props) {
     return () => window.removeEventListener("trouble", hear)
   }, [])
   function edit(m: Message) {
-    change(chat)((old) => ({
+    change(key)((old) => ({
       ...old,
       editing: {
         id: m.id,
@@ -159,14 +231,14 @@ export function Messenger({ network, authError }: Props) {
     }))
   }
   // A photo that was drawn on in its own window waits for a caption here.
-  const latest = useRef({ chat, change })
-  latest.current = { chat, change }
+  const latest = useRef({ chat, change, key })
+  latest.current = { chat, change, key }
   useEffect(() => {
     const channel = new BroadcastChannel(HANDOVER)
     channel.onmessage = ({ data }) => {
-      const { chat, change } = latest.current
+      const { chat, change, key } = latest.current
       if (data.chat === chat)
-        change(chat)((old) => ({
+        change(key)((old) => ({
           ...old,
           files: [data.file],
           editing: undefined,
@@ -175,10 +247,23 @@ export function Messenger({ network, authError }: Props) {
     return () => channel.close()
   }, [])
   const close = () => show(undefined)
+  // A call by a link: made here, or opened from a message.
+  const [invited, setInvited] = useState<Invited>()
+  const unreachable = (user: number, title?: string) =>
+    show({
+      kind: "unreachable",
+      user,
+      title: title ?? data?.dialogs.find((d) => d.peer === user)?.title ?? "",
+    })
+  const refused =
+    data?.call?.state === "ended" && data.call.reason === "privacy"
+  useEffect(() => {
+    if (refused) unreachable(data!.call!.user, data!.call!.title)
+  }, [refused])
   const call = (user: number, video: boolean) => {
     close()
     command({ kind: "call", action: { kind: "start", user, video } }).catch(
-      (e) => setNotice(explain(e)),
+      (e) => (e === "privacy" ? unreachable(user) : setNotice(explain(e))),
     )
   }
   const write = (user: number) => {
@@ -201,6 +286,10 @@ export function Messenger({ network, authError }: Props) {
       }),
     [],
   )
+  const root =
+    thread &&
+    data?.older &&
+    data.messages.find((m) => thread.roots.includes(m.id))
   const wall = s.chatWalls && data?.wall?.ready ? data.wall : undefined
   const picked =
     window_?.kind === "chat" || window_?.kind === "peek"
@@ -247,75 +336,109 @@ export function Messenger({ network, authError }: Props) {
           >
             <Walls own={wall} />
             <Walls own={wall} edge />
-            <header className="chat-head">
-              <span className="head-side">
+            {discussion ? (
+              <header className="chat-head discussion-head">
                 <button
-                  className="flat back"
-                  onClick={() => act({ kind: "back" })}
-                  aria-label="К списку чатов"
+                  className="person"
+                  aria-label="Назад в канал"
+                  onClick={leave}
                 >
                   <Icon name="back" />
+                  <span className="detail">
+                    <b>Комментарии</b>
+                    <small>
+                      {!thread
+                        ? "Открываем обсуждение…"
+                        : data.typing
+                          ? [data.typing.name, data.typing.action].join(" ")
+                          : commentCount(thread.count)}
+                    </small>
+                  </span>
                 </button>
-              </span>
-              <button
-                className="person"
-                aria-label="Открыть профиль"
-                onClick={() => show({ kind: "profile", id: selected.id })}
-              >
-                <Avatar chat={selected} />
-                <span className="detail">
-                  <b dir="auto" className="with-badge">
-                    <span>{clean(selected.title) || "Без имени"}</span>
-                    <Badge who={selected} />
-                  </b>
-                  <Status
-                    network={network}
-                    saved={selected.saved}
-                    presence={data.presence}
-                    typing={data.typing}
-                  />
+              </header>
+            ) : (
+              <header className="chat-head">
+                <span className="head-side">
+                  <button
+                    className="flat back"
+                    onClick={() => act({ kind: "back" })}
+                    aria-label="К списку чатов"
+                  >
+                    <Icon name="back" />
+                  </button>
                 </span>
-              </button>
-              <span className="head-side">
-                {selected.kind === "user" &&
-                  !selected.saved &&
-                  data.presence.kind !== "bot" &&
-                  data.presence.kind !== "service" && (
-                    <button
-                      className="flat"
-                      title="Позвонить"
-                      aria-label="Позвонить"
-                      onClick={() => call(selected.peer, false)}
-                    >
-                      <Icon name="phone" />
-                    </button>
-                  )}
                 <button
-                  className="flat"
-                  title="Поиск в чате (Ctrl+F)"
-                  aria-label="Поиск в чате"
-                  onClick={() => show({ kind: "search", text: "", here: true })}
+                  className="person"
+                  aria-label="Открыть профиль"
+                  onClick={() => show({ kind: "profile", id: selected.id })}
                 >
-                  <Icon name="search" />
+                  <Avatar chat={selected} />
+                  <span className="detail">
+                    <b dir="auto" className="with-badge">
+                      <span>{clean(selected.title) || "Без имени"}</span>
+                      <Badge who={selected} />
+                    </b>
+                    <Status
+                      network={network}
+                      saved={selected.saved}
+                      presence={data.presence}
+                      typing={data.typing}
+                    />
+                  </span>
                 </button>
-                <button
-                  className="flat"
-                  title="Действия с чатом"
-                  aria-label="Действия с чатом"
-                  aria-haspopup="menu"
-                  onClick={(e) => {
-                    const box = e.currentTarget.getBoundingClientRect()
-                    show({
-                      kind: "head",
-                      at: { x: box.right - 250, y: box.bottom + 4 },
-                    })
-                  }}
-                >
-                  <Icon name="dots3" />
-                </button>
-              </span>
-            </header>
+                <span className="head-side">
+                  {selected.kind === "user" &&
+                    !selected.saved &&
+                    data.presence.kind !== "bot" &&
+                    data.presence.kind !== "service" && (
+                      <button
+                        className="flat"
+                        title="Позвонить"
+                        aria-label="Позвонить"
+                        onClick={() => call(selected.peer, false)}
+                      >
+                        <Icon name="phone" />
+                      </button>
+                    )}
+                  <button
+                    className="flat"
+                    title="Поиск в чате (Ctrl+F)"
+                    aria-label="Поиск в чате"
+                    onClick={() =>
+                      show({ kind: "search", text: "", here: true })
+                    }
+                  >
+                    <Icon name="search" />
+                  </button>
+                  <button
+                    className="flat"
+                    title="Действия с чатом"
+                    aria-label="Действия с чатом"
+                    aria-haspopup="menu"
+                    onClick={(e) => {
+                      const box = e.currentTarget.getBoundingClientRect()
+                      show({
+                        kind: "head",
+                        at: { x: box.right - 250, y: box.bottom + 4 },
+                      })
+                    }}
+                  >
+                    <Icon name="dots3" />
+                  </button>
+                </span>
+              </header>
+            )}
             <PlayerBar jump={jump} />
+            {thread && root && (
+              <div className="pinned">
+                <button className="pin-main" onClick={() => locate(thread.id)}>
+                  <span className="pin-text">
+                    <b>{clean(root.forward || root.sender) || "Публикация"}</b>
+                    <small dir="auto">{clean(root.caption || root.text)}</small>
+                  </span>
+                </button>
+              </div>
+            )}
             {data.pins.length > 0 && (
               <Pinned
                 // Not the same key as the text field below: React would keep every old bar.
@@ -325,11 +448,15 @@ export function Messenger({ network, authError }: Props) {
               />
             )}
             <Timeline
-              key={chat + "/" + data.anchor}
+              key={key + "/" + data.anchor}
+              comments={comments}
+              restore={
+                place.current?.channel === chat ? place.current : undefined
+              }
               data={data}
               chat={selected}
               reply={(id, quote) =>
-                change(chat)((old) => ({
+                change(key)((old) => ({
                   ...old,
                   answer: id,
                   quote,
@@ -348,7 +475,7 @@ export function Messenger({ network, authError }: Props) {
               }
               edit={edit}
               person={(id) => show({ kind: "profile", id })}
-              jump={(id) => act({ kind: "jump", chat, id })}
+              jump={locate}
               call={(video) => call(selected.peer, video)}
               report={setNotice}
               seek={seek}
@@ -367,16 +494,16 @@ export function Messenger({ network, authError }: Props) {
               <Silent chat={selected} report={setNotice} />
             ) : (
               <Composer
-                key={chat}
+                key={key}
                 chat={selected}
-                work={work[chat] ?? blank}
-                change={change(chat)}
+                work={work[key] ?? blank}
+                change={change(key)}
                 messages={data.messages}
                 bot={selected.kind === "user" && data.presence.kind === "bot"}
                 keyboard={data.keyboard}
                 report={setNotice}
                 sent={() => {
-                  if (data.newer) act({ kind: "jump", chat, id: 0 })
+                  if (data.newer) locate(0)
                 }}
                 gift={
                   data.giving && (data.giving.button || birthday(data.giving))
@@ -558,6 +685,7 @@ export function Messenger({ network, authError }: Props) {
                   act({ kind: "visit", chat: id })
                 }}
                 call={(video) => call(window_.id, video)}
+                unreachable={(title) => unreachable(window_.id, title)}
                 contact={() => push({ kind: "contact", user: window_.id })}
                 gift={(title, avatar) =>
                   show({ kind: "gift", user: window_.id, title, avatar })
@@ -621,14 +749,58 @@ export function Messenger({ network, authError }: Props) {
             close={close}
           />
         )}
+        {window_?.kind === "unreachable" && (
+          <Unreachable
+            title={window_.title}
+            begin={(link) => {
+              close()
+              setInvited({
+                link,
+                to: { id: window_.user, title: window_.title },
+              })
+            }}
+            close={close}
+          />
+        )}
+        {invited && (
+          <RoomView
+            key={invited.link}
+            invited={invited}
+            room={data?.room ?? null}
+            aside={!!data?.call}
+            share={(user, link) => {
+              // A chat that was not opened yet may have an unfinished message too.
+              const kept = work[user]
+              const theirs = data?.dialogs.find((d) => d.id === user)?.draft
+              const begun = kept?.draft ?? theirs
+              change(String(user))((old) => ({
+                ...old,
+                answer: kept ? kept.answer : theirs?.answer || undefined,
+                draft: {
+                  text: [begun?.text, link].filter(Boolean).join(" "),
+                  entities: begun?.entities ?? [],
+                },
+              }))
+              write(user)
+            }}
+            report={setNotice}
+            close={() => setInvited(undefined)}
+          />
+        )}
         {data?.call && (
-          <CallView key={data.call.id} call={data.call} report={setNotice} />
+          <CallView
+            key={data.call.id}
+            call={data.call}
+            grouped={!!data.room}
+            report={setNotice}
+          />
         )}
         <Follow
           chat={selected}
           dialogs={data?.dialogs ?? []}
           person={(id) => show({ kind: "profile", id })}
           search={(text) => show({ kind: "search", text, here: true })}
+          room={(link) => !data?.room && setInvited({ link })}
           report={setNotice}
         />
         <TextMenu />

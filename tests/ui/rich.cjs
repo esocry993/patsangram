@@ -3,7 +3,28 @@
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
-const { start, message, entity: e, file, mini } = require("./mock.cjs")
+const { start: startMock, message, entity: e, file, mini } = require("./mock.cjs")
+// Only contexts created by the synthetic runner are eligible for tracing.
+let traces = []
+async function start(...args) {
+  const result = await startMock(...args)
+  if (!process.env.UI_TRACE_DIR) return result
+  const { browser, page } = result
+  const trace = page.context().tracing
+  const close = browser.close.bind(browser)
+  const target = path.join(process.env.UI_TRACE_DIR, require("node:crypto").randomUUID() + ".zip")
+  try {
+    await trace.start({ screenshots: true, snapshots: true, sources: false })
+    traces.push(target)
+    browser.close = async () => {
+      try { await trace.stop({ path: target }) } finally { await close() }
+    }
+    return result
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
 const { checkThemes } = require("./themes.cjs")
 const id = "5368324170671202286"
 const url = "https://example.com/a?b=1#c"
@@ -62,7 +83,13 @@ const scenarios = {
   ...require("./paste.cjs"),
   ...require("./steady.cjs"),
   ...require("./timeline.cjs"),
+  ...require("./history.cjs"),
+  ...require("./blanks.cjs"),
+  ...require("./head.cjs"),
   ...require("./voice.cjs"),
+  ...require("./circle.cjs"),
+  ...require("./comments.cjs"),
+  ...require("./rooms.cjs"),
   ...require("./giftshop.cjs"),
   ...require("./vectors.cjs"),
   async "sidebar document names keep extensions and leave drafts alone"(p) {
@@ -318,7 +345,7 @@ const scenarios = {
     await sheet(p).getByRole("button", { name: "Переслать · 2" }).click()
     await p.locator(".share").waitFor({ state: "detached" })
     const sent = await p.evaluate(() => window.calls.filter((c) => c.kind === "many"))
-    assert.deepEqual(sent.map((c) => [c.chat, c.ids, c.action]), [2, 7].map((target) => [1, [1], { kind: "forward", target, text: "Смотри", copy: true, bare: false, how: undefined }]))
+    assert.deepEqual(sent.map((c) => [c.chat, c.ids, c.action]), [2, 7].map((target) => [1, [1], { kind: "forward", target, text: "Смотри", copy: true, bare: false }]))
     await p.getByText("Переслано в 2 чата.").waitFor()
     await right(p, bubble(p, 1), { x: 14, y: 12 })
     await pick(p, "Удалить")
@@ -624,6 +651,19 @@ const scenarios = {
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     await pick(p, "История правок")
     assert.deepEqual(await p.locator(".version p").allInnerTexts(), ["Встретимся в восемь", "Встретимся в семь"])
+  },
+  async "history of edits pages past thirty versions"(p) {
+    await p.evaluate(() => {
+      window.versions = Array.from({ length: 32 }, (_, i) => ({ seq: 32 - i, text: "Правка " + (32 - i) }))
+    })
+    await right(p, bubble(p, 7), { x: 14, y: 12 })
+    await pick(p, "История правок")
+    await sheet(p).getByText("Показать ещё").click()
+    await sheet(p).getByText("Правка 1", { exact: true }).waitFor()
+    assert.deepEqual(await p.locator(".version p").allInnerTexts(), Array.from({ length: 32 }, (_, i) => "Правка " + (32 - i)))
+    assert.equal(await sheet(p).getByText("Показать ещё").count(), 0)
+    await p.keyboard.press("Escape")
+    await sheet(p).waitFor({ state: "detached" })
   },
   async "voice: own player, no labels, no save button"(p) {
     const v = bubble(p, 5)
@@ -1104,7 +1144,7 @@ const scenarios = {
     assert.equal(await cards.nth(4).isDisabled(), true)
     await cards.nth(4).getByText("раскуплен").waitFor()
     // Only a gift with a limit has the band.
-    assert.deepEqual(await cards.evaluateAll((l) => l.map((c) => c.querySelector(".only-so-many")?.innerText ?? "")), ["", "", "", "", "раскуплен", ""])
+    assert.deepEqual(await cards.evaluateAll((l) => l.map((c) => c.querySelector(".only-so-many")?.textContent ?? "")), ["", "", "", "", "раскуплен", ""])
     await cards.nth(5).getByText("на маркете").waitFor()
     await click(p, "Маркет")
     assert.equal(await cards.count(), 1)
@@ -1338,7 +1378,8 @@ const scenarios = {
       const d = document.querySelector("dialog.profile"), head = d.querySelector("header")
       return { over: Number(getComputedStyle(head, "::after").opacity), bar: getComputedStyle(head).backgroundColor, title: getComputedStyle(head.querySelector("strong")).opacity, top: d.querySelector(".sheet-body").scrollTop }
     })
-    await p.waitForTimeout(250)
+    // The title of the window that was still empty goes away.
+    await p.waitForFunction(() => getComputedStyle(document.querySelector("dialog.profile header strong")).opacity === "0")
     assert.deepEqual(await look(), { over: 0, bar: "rgba(0, 0, 0, 0)", title: "0", top: 0 })
     const to = (y) => body.evaluate((e, y) => (e.scrollTop = y), y)
     await to(80)
@@ -1685,13 +1726,40 @@ const scenarios = {
     await p.locator(".facts").waitFor()
     assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Чат", "Звонок", "Звук", "Ещё"])
     await click(p, "Ещё")
-    assert.deepEqual(await rows(p), ["Подарить подарок", "Видеозвонок", "Поиск в чате", "Изменить контакт", "Обои чата", "Удалённые сообщения", "Заблокировать"])
+    assert.deepEqual(await rows(p), ["Подарить подарок", "Видеозвонок", "Поиск в чате", "Изменить контакт", "Обои чата", "Удалённые сообщения"])
     // The menu does not leave the window.
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.x >= 0 && box.x + box.width <= 1080 && box.y + box.height <= 740)
-    await pick(p, "Заблокировать")
+    await p.keyboard.press("Escape")
+    // What parts people stands by itself under the lists of files and gifts.
+    const part = sheet(p).locator(".part", { hasText: "Заблокировать" })
+    assert.deepEqual(await part.locator("button").allInnerTexts(), ["Удалить из контактов", "Заблокировать"])
+    assert.ok(await part.evaluate((e) => !!e.previousElementSibling?.matches(".part")))
+    await click(p, "Удалить из контактов")
+    await click(p, "Отмена")
+    await p.locator(".facts").waitFor()
+    await click(p, "Удалить из контактов")
+    await click(p, "Удалить из контактов")
+    assert.deepEqual((await p.evaluate(() => window.calls)).at(-1), { kind: "uncontact", user: 1 })
+    await p.locator(".facts").waitFor()
+    await click(p, "Заблокировать")
     await click(p, "Заблокировать")
     assert.deepEqual(await last(p), { kind: "block", user: 1, on: true })
+  },
+  async "the own card in the settings leads to the own profile and back"(p) {
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await p.locator(".settings .me").click()
+    await p.locator(".profile .facts").waitFor()
+    assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Новое фото", "История", "Изменить"])
+    await sheet(p).locator(".row", { hasText: "Подарки" }).click()
+    await sheet(p).locator(".gifts").waitFor()
+    await p.keyboard.press("Escape")
+    await p.locator(".profile .facts").waitFor()
+    // There is nobody to block or to add here.
+    assert.equal(await sheet(p).locator(".row", { hasText: /контакт|блокировать/ }).count(), 0)
+    await p.keyboard.press("Escape")
+    await p.locator(".settings .me").waitFor()
   },
 
   async "a message says when it was read"(p) {
@@ -1766,6 +1834,24 @@ const scenarios = {
     await p.waitForFunction(() => document.querySelector(".news-go").innerText.includes("40"))
     await p.evaluate(() => window.fetched())
     await p.waitForFunction(() => window.invoked.some(([c]) => c === "update"))
+  },
+  async "a new version can be looked for by hand"(p) {
+    await p.getByLabel("Меню", { exact: true }).click()
+    await p.getByRole("button", { name: "Настройки", exact: true }).click()
+    await p.getByRole("button", { name: "О программе" }).click()
+    const row = p.locator(".part .row", { hasText: "Проверить обновления" })
+    await row.click()
+    await row.getByText("Установлена последняя версия").waitFor()
+    assert.deepEqual((await invoked(p, "release")).at(-1), { again: true })
+    // Small updates are called with four numbers, inside there are three.
+    await p.evaluate(() => (window.release = { version: "0.9.302", size: 24_500_000, notes: "- Правки" }))
+    await row.click()
+    await row.getByText("Доступна 0.9.3.2").waitFor()
+    assert.equal(await p.locator(".sheet.news .news-head b").innerText(), "0.9.3.2")
+    await p.keyboard.press("Escape")
+    await p.locator(".sheet.news").waitFor({ state: "detached" })
+    await row.click()
+    await p.locator(".sheet.news").waitFor()
   },
   async "a waiting version is installed with a button"(p) {
     const button = p.locator("button.update")
@@ -3807,10 +3893,11 @@ const scenarios = {
     await p.evaluate(() => (window.stranger = 31))
     await sheet(p).getByRole("button", { name: "Аня" }).click()
     await p.locator(".facts").waitFor()
-    // The chat and the contact are at hand, not behind the dots.
+    // The chat is at hand, the contact stands under the lists, as in Telegram.
     const buttons = sheet(p).locator(".card-actions button")
-    assert.deepEqual(await buttons.allInnerTexts(), ["Чат", "Звонок", "В контакты", "Ещё"])
-    assert.deepEqual(await buttons.evaluateAll((l) => l.map((b) => b.scrollWidth <= b.clientWidth)), [true, true, true, true])
+    assert.deepEqual(await buttons.allInnerTexts(), ["Чат", "Звонок", "Ещё"])
+    assert.deepEqual(await buttons.evaluateAll((l) => l.map((b) => b.scrollWidth <= b.clientWidth)), [true, true, true])
+    assert.ok(await sheet(p).locator(".row", { hasText: "Добавить в контакты" }).isVisible())
     if (process.env.SHOTS) await p.waitForTimeout(250), await p.screenshot({ path: process.env.SHOTS + "/blocked3.png" })
     await click(p, "Ещё")
     assert.ok(!(await rows(p)).includes("Добавить в контакты"))
@@ -4242,6 +4329,60 @@ const scenarios = {
     // The giver opens like any other person.
     await sheet(p).getByRole("button", { name: "Иван" }).click()
     await p.locator("dialog.profile", { hasText: "@name2" }).waitFor()
+  },
+  async "saved messages: authors and previous edits"(_p, open) {
+    for (const theme of ["telegram", "light"]) for (const square of [false, true]) {
+      const { page: p, errors } = await open(list(), { settings: { theme, square } })
+      await p.setViewportSize({ width: 1000, height: 860 })
+      await p.evaluate(() => {
+        window.authors = {
+          31: { id: 31, title: "Анна", avatar: 501 },
+          32: { id: 32, title: "Пётр", avatar: 0 },
+          33: { id: 33, title: "Удалённый аккаунт", avatar: 0 },
+          "-45": { id: -45, title: "Тихий город", avatar: 502, status: { kind: "channel" } },
+        }
+        window.versions = ["Встреча в восемь", "Встреча в семь", "Встреча в шесть"].map((text, i) => ({ seq: 9 - i, text, deleted: 1 }))
+        window.records = [31, 32, 33, -45].map((id, i) => ({
+          id: i + 5, seq: 12 - i, count: i ? 1 : 3,
+          content: { title: "Друзья", sender: i === 2 ? "Денис" : window.authors[id].title,
+            text: [window.versions[0].text, "Фото · Озеро", "Я буду", "Завтра открытие выставки"][i],
+            raw: { sender_id: id > 0 ? { user_id: id } : { chat_id: id } } },
+        }))
+      })
+      const show = async () => {
+        await p.getByLabel("Действия с чатом").click()
+        await pick(p, "Удалённые сообщения")
+      }
+      await show()
+      const articles = p.locator(".records article")
+      await articles.nth(3).locator(".avatar img").waitFor()
+      assert.equal(await articles.locator(".avatar img").count(), 2)
+      assert.equal(await articles.nth(3).getByLabel("Канал").count(), 1)
+      assert.equal(await articles.nth(1).locator(".avatar").innerText(), "П")
+      for (const [i, name] of ["Анна", "Пётр", "Удалённый аккаунт", "Тихий город"].entries())
+        assert.equal(await articles.nth(i).locator("b").innerText(), name)
+      assert.equal(await articles.first().locator(".avatar").evaluate((e) => getComputedStyle(e).borderRadius), square ? "26%" : "50%")
+      assert.doesNotMatch(await p.locator(".records").innerText(), /удалено/i)
+      if (process.env.SHOTS) await sheet(p).screenshot({ path: process.env.SHOTS + "/authors-" + theme + "-" + (square ? "square" : "round") + ".png" })
+      await sheet(p).getByText("Изменённые").click()
+      await sheet(p).getByText("Встреча в семь").waitFor()
+      await sheet(p).getByText("Все версии (3)").click()
+      await sheet(p).getByText("Встреча в шесть").waitFor()
+      assert.deepEqual(await articles.locator("p").allInnerTexts(), ["Встреча в восемь", "Встреча в семь", "Встреча в шесть"])
+      await sheet(p).getByText("К списку").click()
+      await sheet(p).getByText("Встреча в семь").waitFor()
+      await sheet(p).getByText("Убрать", { exact: true }).click()
+      await sheet(p).getByText("Точно убрать?").click()
+      await sheet(p).getByText("Изменённых сообщений нет").waitFor()
+      await p.keyboard.press("Escape")
+      await sheet(p).waitFor({ state: "detached" })
+      await show()
+      await articles.nth(2).waitFor()
+      assert.equal(await articles.count(), 3)
+      await p.setViewportSize({ width: 380, height: 650 })
+      assert.ok(await p.locator(".records").evaluate((e) => e.scrollWidth <= e.clientWidth))
+      assert.deepEqual(errors, [])
+    }
   },
   async "saved messages: only the deleted ones, and each can be removed"(p) {
     await p.getByLabel("Действия с чатом").click()
@@ -4880,13 +5021,27 @@ async function viewer() {
       await p.mouse.click(...at)
       await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
     }
-    // The open chat: a video, and what was deleted.
+    // The open chat: a video, and what was deleted. It comes slowly, and the pause that was
+    // pressed meanwhile is not lost.
+    let come
+    const held = new Promise((ok) => (come = ok))
+    const slow = async (r) => (await held, r.fallback())
+    await p.route(/video\.webm|localhost.*/, slow)
     await p.evaluate((key) => {
       const m = window.chats[1].find((m) => m.attachment?.key === key)
       window.album = { chat: 1, shots: [{ id: m.id, file: m.attachment, title: "Тест", date: m.date }] }
       window.dispatchEvent(new CustomEvent("view", { detail: key }))
     }, rows.at(-1).attachment.key)
     await p.locator(".stage video").waitFor()
+    await p.mouse.move(500, 300)
+    await p.locator(".controls").getByLabel("Пауза").click()
+    await p.locator(".controls").getByLabel("Смотреть").waitFor()
+    come()
+    await p.waitForFunction(() => document.querySelector(".stage video").readyState > 2)
+    await p.waitForTimeout(300)
+    assert.deepEqual(await p.evaluate(() => { const v = document.querySelector(".stage video"); return [v.paused, v.currentTime] }), [true, 0])
+    await p.locator(".controls").getByLabel("Смотреть").click()
+    await p.unroute(/video\.webm|localhost.*/, slow)
     await p.waitForFunction(() => document.querySelector(".stage video").currentTime > 0.2)
     // The panel of the video: it rests with the mouse and comes back with it.
     const panel = (v) => p.waitForFunction((v) => getComputedStyle(document.querySelector(".controls")).opacity === v, v)
@@ -5038,16 +5193,21 @@ async function drawing() {
       for (const b of [browser, ...more]) await b.close()
     }
   }]), ["the notifications of the program", notices], ["photo window with all photos of the chat", viewer], ["drawing on a photo", drawing]]
-  for (const [name, run] of all) {
-    if (process.argv[2] && !name.includes(process.argv[2])) continue
+  const filters = process.argv.slice(2)
+  const selected = all.filter(([name]) => !filters.length || filters.some(f => name.includes(f)))
+  if (!selected.length) throw new Error("No matching UI scenarios")
+  for (const [name, run] of selected) {
     // A machine of GitHub can be slow for a moment: there everything has a second try. What
     // went wrong is told in the summary, its journal is seen only after signing in.
     for (let tries = process.env.GITHUB_ACTIONS ? 2 : 1; tries > 0; tries--)
       try {
+        traces = []
         await run()
+        for (const file of traces) fs.unlinkSync(file)
         console.log("ok  ", name)
         break
       } catch (x) {
+        for (const file of traces) console.error("trace", path.basename(file))
         const said = (x.message ?? String(x)).slice(0, 900)
         if (process.env.GITHUB_ACTIONS) console.log(`::${tries > 1 ? "warning" : "error"} title=${name.replace(/[:,]/g, " ")}::${said.replace(/%/g, "%25").replace(/\s*\n\s*/g, "%0A")}`)
         if (tries > 1) continue

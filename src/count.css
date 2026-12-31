@@ -1,0 +1,108 @@
+/* The counters of unread messages, everywhere the same and measured on Telegram Desktop: a
+   plate of 19 points, five at the sides, digits of Open Sans, whole numbers. A chat that is
+   only marked has a dot. The places that have a counter say here where it stands. */
+@font-face {
+  font-family: "Digits";
+  src: url("./assets/opensans/digits.woff2") format("woff2");
+  font-weight: 600;
+  font-display: block;
+  unicode-range: U+002B, U+0030-0039;
+}
+:root {
+  --unread: #4082bc;
+  --unread-quiet: #3e546a;
+  --unread-quiet-over: #4d5762;
+  --unread-quiet-on: color-mix(in srgb, #fff 45%, var(--chosen));
+}
+:root[data-theme="light"] {
+  --unread: #40a7e3;
+  --unread-quiet: #bbb;
+  --unread-quiet-over: #bbb;
+  --unread-quiet-on: color-mix(in srgb, #fff 70%, var(--chosen));
+}
+.last-words > em,
+.folders em,
+.jump em,
+.archive-head em,
+.dialog-row > .spot,
+:is(.accounts, .drawer-turn) .count {
+  --plate: var(--unread);
+  flex: none;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--plate);
+  color: #fff;
+  font:
+    600 12px/19px "Digits",
+    "Inter",
+    sans-serif;
+  /* A digit takes seven whole points there. */
+  letter-spacing: 0.13px;
+  text-align: center;
+}
+:is(.last-words > em, .folders em, .dialog-row > .spot).quiet,
+.archive-head em {
+  --plate: var(--unread-quiet);
+}
+.dialog-row:hover > .spot.quiet,
+.dialog-row:hover .last-words > em.quiet {
+  --plate: var(--unread-quiet-over);
+}
+.dialog-row[aria-current="true"] > .spot,
+.dialog-row[aria-current="true"] .last-words > em {
+  --plate: #fff;
+  color: var(--chosen);
+}
+.dialog-row[aria-current="true"] > .spot.quiet,
+.dialog-row[aria-current="true"] .last-words > em.quiet {
+  --plate: var(--unread-quiet-on);
+}
+:is(.last-words > em, .dialog-row > .spot):empty {
+  background: radial-gradient(circle, var(--plate) 3.6px, transparent 4.2px);
+}
+.last-words > em.sign {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+/* It stands on the line of the first words, under the time. */
+.last-words {
+  align-items: flex-start;
+  gap: 5px;
+}
+.last-words > .icon {
+  margin: 1px -2px 0 0;
+}
+.dialog-row > .spot {
+  position: absolute;
+  bottom: 10px;
+  left: 60px;
+  opacity: var(--fold);
+  /* A long number grows over the picture, not out of the list. */
+  transform: translateX(-100%) scale(calc(0.6 + var(--fold) * 0.4));
+  transform-origin: 100% 100%;
+  pointer-events: none;
+}
+.archive-head em {
+  position: absolute;
+  top: calc(10.5px - 5px * var(--fold));
+  right: calc(15px - 10px * var(--fold));
+}
+.jump em {
+  position: absolute;
+  top: -10px;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  font-size: 13px;
+  line-height: 22px;
+}
+:is(.accounts, .drawer-turn) .count {
+  margin-left: auto;
+}
+.drawer-turn .count {
+  z-index: 1;
+  margin: -16px 0 0 -9px;
+}

@@ -25,7 +25,7 @@ const names = [
 ]
 const media = /\.(jpe?g|png|gif|webp|heic|bmp|mp4|mov|webm|mkv|ogg|oga|opus|mp3|m4a|flac|wav|tgs)$/i
 // Pictures of the program itself, drawn for the tests or made from them.
-const known = /^(src-tauri\/icons|docs\/images|tests\/ui\/media|ios\/Assets\.xcassets)\//
+const known = /^(src-tauri\/icons|docs\/images|scripts\/installer|site\/pictures|tests\/ui\/media|ios\/Assets\.xcassets)\//
 const starts = {
   "a SQLite database": Buffer.from("SQLite format 3\0"),
   "a secret of Windows DPAPI": Buffer.from("01000000d08c9ddf0115d1118c7a00c04fc297eb", "hex"),

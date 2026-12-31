@@ -1,6 +1,8 @@
 use crate::dialogs::*;
 pub mod actions;
 mod bots;
+mod comments;
+use comments::{Comments, Discussion};
 pub mod calls;
 mod format;
 mod gifs;
@@ -10,6 +12,7 @@ mod manage;
 mod near;
 mod people;
 mod pins;
+pub mod rooms;
 mod sending;
 pub mod shelf;
 mod stars;
@@ -45,12 +48,14 @@ pub enum Command {
     },
     Sticker {
         chat: i64,
+        thread: Option<i64>,
         file: i64,
         answer: Option<i64>,
     },
     // One of the GIFs that were shown, by the key of its file.
     Gif {
         chat: i64,
+        thread: Option<i64>,
         key: String,
         answer: Option<i64>,
     },
@@ -60,6 +65,7 @@ pub enum Command {
     },
     Voice {
         chat: i64,
+        thread: Option<i64>,
         audio: String,
         duration: u32,
         waveform: String,
@@ -68,6 +74,7 @@ pub enum Command {
     // A round video message, MP4 with H.264.
     Round {
         chat: i64,
+        thread: Option<i64>,
         video: String,
         duration: u32,
         length: u32,
@@ -144,6 +151,22 @@ pub enum Command {
     },
     Call {
         action: calls::Action,
+    },
+    Room {
+        action: rooms::RoomAction,
+    },
+    Comments {
+        chat: i64,
+        id: i64,
+    },
+    LeaveComments {
+        channel: i64,
+        post: i64,
+    },
+    LocateComment {
+        chat: i64,
+        thread: i64,
+        id: i64,
     },
     Jump {
         chat: i64,
@@ -243,6 +266,7 @@ pub enum Command {
     },
     Send {
         chat: i64,
+        thread: Option<i64>,
         text: String,
         #[serde(default)]
         entities: Vec<Value>,
@@ -287,6 +311,7 @@ pub enum Command {
     },
     Draft {
         chat: i64,
+        thread: Option<i64>,
         text: String,
         #[serde(default)]
         entities: Vec<Value>,
@@ -330,6 +355,8 @@ pub type Task = (Command, Reply);
 #[derive(Clone, Serialize, Default)]
 pub struct Message {
     entities: Vec<Value>,
+    #[serde(skip_serializing_if = "Comments::hidden")]
+    comments: Option<Comments>,
     reactions: Vec<Reaction>,
     caption: Option<String>,
     plain: bool,
@@ -402,6 +429,7 @@ pub struct Inbox {
     loading: bool,
     failed: bool,
     pub active: i64,
+    discussion: Option<Discussion>,
     messages: Vec<Message>,
     older: bool,
     // The end of the chat is not reached yet, after a jump to an old message.
@@ -412,6 +440,7 @@ pub struct Inbox {
     ads: Vec<Message>,
     wall: Option<shelf::Wall>,
     call: Option<Call>,
+    room: Option<rooms::Room>,
     // Nothing until Telegram has told the number.
     stars: Option<i64>,
     // The quick reaction of the account, the same on all of its devices.
@@ -433,7 +462,7 @@ pub struct Inbox {
 }
 impl Inbox {
     pub fn calling(&self) -> bool {
-        self.call.is_some()
+        self.call.is_some() || self.room.is_some()
     }
     pub fn resource(&self, key: &str) -> Option<Attachment> {
         self.messages
@@ -446,6 +475,8 @@ impl Inbox {
 }
 #[derive(Default)]
 struct Thread {
+    discussion: Option<Discussion>,
+    waiting_since: Option<std::time::Instant>,
     anchor: i64,
     external: bool,
     chat: i64,
@@ -476,6 +507,7 @@ struct Thread {
 pub struct Model {
     alerts_ready: Option<bool>,
     call: Option<Call>,
+    room: Option<rooms::Room>,
     stars: Option<i64>,
     // The balance is asked for, and there is no answer yet.
     counting: bool,
@@ -507,6 +539,9 @@ pub struct Model {
     media: crate::media::Media,
     pub dialogs: Dialogs,
     thread: Thread,
+    // The exact channel window, including pages loaded above a jump.
+    channel: Option<Thread>,
+    opening: Option<(u64, i64, Reply)>,
     // Chats that are not open but are ready to be shown at once.
     near: near::Near,
     generation: u64,
@@ -528,11 +563,12 @@ impl Model {
         }
     }
     pub fn calling(&self) -> bool {
-        self.call.as_ref().is_some_and(|c| c.state != "ended")
+        self.call.as_ref().is_some_and(|c| c.state != "ended") || self.room.is_some()
     }
     // Another account is shown now. The open chat stays as it is, but Telegram does not have
     // to follow it, and nothing in it counts as looked at.
-    pub fn rest(&self, mut send: impl FnMut(Value)) {
+    pub fn rest(&mut self, mut send: impl FnMut(Value)) {
+        self.cancel_comments();
         if self.thread.chat != 0 {
             send(json!({"@type":"closeChat","chat_id":self.thread.chat}))
         }
@@ -572,7 +608,8 @@ impl Model {
             typing: t.typing.values().next().cloned(),
             alerts_ready: self.alerts_ready,
             anchor: t.anchor,
-            current: self.dialogs.dialog(t.chat),
+            current: self.current_dialog(),
+            discussion: t.discussion.clone(),
             revision,
             dialogs,
             loading: self.dialogs.loading,
@@ -588,6 +625,7 @@ impl Model {
             ads: t.ads.clone(),
             wall: t.wall.clone(),
             call: self.call.clone(),
+            room: self.room.clone(),
             stars: self.stars,
             quick: self.quick.clone(),
             giving: self.dialogs.giving(t.chat),
@@ -613,17 +651,22 @@ impl Model {
         self.thread
             .rows
             .values()
-            .find(|m| m.deleted == 0)
+            .find(|m| m.deleted == 0 && !self.thread.root(m.id))
             .map_or(0, |m| m.id)
     }
     fn newest(&self) -> i64 {
         let mut rows = self.thread.rows.values().rev();
-        rows.find(|m| m.deleted == 0).map_or(0, |m| m.id)
+        rows.find(|m| m.deleted == 0 && !self.thread.root(m.id))
+            .map_or(0, |m| m.id)
     }
     // Whether the end of the chat is loaded. From then on new messages come by themselves.
     fn approach(&mut self) {
         let last = self.dialogs.items.get(&self.thread.chat);
-        let last = last.map_or(0, |d| d.last);
+        let last = self
+            .thread
+            .discussion
+            .as_ref()
+            .map_or_else(|| last.map_or(0, |d| d.last), |d| d.last);
         // Telegram may answer with less than there is, so one empty answer proves nothing.
         self.thread.newer =
             self.thread.newer && self.thread.idle < 2 && (last == 0 || self.newest() < last);
@@ -633,8 +676,8 @@ impl Model {
         let cursor = self.newest();
         self.thread.leading = true;
         self.dirty = true;
-        json!({"@type":"getChatHistory","chat_id":self.thread.chat,"from_message_id":cursor,"offset":-50,"limit":51,
-            "only_local":false,"@extra":{"next":self.generation,"cursor":cursor}})
+        self.thread.history(json!({"@type":"getChatHistory","chat_id":self.thread.chat,"from_message_id":cursor,"offset":-50,"limit":51,
+            "only_local":false,"@extra":{"next":self.generation,"cursor":cursor}}))
     }
     fn page(&mut self) -> Value {
         // What is shown from memory is asked for again from its end.
@@ -645,12 +688,15 @@ impl Model {
         };
         let t = &mut self.thread;
         t.fetching = true;
+        t.waiting_since = t.discussion.as_ref().map(|_| std::time::Instant::now());
         t.problem = false;
         self.dirty = true;
         let focus = cursor == 0 && t.anchor != 0;
-        json!({"@type":"getChatHistory","chat_id":t.chat,"from_message_id":if focus{t.anchor}else{cursor},
-            "offset":if focus{-12}else{0},"limit":50,"only_local":false,
-            "@extra":{"page":self.generation,"cursor":cursor}})
+        // The first answer has to be quick, the pages after it as large as Telegram gives them.
+        let limit = if cursor == 0 && !t.stale { 50 } else { 100 };
+        t.history(json!({"@type":"getChatHistory","chat_id":t.chat,"from_message_id":if focus{t.anchor}else{cursor},
+            "offset":if focus{-12}else{0},"limit":limit,"only_local":false,
+            "@extra":{"page":self.generation,"cursor":cursor}}))
     }
     pub fn command(&mut self, (cmd, reply): Task, mut send: impl FnMut(Value)) {
         let current = self.thread.chat;
@@ -683,7 +729,8 @@ impl Model {
                     let _ = reply.send(Err("invalid"));
                     return;
                 }
-                self.thread.rows.remove(&id);
+                self.thread.forget(Some(id));
+                self.near.forget(Some(chat), Some(id));
                 if let Some(a) = &self.archive {
                     a.forget(chat, id)
                 }
@@ -738,9 +785,7 @@ impl Model {
                 );
                 return;
             }
-            Command::Poll { chat, poll }
-                if chat != 0 && chat == current && self.dialogs.writable(chat) =>
-            {
+            Command::Poll { chat, poll } if chat != 0 && chat == current && self.writable(chat) => {
                 let Some(content) = poll.content() else {
                     let _ = reply.send(Err("invalid"));
                     return;
@@ -772,7 +817,7 @@ impl Model {
                 return;
             }
             Command::Press { chat, row, column }
-                if chat != 0 && chat == current && self.dialogs.writable(chat) =>
+                if chat != 0 && chat == current && self.writable(chat) =>
             {
                 let Some((content, answer, once)) = self.press((row, column)) else {
                     let _ = reply.send(Err("invalid"));
@@ -789,14 +834,34 @@ impl Model {
                     send(q)
                 }
             }
-            Command::Sticker { chat, answer, .. }
-            | Command::Gif { chat, answer, .. }
-            | Command::Voice { chat, answer, .. }
-            | Command::Round { chat, answer, .. }
-                if chat != 0
-                    && chat == current
-                    && self.dialogs.writable(chat)
-                    && self.answerable(answer) =>
+            Command::Sticker {
+                chat,
+                thread,
+                answer,
+                ..
+            }
+            | Command::Gif {
+                chat,
+                thread,
+                answer,
+                ..
+            }
+            | Command::Voice {
+                chat,
+                thread,
+                answer,
+                ..
+            }
+            | Command::Round {
+                chat,
+                thread,
+                answer,
+                ..
+            } if chat != 0
+                && chat == current
+                && self.thread.discussion.as_ref().map(|d| d.id) == thread
+                && self.writable(chat)
+                && self.answerable(answer) =>
             {
                 let Some(content) = self.special_content(cmd) else {
                     let _ = reply.send(Err("invalid"));
@@ -814,7 +879,45 @@ impl Model {
                 self.searches.insert(self.serial, answer);
                 send(q)
             }
+            Command::Comments { chat, id } if chat == current && self.commentable(id) => {
+                self.cancel_comments();
+                self.serial += 1;
+                self.opening = Some((self.serial, id, reply));
+                send(
+                    json!({"@type":"getMessageThread","chat_id":chat,"message_id":id,"@extra":{"comments":self.serial}}),
+                );
+                return;
+            }
+            Command::LeaveComments { channel, post } => {
+                if self
+                    .opening
+                    .as_ref()
+                    .is_some_and(|(_, id, _)| channel == current && post == *id)
+                {
+                    self.cancel_comments();
+                } else if self
+                    .thread
+                    .discussion
+                    .as_ref()
+                    .is_some_and(|d| d.channel == channel && d.post == post)
+                {
+                    self.leave_comments(&mut send);
+                }
+            }
+            Command::LocateComment { chat, thread, id }
+                if id >= 0
+                    && chat == current
+                    && self
+                        .thread
+                        .discussion
+                        .as_ref()
+                        .is_some_and(|d| d.id == thread) =>
+            {
+                self.locate_comment(id, &mut send);
+            }
             Command::Jump { chat, id } if id >= 0 && self.dialogs.items.contains_key(&chat) => {
+                self.cancel_comments();
+                self.channel = None;
                 if current != 0 {
                     send(json!({"@type":"closeChat","chat_id":current}))
                 }
@@ -908,21 +1011,18 @@ impl Model {
             Command::Archive { request, answer } => {
                 if let Some(a) = &self.archive {
                     // The open chat shows the same records.
-                    if let crate::archive::Request::Forget { chat, id } = request {
-                        let rows = &mut self.thread.rows;
-                        if chat == current && rows.get(&id).is_some_and(|m| m.deleted > 0) {
-                            rows.remove(&id);
-                            self.dirty = true;
-                        }
-                    }
                     match request {
                         crate::archive::Request::Forget { chat, id } => {
+                            if chat == current {
+                                self.thread.forget(Some(id));
+                                self.dirty = true;
+                            }
                             self.near.forget(Some(chat), Some(id))
                         }
                         crate::archive::Request::Clear { chat } => {
                             self.near.forget(chat, None);
                             if chat.is_none_or(|c| c == current) {
-                                self.thread.rows.retain(|_, m| m.deleted == 0);
+                                self.thread.forget(None);
                                 self.dirty = true;
                             }
                         }
@@ -954,6 +1054,8 @@ impl Model {
             Command::Open { chat } if self.dialogs.available(chat) => {
                 return self.command((Command::Jump { chat, id: 0 }, reply), send)
             }
+            Command::Back if self.opening.is_some() => self.cancel_comments(),
+            Command::Back if self.channel.is_some() => self.leave_comments(&mut send),
             Command::Back => {
                 if current != 0 {
                     send(json!({"@type":"closeChat","chat_id":current}))
@@ -1006,11 +1108,12 @@ impl Model {
             }
             Command::Draft {
                 chat,
+                thread,
                 text,
                 entities,
                 answer,
             } => {
-                let Some(q) = self.draft(chat, &text, entities, answer) else {
+                let Some(q) = self.draft(chat, thread, &text, entities, answer) else {
                     let _ = reply.send(Err("invalid"));
                     return;
                 };
@@ -1024,7 +1127,9 @@ impl Model {
                         .values()
                         .any(|d| d.avatar == id && d.listed())
                         || self.dialogs.portrait(id)
-                        || self.thread.rows.values().any(|m| m.avatar == id)) =>
+                        || self.thread.rows.values().any(|m| {
+                            m.avatar == id || m.comments.as_ref().is_some_and(|c| c.has_avatar(id))
+                        })) =>
             {
                 let queue = self.media.avatars.entry(id).or_default();
                 if queue.is_empty() {
@@ -1036,6 +1141,7 @@ impl Model {
             }
             Command::Send {
                 chat,
+                thread,
                 text,
                 entities,
                 answer,
@@ -1047,7 +1153,8 @@ impl Model {
                 how,
             } if chat != 0
                 && chat == current
-                && self.dialogs.writable(chat)
+                && self.thread.discussion.as_ref().map(|d| d.id) == thread
+                && self.writable(chat)
                 && (!attachments.is_empty() || !text.trim().is_empty())
                 && attachments.len() <= 50
                 && text.encode_utf16().count()
@@ -1108,13 +1215,15 @@ impl Model {
                     .take(100)
                     .collect();
                 if !ids.is_empty() {
+                    self.seen_comments(&ids);
                     send(
                         json!({"@type":"viewMessages","chat_id":chat,"message_ids":ids,
-                        "source":{"@type":"messageSourceChatHistory"},"force_read":false}),
+                        "source":{"@type":if self.thread.discussion.is_some(){"messageSourceMessageThreadHistory"}else{"messageSourceChatHistory"}},"force_read":false}),
                     )
                 }
             }
             Command::Call { action } => return self.call_command(action, reply, send),
+            Command::Room { action } => return self.room_command(action, reply, send),
             cmd => {
                 let q = match cmd {
                     Command::Planned { chat, id, action } => self.planned(chat, id, action),
@@ -1166,6 +1275,7 @@ impl Model {
         if id == 0
             || t.chat == 0
             || num(&m["chat_id"]) != t.chat
+            || !t.accepts(m)
             || t.deleted.contains(&id)
             || !m["scheduling_state"].is_null()
         {
@@ -1197,6 +1307,9 @@ impl Model {
     }
     fn restored(&mut self, batch: crate::archive::Kept) {
         for row in batch.rows {
+            if !self.thread.accepts(&row.raw) {
+                continue;
+            }
             if self
                 .thread
                 .rows
@@ -1245,6 +1358,7 @@ impl Model {
         };
         Message {
             entities: format::entities(&m["content"]),
+            comments: self.post_info(chat, m),
             reactions: reactions(&m["interaction_info"], &self.dialogs),
             plain: format::plain(&m["content"]),
             caption: caption(&m["content"]),
@@ -1305,7 +1419,7 @@ impl Model {
                 0
             },
             text: body(once(m).as_ref().unwrap_or(&m["content"])),
-            edited: num(&m["edit_date"]) > 0,
+            edited: num(&m["edit_date"]) > 0 || m["edited"] == true,
             state,
             sponsor: None,
         }
@@ -1385,7 +1499,14 @@ impl Model {
         self.shelf_event(v);
         self.reply_event(v);
         self.call_event(v, &mut send);
+        self.room_event(v, &mut send);
         let extra = &v["@extra"];
+        if let Some(serial) = extra["comments"].as_u64() {
+            return self.open_comments(serial, v, send);
+        }
+        if let Some(id) = extra["commentable"].as_i64() {
+            return self.properties(id, v);
+        }
         if let Some(serial) = extra["inspect"].as_u64() {
             let Some((answer, step, generation)) = self.inspections.remove(&serial) else {
                 return;
@@ -1394,7 +1515,12 @@ impl Model {
                 return;
             }
             let file = matches!(step, Step::Shelf(_));
-            match self.inspected(step, v) {
+            let joined = matches!(step, Step::Joined(_));
+            let next = self.inspected(step, v);
+            if joined {
+                self.room_named(&mut send);
+            }
+            match next {
                 Some(Query::Ready(value)) => {
                     if file {
                         self.late.push((answer, value))
@@ -1430,6 +1556,8 @@ impl Model {
             if let Some(reply) = self.pending.remove(&serial) {
                 let _ = reply.send(if kind(v) == "error" {
                     Err(people::reason(v))
+                } else if kind(v) == "chatJoinResultRequestSent" {
+                    Err("requested")
                 } else if kind(v) == "giftResaleResultPriceIncreased" {
                     // Nothing was bought, the user has not agreed to the new price.
                     Err("price")
@@ -1562,14 +1690,19 @@ impl Model {
             let stale = self.thread.stale;
             if stale {
                 if !self.proved(rows, cursor) {
+                    self.check_posts(rows, &mut send);
                     send(self.page());
                     return;
                 }
             } else {
                 rows.iter().for_each(|m| self.insert(m, false));
             }
+            self.check_posts(rows, &mut send);
             self.approach();
             let first = self.oldest();
+            if self.thread.discussion.is_some() && first == 0 {
+                self.thread.newer = false;
+            }
             if !stale {
                 self.thread.end = rows.is_empty() || first == 0 || (cursor != 0 && first >= cursor);
             }
@@ -1584,7 +1717,9 @@ impl Model {
                     c => c - 1,
                 };
                 let present = self.thread.rows.values().filter(live).map(|m| m.id);
-                a.compare(self.thread.chat, from, to, present.collect());
+                if self.thread.discussion.is_none() {
+                    a.compare(self.thread.chat, from, to, present.collect());
+                }
                 a.load(self.thread.chat, from, to);
             }
             // TDLib may return just the cached last message on the first request.
@@ -1607,6 +1742,7 @@ impl Model {
             for m in list(&v["messages"]) {
                 self.insert(m, false)
             }
+            self.check_posts(list(&v["messages"]), &mut send);
             let newest = self.newest();
             self.thread.idle = if newest > cursor {
                 0
@@ -1622,7 +1758,9 @@ impl Model {
                     .range(cursor + 1..)
                     .filter(|(_, m)| m.deleted == 0)
                     .map(|(id, _)| *id);
-                a.compare(self.thread.chat, cursor + 1, to, present.collect());
+                if self.thread.discussion.is_none() {
+                    a.compare(self.thread.chat, cursor + 1, to, present.collect());
+                }
                 a.load(self.thread.chat, cursor + 1, to);
             }
             return;
@@ -1670,13 +1808,16 @@ impl Model {
             || !self.dialogs.available(chat) && !self.thread.external
         {
             self.generation += 1;
+            self.cancel_comments();
+            self.channel = None;
             self.thread = Thread::default();
             self.dialogs.focus = 0;
             self.dirty = true;
             send(json!({"@type":"closeChat","chat_id":chat}));
             return;
         }
-        self.happen(v, send)
+        self.happen(v, &mut send);
+        self.discussion_update(v, &mut send);
     }
     // What an update changes in the chat of `self.thread`.
     fn happen(&mut self, v: &Value, mut send: impl FnMut(Value)) {
@@ -1723,7 +1864,7 @@ impl Model {
                 }
                 self.dirty = true;
             }
-            "updateMessageIsPinned" => send(self.pinned(0)),
+            "updateMessageIsPinned" if self.thread.discussion.is_none() => send(self.pinned(0)),
             "updateMessageContentOpened" => {
                 let row = self.thread.rows.get_mut(&num(&v["message_id"]));
                 if let Some(a) = row.and_then(|m| m.attachment.as_mut()) {
@@ -1731,7 +1872,10 @@ impl Model {
                     self.dirty = true
                 }
             }
-            "updateChatReplyMarkup" => self.show_keys(&v["reply_markup_message"]),
+            "updateChatReplyMarkup" if self.thread.discussion.is_none() => {
+                self.show_keys(&v["reply_markup_message"])
+            }
+            "updateChatAction" if !self.thread.accepts(v) => return,
             "updateChatAction" => {
                 let from = &v["sender_id"];
                 let id = num(&from["user_id"]) + num(&from["chat_id"]);
@@ -1793,6 +1937,9 @@ impl Model {
                     m.reactions = reactions(&v["interaction_info"], &self.dialogs);
                     m.views = num(&v["interaction_info"]["view_count"]);
                     m.shares = num(&v["interaction_info"]["forward_count"]);
+                    if let Some(c) = &mut m.comments {
+                        c.update(&v["interaction_info"]["reply_info"], &self.dialogs);
+                    }
                     self.dirty = true;
                 }
             }
@@ -2331,7 +2478,8 @@ mod tests {
         // The next page is requested from a message that the server knows.
         assert_eq!(m.page()["from_message_id"], 10);
 
-        // "Remove for good" clears the local copy too.
+        // A restore already requested before "Remove for good" must not put it back.
+        m.archive.as_ref().unwrap().load(1, 11, 11);
         m.command(
             (
                 from_ui(json!({"kind":"act","chat":1,"id":11,"action":{"kind":"forget"}})),
@@ -2520,6 +2668,17 @@ mod tests {
             |_| {},
         );
         assert!(heard(&m));
+        // A round video has the same dot.
+        for (id, viewed) in [(12, false), (13, true)] {
+            let mut v = msg(id);
+            v["content"] = json!({"@type":"messageVideoNote","is_viewed":viewed,"video_note":{"duration":3,"video":{"id":6}}});
+            v["can_be_saved"] = json!(true);
+            m.insert(&v, false);
+            assert_eq!(
+                m.thread.rows[&id].attachment.as_ref().unwrap().heard,
+                viewed
+            );
+        }
     }
     #[test]
     fn reactions_follow_server_and_reject_stale_chat() {
@@ -2592,6 +2751,7 @@ mod tests {
     fn sticker_selection_is_scoped_to_results() {
         let mut m = model();
         let pick = || Command::Sticker {
+            thread: None,
             chat: 1,
             file: 22,
             answer: None,
@@ -2619,6 +2779,7 @@ mod tests {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let mut m = model();
         let voice = |bytes: &[u8]| Command::Voice {
+            thread: None,
             chat: 1,
             audio: STANDARD.encode(bytes),
             duration: 2,
@@ -3026,6 +3187,7 @@ mod tests {
         m.command(
             (
                 Command::Send {
+                    thread: None,
                     entities: vec![],
                     chat: 1,
                     text: "test".into(),
@@ -3048,6 +3210,7 @@ mod tests {
             m.command(
                 (
                     Command::Send {
+                        thread: None,
                         entities: vec![],
                         chat: 1,
                         text,
@@ -3074,6 +3237,7 @@ mod tests {
         );
         let mut q = Value::Null;
         let answer = |id| Command::Send {
+            thread: None,
             entities: vec![],
             chat: 1,
             text: "response".into(),
@@ -3104,6 +3268,7 @@ mod tests {
         m.command(
             (
                 Command::Send {
+                    thread: None,
                     entities: vec![],
                     chat: 1,
                     text: "Привет".into(),
@@ -3133,6 +3298,7 @@ mod tests {
         m.command(
             (
                 Command::Send {
+                    thread: None,
                     entities: vec![],
                     chat: 2,
                     text: "x".into(),

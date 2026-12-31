@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react"
+import { useEffect, useRef, useState } from "react"
 import { invoke } from "./ipc"
 import { command, explain, type Call } from "./inbox"
 import { Avatar } from "./Avatar"
@@ -6,7 +6,9 @@ import { Link, listen } from "./call/link"
 import type { Remote, State } from "./call/peer"
 import { ring } from "./call/tones"
 import { Icon } from "./icons"
+import { useMovable } from "./movable"
 import { stop } from "./player"
+import { leaveRoom } from "./RoomView"
 import { length } from "./when"
 
 function Picture({
@@ -42,9 +44,12 @@ const failures: Record<string, string> = {
 // The window of a private call, over the chats.
 export function CallView({
   call,
+  grouped,
   report,
 }: {
   call: Call
+  // The user is in a call of several people just now.
+  grouped: boolean
   report: (text: string) => void
 }) {
   const link = useRef<Link>(undefined)
@@ -59,7 +64,8 @@ export function CallView({
   const [seconds, setSeconds] = useState(0)
   const [note, setNote] = useState("")
   const [small, setSmall] = useState(false)
-  const [at, setAt] = useState({ x: 0, y: 0 })
+  const panel = useRef<HTMLElement>(null)
+  const drag = useMovable(panel)
   const sound = useRef<HTMLAudioElement>(null)
   const eyes = useRef(camera)
   eyes.current = camera
@@ -195,22 +201,12 @@ export function CallView({
               ? "Восстанавливаем связь…"
               : "Соединение…"
   const picture = talking && video && remote?.video !== false
-  const drag = {
-    onPointerDown: (e: PointerEvent<HTMLElement>) => {
-      if ((e.target as Element).closest("button")) return
-      e.currentTarget.setPointerCapture(e.pointerId)
-    },
-    onPointerMove: (e: PointerEvent<HTMLElement>) => {
-      if (e.buttons === 1)
-        setAt((v) => ({ x: v.x + e.movementX, y: v.y + e.movementY }))
-    },
-  }
   return (
     <section
+      ref={panel}
       className={"call" + (small ? " folded" : "") + (picture ? " seen" : "")}
       role="dialog"
       aria-label={"Звонок: " + call.title}
-      style={{ translate: `${at.x}px ${at.y}px` }}
       {...drag}
     >
       <audio ref={sound} autoPlay />
@@ -245,6 +241,9 @@ export function CallView({
         {remote?.muted && talking && (
           <small>Микрофон собеседника выключен</small>
         )}
+        {grouped && call.state === "incoming" && (
+          <small>Ответите, и групповой звонок закончится для вас</small>
+        )}
         {note && <small role="alert">{note}</small>}
       </div>
       {!over && (
@@ -258,10 +257,14 @@ export function CallView({
               <button
                 className="accept"
                 onClick={() =>
-                  void command({
-                    kind: "call",
-                    action: { kind: "accept", call: call.id },
-                  }).catch((e) => report(explain(e)))
+                  void leaveRoom()
+                    .then(() =>
+                      command({
+                        kind: "call",
+                        action: { kind: "accept", call: call.id },
+                      }),
+                    )
+                    .catch((e) => report(explain(e)))
                 }
               >
                 <Icon name={call.video ? "video" : "phone"} size={28} />

@@ -246,7 +246,7 @@ const DialogRow = memo(function DialogRow({
             <Sign row={here}>
               {(name) => (
                 <em className={(name ?? "") + (chat.muted ? " quiet" : "")}>
-                  {chat.unread > 999 ? "999+" : chat.unread || ""}
+                  {chat.unread || ""}
                 </em>
               )}
             </Sign>
@@ -267,11 +267,7 @@ const DialogRow = memo(function DialogRow({
           {chat.mentions ? (
             <Icon name="at" size={13} />
           ) : chat.unread > 0 ? (
-            chat.unread > 999 ? (
-              "999+"
-            ) : (
-              chat.unread
-            )
+            chat.unread
           ) : chat.hearts ? (
             <Icon name="heart" size={12} />
           ) : null}
@@ -287,7 +283,7 @@ function ArchiveRow({ chats, open }: { chats: Dialog[]; open: () => void }) {
     <button className="archive-head" title="Архив чатов" onClick={open}>
       <Icon name="box" />
       <b>Архив чатов</b>
-      {unread > 0 && <em>{unread > 999 ? "999+" : unread}</em>}
+      {unread > 0 && <em>{unread}</em>}
     </button>
   )
 }
@@ -686,7 +682,7 @@ export function Sidebar({
           itemContent={(_, d) => (
             <DialogRow
               chat={d}
-              selected={data?.active === d.id}
+              selected={(data?.discussion?.channel ?? data?.active) === d.id}
               pinned={folder && !text ? pinned.has(d.id) : d.pinned}
               slim={slim}
               calls={calls}

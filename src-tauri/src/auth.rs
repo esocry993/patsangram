@@ -199,7 +199,7 @@ pub fn parameters(s: &Session, dir: &Path) -> Value {
         "files_directory":dir.join("files"),"use_test_dc":TEST_SERVER,"use_secret_chats":false,
         "use_file_database":false,"use_chat_info_database":false,"use_message_database":false,
         "system_language_code":"ru","device_model":"Potsangram Desktop",
-        "system_version":std::env::consts::OS,"application_version":env!("CARGO_PKG_VERSION")})
+        "system_version":std::env::consts::OS,"application_version":crate::releases::called(env!("CARGO_PKG_VERSION"))})
 }
 // `others` are the accounts that are entered already: their phones do not have to be asked.
 pub fn request(

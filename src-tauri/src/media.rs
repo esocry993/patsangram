@@ -1,6 +1,7 @@
 use crate::{
     accounts::{Mine, Service},
     dialogs::{kind, num, string},
+    film,
     messages::Command,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -120,17 +121,8 @@ impl Upload {
                 json!({"@type":"inputMessagePhoto","photo":{"@type":"inputPhoto","photo":local,"width":s.width,"height":s.height}})
             }
             Format::Video => {
-                let mp = mp4::read_mp4(fs::File::open(&path).map_err(|_| "file")?)
-                    .map_err(|_| "video")?;
-                let track = mp
-                    .tracks()
-                    .values()
-                    .find(|t| matches!(t.media_type(), Ok(mp4::MediaType::H264)))
-                    .ok_or("video")?;
-                if track.width() == 0 || track.height() == 0 {
-                    return Err("video");
-                }
-                json!({"@type":"inputMessageVideo","video":{"@type":"inputVideo","video":local,"width":track.width(),"height":track.height(),"duration":mp.duration().as_secs_f64().ceil() as u32}})
+                let film = film::read(&path).ok_or("video")?;
+                json!({"@type":"inputMessageVideo","video":{"@type":"inputVideo","video":local,"width":film.width,"height":film.height,"duration":film.seconds.ceil() as u32}})
             }
             Format::File | Format::Any => document(local),
         };
@@ -350,18 +342,7 @@ fn fitting(name: &str) -> String {
 }
 // A round message has to be a square H.264 video.
 pub fn round(path: &Path, length: u32) -> bool {
-    let Some(mp) = fs::File::open(path)
-        .ok()
-        .and_then(|f| mp4::read_mp4(f).ok())
-    else {
-        return false;
-    };
-    let ok = mp.tracks().values().any(|t| {
-        matches!(t.media_type(), Ok(mp4::MediaType::H264))
-            && u32::from(t.width()) == length
-            && u32::from(t.height()) == length
-    });
-    ok
+    film::read(path).is_some_and(|f| f.width == length && f.height == length)
 }
 
 pub type AvatarReply = oneshot::Sender<Option<String>>;

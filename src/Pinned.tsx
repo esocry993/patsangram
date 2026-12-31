@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Icon } from "./icons"
 import type { Pin } from "./inbox"
+import { useFarewell } from "./motion"
 import { Sheet } from "./Picker"
 import { clean } from "./settings"
 
@@ -14,6 +15,8 @@ export function Pinned({
   pins: Pin[]
   show: (id: number) => void
 }) {
+  const bar = useRef<HTMLDivElement>(null)
+  useFarewell(bar)
   const [at, setAt] = useState(0)
   const [all, setAll] = useState(false)
   const newest = pins[0]?.id
@@ -25,7 +28,7 @@ export function Pinned({
   const marks = Math.min(SEEN, pins.length)
   const first = Math.max(0, Math.min(row - 1, pins.length - marks))
   return (
-    <div className="pinned">
+    <div className="pinned" ref={bar}>
       <button
         className="pin-main"
         onClick={() => {

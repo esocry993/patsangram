@@ -7,6 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD target=x86_64-pc-windows-gnu
 version=$(node -p 'require("./package.json").version')
+# What people see, see scripts/version.mjs.
+called=$(node scripts/version.mjs "$version")
 # What is given to others must let them in: nobody is asked for an API ID of their own.
 if [ -n "${UPDATE_REPO:-}" ] && { [ -z "${TELEGRAM_API_ID:-}" ] || [ -z "${TELEGRAM_API_HASH:-}" ]; }; then
   echo "::error::Нет секретов TELEGRAM_API_ID и TELEGRAM_API_HASH: Settings, Secrets and variables, Actions" >&2
@@ -48,8 +50,10 @@ node scripts/privacy.mjs --files "$stage"
 
 # The program looks for its update by this name, see releases.rs.
 (cd "$stage" && zip -q -9 -X "../Potsangram-$version-windows-x64.zip" *)
-makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$version" -DROOT="$root" -DSTAGE="$stage" \
-  -DOUT="$root/release/Potsangram-Setup-$version-x64.exe" scripts/installer.nsi
+art=$(mktemp -d)
+node scripts/installer-bmp.mjs "$art"
+makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$version" -DCALLED="$called" -DROOT="$root" -DSTAGE="$stage" -DART="$art" \
+  -DOUT="$root/release/Potsangram-Setup-$called-x64.exe" scripts/installer.nsi
 # Copies from before 0.8.0 know only these two names and would never see a new version without
 # them. It is the same program, after that they find the archive above.
 mv "$stage/Potsangram.exe" "$stage/Rustgram.exe"

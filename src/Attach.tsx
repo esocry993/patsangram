@@ -5,7 +5,7 @@ import { Emoji } from "./EmojiPanel"
 import { Icon } from "./icons"
 import type { Dialog, How } from "./inbox"
 import { HowMenu } from "./Later"
-import { useFarewell } from "./motion"
+import { useFarewell, withdraw } from "./motion"
 import type { Pending } from "./paste"
 import { picture } from "./native"
 import { PhotoEditor } from "./PhotoEditor"
@@ -17,6 +17,8 @@ export type Upload = {
   name: string
   size: number
   token: string
+  // The same row before and after the file is ready.
+  row?: string
   format: Format
   // A photo as an address of a picture, to look at it before sending.
   preview?: string | null
@@ -168,8 +170,9 @@ export function Attached({
       aria-label={"Убрать " + f.name}
       title="Убрать"
       disabled={busy}
-      onClick={() => {
-        remove(f)
+      onClick={(e) => {
+        const tile = e.currentTarget.closest<HTMLElement>(".attached-list > *")
+        withdraw(tile, () => remove(f))
         back()
       }}
     >
@@ -186,7 +189,10 @@ export function Attached({
       >
         {files.map((f) =>
           f.preview && !manner.raw ? (
-            <figure key={f.token} aria-busy={f.pending ? true : undefined}>
+            <figure
+              key={f.row ?? f.token}
+              aria-busy={f.pending ? true : undefined}
+            >
               <Seen
                 file={f}
                 single={!!one}
@@ -201,7 +207,7 @@ export function Attached({
           ) : (
             <div
               className="attached-file"
-              key={f.token}
+              key={f.row ?? f.token}
               aria-busy={f.pending ? true : undefined}
             >
               <FileMark file={f} />

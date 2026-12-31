@@ -302,23 +302,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .folders button[aria-current] {
   color: var(--accent);
 }
-.folders em {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--count);
-  color: #fff;
-  font-size: 11px;
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  line-height: 18px;
-  text-align: center;
-}
-.folders em.quiet {
-  background: rgb(128 140 152 / 46%);
-}
 .folders > i {
   position: absolute;
   bottom: 0;
@@ -503,9 +486,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 /* Two lines of what was said last. In a group the first of them is the name. */
 .last-words {
-  align-items: flex-end;
   height: 36px;
-  gap: 10px;
 }
 .last-words > span:first-child {
   flex: 1;
@@ -547,29 +528,6 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .last-words i + span {
   -webkit-line-clamp: 1 !important;
-}
-.last-words > .icon {
-  margin: 0 -2px 1px 0;
-  opacity: 0.8;
-}
-.row-line em {
-  flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: var(--count);
-  color: #fff !important;
-  font-size: 12px;
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  line-height: 20px;
-  text-align: center;
-}
-.dialog-row[aria-current="true"] .row-line em {
-  background: #fff;
-  color: var(--chosen) !important;
 }
 .hint {
   padding: 14px;
@@ -838,14 +796,29 @@ input[type="search"]::-webkit-search-cancel-button {
   display: flex;
   flex-direction: column;
   /* The gap between the glass plates must show only the wallpaper, even
-     while Virtuoso keeps extra rows above the visible messages. */
-  mask-image: linear-gradient(
-    to bottom,
-    transparent calc(var(--high, 0px) - 44px),
-    #000 var(--high, 0px),
-    #000 calc(100% - var(--low, 0px)),
-    transparent calc(100% - var(--low, 0px) + 44px)
-  );
+     while Virtuoso keeps extra rows above the visible messages. Under the plates the
+     messages fade slowly, and from that the gap itself is cut out, see useEdges:
+     a bright sticker was seen in it as a stripe beside the button of a call. */
+  --cut: calc(var(--gap-x, 0px) - 14px) 0 / calc(var(--gap-w, 0px) + 28px)
+    var(--gap-h, 0px) no-repeat;
+  mask:
+    linear-gradient(
+      to bottom,
+      transparent calc(var(--high, 0px) - 44px),
+      #000 var(--high, 0px),
+      #000 calc(100% - var(--low, 0px)),
+      transparent calc(100% - var(--low, 0px) + 44px)
+    ),
+    linear-gradient(
+        to right,
+        transparent,
+        #000 14px calc(100% - 14px),
+        transparent
+      )
+      var(--cut),
+    linear-gradient(#000 calc(100% - 18px), transparent calc(100% - 4px))
+      var(--cut);
+  mask-composite: subtract, intersect;
 }
 .scroll-area > div:not(.pill, .ghosts) {
   flex: 1;
@@ -957,6 +930,78 @@ input[type="search"]::-webkit-search-cancel-button {
   box-shadow: none;
   padding: 0;
 }
+/* A discussion belongs to the whole post, including a photo album. */
+.comment-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% + 22px);
+  min-width: 0;
+  padding: 8px 11px;
+  margin: 6px -11px -7px;
+  clear: both;
+  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 0 0 var(--radius) var(--radius);
+  color: var(--accent);
+  font-size: 0.92em;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.comment-link > span:not(.reacted) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.comment-link > :is(i, svg, .reacted) {
+  flex: none;
+}
+.comment-link:hover {
+  background: var(--quote);
+}
+.comment-link > svg:last-child {
+  margin-left: auto;
+}
+.comment-link i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.comment-link .reacted .avatar {
+  width: 23px;
+  height: 23px;
+  font-size: 10px;
+}
+.bubble:is(.bare, .only) > .comment-link {
+  margin: 5px 0 0;
+  width: 100%;
+  border: 0;
+  background: var(--in);
+  border-radius: var(--radius);
+}
+.discussion-head > .person {
+  flex: initial;
+  padding-left: 12px;
+}
+.discussion-head small {
+  color: var(--dim);
+}
+:root:not([data-still]) .history[data-travel] > .scroll-area {
+  animation: discuss 280ms var(--soft) both;
+}
+.history[data-travel="out"] {
+  --travel: -36px;
+}
+@keyframes discuss {
+  from {
+    transform: translateX(var(--travel, 36px));
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
 /* The bubble is as wide as the picture, see Media.tsx. The picture goes up to its edges, all
    the rest lies as in any other message. */
 .bubble.framed:not(.only) {
@@ -978,7 +1023,9 @@ input[type="search"]::-webkit-search-cancel-button {
   margin-top: 6px;
 }
 .bubble.framed:not(.only)
-  > :is(.picture, .album):not(:has(~ :is(.rich, .reaction-row, .link-card))) {
+  > :is(.picture, .album):not(
+    :has(~ :is(.rich, .reaction-row, .link-card, .comment-link))
+  ) {
   margin-bottom: -7px;
 }
 /* A narrow picture is seen as a whole, over its own washed out copy. */
@@ -1319,20 +1366,6 @@ input[type="search"]::-webkit-search-cancel-button {
   color: color-mix(in srgb, var(--text) 80%, transparent);
   box-shadow: var(--lift);
 }
-.jump em {
-  position: absolute;
-  top: -8px;
-  min-width: 20px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: var(--count);
-  color: #fff;
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
-  line-height: 20px;
-  text-align: center;
-}
 .read-only {
   position: relative;
   z-index: 1;
@@ -1428,7 +1461,9 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .custom-emoji :is(img, video, canvas),
 .stickers :is(img, video, canvas),
-.motion {
+.motion,
+/* Its own size is in points of the screen: at 125 % it would come out of its place. */
+.motion > canvas {
   display: block;
   width: 100%;
   height: 100%;
@@ -1454,7 +1489,8 @@ input[type="search"]::-webkit-search-cancel-button {
   background: #0008 center / cover;
 }
 /* A caption goes on below it, a name stands above. */
-.framed:not(.only):has(> :is(.rich, .reaction-row)) > :is(.picture, .album) {
+.framed:not(.only):has(> :is(.rich, .reaction-row, .comment-link))
+  > :is(.picture, .album) {
   border-bottom-right-radius: 0;
   border-bottom-left-radius: 0;
 }
@@ -1538,15 +1574,126 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 50%;
   background: #0008 center / cover;
 }
+.round-video > button {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
 .round-video video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   border-radius: 50%;
 }
+/* Out of its message it hangs under the bar of the player. The pointer only stops it:
+   the time is led by the line above. */
+.round-video.afloat {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 4px;
+  width: 132px;
+  height: 132px;
+  box-shadow: 0 8px 26px rgb(0 0 0 / 36%);
+}
+/* The pinned message keeps its place and its button. */
+.player-bar:has(+ .pinned) > .afloat {
+  top: calc(100% + 62px);
+}
+.afloat canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.afloat .round-around {
+  clip-path: none;
+  pointer-events: none;
+}
+/* The one with the sound lies over the silent one, from its first frame on. */
+.round-film video:not([data-seen]) {
+  visibility: hidden;
+}
 .round-video .length {
   top: auto;
-  bottom: 4px;
+  bottom: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.round-video .badge {
+  opacity: 0;
+  scale: 0.8;
+  transition:
+    opacity 0.16s,
+    scale 0.2s var(--ease);
+}
+.round-video .badge[data-on] {
+  opacity: 1;
+  scale: 1;
+}
+/* The time around the picture. Only this band takes the pointer, the middle plays. */
+.round-around {
+  position: absolute;
+  inset: 0;
+  clip-path: path(
+    evenodd,
+    "M110 0a110 110 0 0 1 0 220a110 110 0 0 1 0 -220zM110 24a86 86 0 0 1 0 172a86 86 0 0 1 0 -172z"
+  );
+  touch-action: none;
+  pointer-events: none;
+}
+.round-video:not(.afloat) > .round-around[tabindex="0"] {
+  cursor: pointer;
+  pointer-events: auto;
+}
+.round-around > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.2s,
+    visibility 0.2s;
+}
+.round-around > svg[data-on] {
+  opacity: 1;
+  visibility: visible;
+}
+.round-around circle {
+  fill: none;
+  stroke-width: 4;
+}
+.round-rest {
+  stroke: rgb(0 0 0 / 26%);
+}
+.round-past {
+  stroke: #fff;
+  stroke-dasharray: 1 2;
+  stroke-linecap: round;
+  rotate: -90deg;
+  transform-origin: 50% 50%;
+}
+.round-around g {
+  transform-origin: 50% 50%;
+}
+.round-around .round-knob {
+  fill: #fff;
+  stroke: none;
+  scale: 0;
+  transform-origin: 110px 5px;
+  transition: scale 0.18s var(--ease);
+}
+.round-around:is(:hover, :active, :focus-visible) .round-knob {
+  scale: 1;
+}
+:root:not([data-still]) .round-around > svg[data-live] .round-past {
+  /* The time is told every quarter of a second. */
+  transition: stroke-dashoffset 0.26s linear;
+}
+:root:not([data-still]) .round-around > svg[data-live] g {
+  transition: rotate 0.26s linear;
 }
 .round-button {
   display: grid;
@@ -1707,6 +1854,17 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 [data-theme="light"] .out .unheard {
   background: #3f9a3d;
+}
+.round-video .length .unheard {
+  margin-left: 1px;
+  background: #fff;
+}
+.round-video[data-heard] .length .unheard {
+  width: 0;
+  /* Nothing is left of its place either. */
+  margin-left: -4px;
+  opacity: 0;
+  scale: 0;
 }
 .seek {
   width: 230px;
@@ -2423,39 +2581,6 @@ aside[data-slim] > .network {
 aside[data-slim] .dialog-row::after {
   content: none;
 }
-.dialog-row > .spot {
-  position: absolute;
-  top: 7px;
-  left: 65px;
-  display: grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  margin: 0;
-  padding: 0 5px;
-  border-radius: 10px;
-  background: var(--count);
-  box-shadow: 0 0 0 2px var(--side);
-  color: #fff;
-  font-size: 11.5px;
-  font-style: normal;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  opacity: var(--fold);
-  /* A long number grows over the picture, not out of the list. */
-  transform: translateX(-100%) scale(calc(0.6 + var(--fold) * 0.4));
-  pointer-events: none;
-}
-.dialog-row > .spot.quiet,
-aside[data-slim] .archive-head > em {
-  background: color-mix(in srgb, rgb(128 140 152) 80%, var(--side));
-}
-.dialog-row:hover > .spot {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 7%, var(--side));
-}
-.dialog-row[aria-current="true"] > .spot {
-  box-shadow: 0 0 0 2px var(--chosen);
-}
 .slim-seek {
   position: absolute;
   z-index: 2;
@@ -2502,22 +2627,6 @@ aside[data-slim] > .update {
   flex: none;
   transform: translateX(calc(8px * var(--fold)));
   color: color-mix(in srgb, var(--text) 80%, transparent);
-}
-.archive-head em {
-  position: absolute;
-  top: calc(10px - 5px * var(--fold));
-  right: calc(15px - 10px * var(--fold));
-  min-width: 20px;
-  height: 20px;
-  line-height: 18px;
-  padding: 1px 7px;
-  border-radius: 11px;
-  background: rgb(128 140 152 / 45%);
-  color: #fff;
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
-  text-align: center;
 }
 .archive-head b {
   overflow: hidden;
@@ -2669,7 +2778,7 @@ aside[data-slim] > .update {
   flex: 1;
   align-self: stretch;
   min-width: 0;
-  padding: 5px 10px 6px;
+  padding: 4px 10px 8px;
   text-align: left;
 }
 .player-name > * {
@@ -2701,32 +2810,42 @@ aside[data-slim] > .update {
 .player-bar .player-speed[data-fast] {
   color: var(--accent);
 }
-/* The line of the time at the lower edge. It is thin, but easy to press. */
+/* The line of the time lies inside the plate, under the name and the buttons: its ends
+   are round and stay off the rounded sides. It is thin, but easy to press. */
 .player-line {
   position: absolute;
-  right: 22px;
+  right: 20px;
   bottom: 0;
-  left: 22px;
-  height: 9px;
+  left: 53px;
+  height: 11px;
   cursor: pointer;
   touch-action: none;
 }
-.player-line::before,
-.player-line i {
-  content: "";
+.player-line > span {
   position: absolute;
-  inset: auto 0 1px;
-  height: 2px;
-  border-radius: 1px;
-  background: rgb(128 140 152 / 30%);
+  inset: auto 0 4px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  transition:
+    height 0.18s cubic-bezier(0.2, 0.9, 0.3, 1),
+    bottom 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
+/* It is moved, not stretched, and its end stays round. */
 .player-line i {
+  position: absolute;
+  inset: 0 100% 0 -100%;
+  border-radius: inherit;
   background: var(--accent);
-  transform-origin: 0 50%;
 }
-.player-line:is(:hover, :focus-visible)::before,
-.player-line:is(:hover, :focus-visible) i {
-  height: 4px;
+:root:not([data-still]) .player-line:not(:active) i[data-live] {
+  /* The time is told every quarter of a second. */
+  transition: translate 0.26s linear;
+}
+.player-line:is(:hover, :focus-visible, :active) > span {
+  bottom: 3px;
+  height: 5px;
 }
 /* No chat is open: the bar stands alone at the top. */
 .empty > .player-bar {
@@ -3833,8 +3952,10 @@ aside[data-slim] > .update {
   border-radius: 12px;
   background: var(--field);
 }
-/* The words are drawn by the mirror under the field, see RichText.tsx. */
+/* The words are drawn by the mirror under the field, see RichText.tsx. With the space of
+   other fields the caret would stand apart from the last letter, as after a blank. */
 .sheet .editor textarea {
+  padding: 9px 8px 10px;
   background: none;
 }
 .caption > .editor {
@@ -4030,8 +4151,30 @@ aside[data-slim] > .update {
 .news-list.all {
   max-height: 66vh;
 }
-.news-list h3 ~ h3 {
-  margin-top: 18px;
+.news-list section + section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.news-list section > h3 {
+  margin-top: 0;
+  font-size: 16px;
+}
+.news-list section[data-small] > h3 {
+  font-size: 14px;
+}
+.news-list h4 {
+  margin: 10px 0 2px;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 600;
+}
+.news-list > h4:first-child {
+  margin-top: 0;
+}
+.news-list h3 small {
+  margin-left: 4px;
+  font-weight: 400;
 }
 .news-list {
   max-height: 38vh;
@@ -4443,10 +4586,12 @@ div.read-line:hover {
   overflow: hidden;
   min-height: 0;
 }
-/* The search comes from above, the actions of the menu leave in the same time. */
+/* The search comes from above, the actions of the menu leave in the same time. Without a
+   height to begin from they would jump. */
 .reactions-top,
 .menu-fold {
   display: grid;
+  grid-template-rows: 1fr;
 }
 .reactions:not([data-open]) > .reactions-top,
 .menu-fold[data-away] {
@@ -4498,10 +4643,47 @@ div.read-line:hover {
   width: 322px;
   margin-left: min(0px, calc(100vw - var(--left, 0px) - 330px));
 }
+/* All the parts of the window go together, by one curve. */
 :root:not([data-still]) .context.sheet:has(.reactions) {
+  --unfold: 0.42s var(--soft);
   transition:
-    width 0.18s ease-out,
-    margin-left 0.18s ease-out;
+    width var(--unfold),
+    margin-left var(--unfold);
+}
+:root:not([data-still]) .reactions-line button {
+  transition: margin var(--unfold);
+}
+/* The rows come one after another, each emoji grows into its place. */
+:root:not([data-still])
+  .reactions[data-open]
+  .reactions-grid
+  > .reactions-bar:first-child
+  > button:nth-child(-n + 36) {
+  animation: bloom 0.34s var(--spring) backwards;
+  animation-delay: calc(60ms + var(--line, 0) * 34ms);
+}
+.reactions-grid > .reactions-bar:first-child > button {
+  &:nth-child(n + 7) {
+    --line: 1;
+  }
+  &:nth-child(n + 13) {
+    --line: 2;
+  }
+  &:nth-child(n + 19) {
+    --line: 3;
+  }
+  &:nth-child(n + 25) {
+    --line: 4;
+  }
+  &:nth-child(n + 31) {
+    --line: 5;
+  }
+}
+@keyframes bloom {
+  from {
+    opacity: 0;
+    transform: scale(0.35);
+  }
 }
 .reactions-rest .ribbon {
   margin: 6px 0 2px;
@@ -4743,6 +4925,22 @@ div.read-line:hover {
     transparent
   );
   mask-image: linear-gradient(#000 52%, transparent);
+}
+/* Under the title itself nothing is read any more. */
+.sheet.covered > header::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -16px;
+  opacity: 0;
+  background: linear-gradient(
+    color-mix(in srgb, var(--cover) 92%, transparent) 56%,
+    transparent
+  );
+  transition: opacity var(--quick);
+}
+.sheet.covered[data-scrolled] > header::before {
+  opacity: 1;
 }
 .sheet.covered > header strong {
   opacity: 0;
@@ -5647,20 +5845,77 @@ input[role="switch"]:disabled {
   padding: 11px 0;
   border-bottom: 1px solid var(--edge);
 }
+.record-author,
+.record-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.record-author .avatar {
+  width: 38px;
+  height: 38px;
+  font-size: 15px;
+}
+.record-author > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.record-author b i {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-right: 4px;
+}
+.record-author span:not(.avatar) {
+  display: block;
+  color: var(--dim);
+  font-size: 13px;
+}
+.record-author .record-dates {
+  margin-left: auto;
+  flex: none;
+  text-align: right;
+}
+.record-buttons {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (min-width: 500px) {
+  .records article > :not(.record-author) {
+    margin-left: 48px;
+  }
+}
+@media (max-width: 450px) {
+  .record-author {
+    flex-wrap: wrap;
+  }
+  .record-author > div:first-of-type {
+    flex: 1;
+  }
+  .record-author .record-dates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+  }
+}
 .records article small {
   display: block;
 }
 .records article p {
-  margin: 5px 0;
+  margin: 8px 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
 }
 .records article .deleted {
   display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 4px;
-  color: var(--danger) !important;
+  color: var(--dim);
+}
+.records article .deleted svg {
+  color: var(--danger);
 }
 .records .hit {
   display: block;
@@ -6316,9 +6571,6 @@ mark {
   position: relative;
   left: -200px;
   filter: drop-shadow(200px 0 0 var(--accent));
-}
-.row-line em.quiet {
-  background: rgb(128 140 152 / 55%);
 }
 .scam {
   margin-left: 8px;
@@ -7797,6 +8049,81 @@ span.cover :is(img, video, canvas) {
 .call-buttons .accept .icon {
   background: #3fb563;
 }
+.call.room {
+  outline: none;
+  top: calc(50% - 220px);
+  gap: 14px;
+  height: auto;
+  max-height: min(560px, 100vh - 24px);
+}
+.room-people,
+.room-link {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  cursor: default;
+}
+.room-people {
+  min-height: 130px;
+}
+.room-guest {
+  --loud: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+}
+.room-guest .avatar {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  box-shadow: 0 0 0 calc(var(--loud) * 4px) #3fb563;
+  transition: box-shadow 0.12s;
+}
+.room-guest > .guest-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-guest > .icon {
+  opacity: 0.6;
+}
+.room-link input {
+  height: 44px;
+  margin: 4px 0 8px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 12%);
+  color: #fff;
+  text-align: center;
+  user-select: text;
+}
+.room-link .row {
+  flex: none;
+  color: #fff;
+}
+.room-link .row > span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-link .row:hover {
+  background: rgb(255 255 255 / 10%);
+}
+.call.folded > :is(.room-people, .room-link) {
+  display: none;
+}
+.call.folded .room-share {
+  display: none;
+}
 .call.folded {
   top: 12px;
   left: calc(50% - 160px);
@@ -7940,11 +8267,11 @@ span.cover :is(img, video, canvas) {
     }
   }
   .context[open] {
-    transform-origin: 0 0;
+    transform-origin: var(--from-x, 0) 0;
     animation: open-menu var(--menu-in) var(--spring);
   }
   .context.up[open] {
-    transform-origin: 0 100%;
+    transform-origin: var(--from-x, 0) 100%;
   }
   .status-sheet[open] {
     transform-origin: 50% 0;
@@ -7970,6 +8297,14 @@ span.cover :is(img, video, canvas) {
     pointer-events: none;
     animation: close-box var(--box-out) var(--leave) forwards !important;
   }
+  /* What is inside goes with it and does not begin again. */
+  .leaving * {
+    animation: none;
+  }
+  .leaving::backdrop {
+    background: none;
+    animation: none;
+  }
   .leaving.sheet {
     display: flex;
     flex-direction: column;
@@ -7980,10 +8315,66 @@ span.cover :is(img, video, canvas) {
   }
   .leaving.drawer {
     box-shadow: var(--lift-high);
-    animation: lift-menu var(--box-out) var(--leave) forwards !important;
+    animation: lift-menu 0.32s var(--leave) forwards !important;
   }
   .leaving.context,
   .leaving.emoji-panel {
+    animation: close-menu var(--menu-out) var(--leave) forwards !important;
+  }
+  :is(.leaving.context, .leaving.drawer, .leaving.emoji-panel) > * {
+    animation: fade-out calc(var(--menu-out) * 0.75) ease-in forwards !important;
+  }
+  /* The messages are already there under it. */
+  .splash.leaving {
+    position: fixed;
+    inset: var(--bar) 0 0;
+    animation: fade-out 0.24s var(--leave) forwards !important;
+  }
+  .player-bar.leaving,
+  .pinned.leaving {
+    margin: 0;
+    animation: fade-out 0.16s ease-in forwards !important;
+  }
+  .player-bar[data-fresh] + .pinned {
+    animation:
+      fade var(--swap) var(--soft),
+      from-above 0.24s var(--soft);
+  }
+  .conversation:has(> .player-bar.leaving) > .pinned:not(.leaving) {
+    animation:
+      fade var(--swap) var(--soft),
+      from-below 0.24s var(--soft);
+  }
+  .records > *,
+  .composer > .keys {
+    animation: fade 0.2s var(--soft);
+  }
+  .suggest {
+    animation: suggest-in 0.2s var(--soft);
+  }
+  .suggest.faces {
+    animation:
+      suggest-in 0.2s var(--soft),
+      melt-left 1s linear both,
+      melt-right 1s linear both;
+    animation-timeline: auto, scroll(self inline), scroll(self inline);
+    animation-range:
+      normal,
+      0 26px,
+      calc(100% - 26px) 100%;
+  }
+  .suggest.leaving,
+  .jump.leaving {
+    animation: suggest-out 0.14s ease-in forwards !important;
+  }
+  .attached-list > :not(.withdrawn) {
+    animation: fade 0.18s var(--soft);
+  }
+  .afloat {
+    transform-origin: 100% 0;
+    animation: open-menu var(--menu-in) var(--spring);
+  }
+  .afloat.leaving {
     animation: close-menu var(--menu-out) var(--leave) forwards !important;
   }
   .viewer {
@@ -8078,14 +8469,14 @@ span.cover :is(img, video, canvas) {
   .reactions-top,
   .menu-fold {
     transition:
-      grid-template-rows 0.26s var(--ease),
-      opacity 0.2s;
+      grid-template-rows var(--unfold),
+      opacity 0.26s;
   }
   .reactions-found {
     animation: fade 0.14s var(--soft);
   }
   .reactions-more .icon {
-    transition: rotate 0.24s;
+    transition: rotate var(--unfold);
   }
   /* The cover steps back while the music waits. */
   .deck-art {
@@ -8168,14 +8559,46 @@ span.cover :is(img, video, canvas) {
     opacity: 0;
   }
 }
+/* It goes back into its button. The plate stays whole at first: glass that is half gone
+   shows sharp words through its own. */
 @keyframes close-menu {
   from {
     opacity: var(--from-opacity, 1);
     transform: var(--from-transform, none);
   }
+  40% {
+    opacity: var(--from-opacity, 1);
+  }
   to {
     opacity: 0;
-    transform: scale(0.92);
+    transform: scale(0.76);
+  }
+}
+@keyframes suggest-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes suggest-out {
+  to {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+@keyframes from-above {
+  from {
+    translate: 0 -52px;
+  }
+}
+@keyframes from-below {
+  from {
+    translate: 0 52px;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
   }
 }
 @keyframes photo-right {
@@ -8211,6 +8634,9 @@ span.cover :is(img, video, canvas) {
   from {
     opacity: 0;
     transform: translateY(8px) scale(0.97);
+  }
+  45% {
+    opacity: 1;
   }
 }
 @keyframes close-box {
@@ -8258,12 +8684,12 @@ span.cover :is(img, video, canvas) {
   }
 }
 @keyframes lift-menu {
-  60% {
-    opacity: 0.5;
+  45% {
+    opacity: 1;
   }
   to {
     opacity: 0;
-    transform: scale(0.84);
+    transform: scale(0.66);
   }
 }
 @keyframes page-in {

@@ -4,9 +4,9 @@ import { defineConfig } from "vite"
 import tailwind from "@tailwindcss/vite"
 
 // The folder local is for a build of one's own: another name (name.txt) and another
-// emoji font (emoji.ttf). It is in .gitignore and never gets into a release.
+// emoji font (emoji.ttf). It is in .gitignore and never gets into a release. PLAIN=1 leaves it out.
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url))
-const local = (name: string) => (existsSync(at("local/" + name)) ? at("local/" + name) : "")
+const local = (name: string) => (!process.env.PLAIN && existsSync(at("local/" + name)) ? at("local/" + name) : "")
 const name =
   (local("name.txt") && readFileSync(local("name.txt"), "utf8").replace(/^\ufeff/, "").trim()) ||
   "Potsangram"
