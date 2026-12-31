@@ -308,6 +308,7 @@ try {
     await p.evaluate(() => localStorage.setItem("fresh", "kept"))
     const home = fs.existsSync(former) ? former : profile
     fs.writeFileSync(path.join(home, "kept.txt"), "kept")
+    await p.evaluate(() => (window.former = true))
     const renew = p.locator("button.update")
     const seen = await renew.waitFor({ timeout: 40_000 }).then(
       () => true,
@@ -334,7 +335,13 @@ try {
     await until("замена программы", () => sum(exe) === next, 180)
     await browser?.close().catch(() => {})
     browser = undefined
-    p = await page()
+    // The files are new already while the former program is still closing. Its page answers till
+    // the end, and is not the one that is meant.
+    p = await until("окно новой версии", async () => {
+      const now = await page()
+      if (!(await now.evaluate(() => window.former))) return now
+      await browser.close()
+    })
     const kept = async () => {
       await number(p)
       const seen = await p.evaluate(() => localStorage.getItem("fresh"))
