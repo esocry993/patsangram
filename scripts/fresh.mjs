@@ -186,15 +186,52 @@ async function number(p) {
   assert.doesNotMatch(said, /API|my\.telegram\.org/)
 }
 
+// How many windows of the program Windows itself shows. A page does not notice that its window was
+// hidden, and one that stays there unseen would take every press on the screen.
+function windows() {
+  const code = `
+    $ErrorActionPreference = "Stop"
+    Add-Type 'using System; using System.Runtime.InteropServices; public class Seen {
+      delegate bool Each(IntPtr w, IntPtr l);
+      [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l);
+      [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+      [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint id);
+      [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, int[] r);
+      public static int Of(uint own) {
+        int n = 0;
+        EnumWindows((w, l) => {
+          uint id; int[] r = new int[4];
+          GetWindowThreadProcessId(w, out id);
+          if (id == own && IsWindowVisible(w) && GetWindowRect(w, r) && r[2] - r[0] > 100 && r[3] - r[1] > 100) n++;
+          return true;
+        }, IntPtr.Zero);
+        return n;
+      }
+    }'
+    $sum = 0
+    Get-Process | Where-Object { $_.Path -eq $env:SEEN } | ForEach-Object { $sum += [Seen]::Of($_.Id) }
+    $sum`
+  const shell = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+  const said = execFileSync(shell, ["-NoProfile", "-Command", code], {
+    // The newer PowerShell of GitHub would send this one to the modules of its own.
+    env: { ...process.env, SEEN: exe, PSModulePath: undefined },
+    encoding: "utf8",
+  })
+  return Number(said.trim())
+}
+
 // The photo window is a page of its own and gets from the program what it has to show. The photo
 // is made up, so it cannot be loaded, and the window has to say that.
-async function photo(p) {
-  const key = "ab".repeat(16)
+// Between two photos the window is not gone: it hides with nothing in it and waits for the next
+// one, so the second goes into a page that is already there.
+async function photo(p, sign, was) {
+  const key = sign.repeat(16)
   const file = {
     ...{ key, kind: "photo", name: "", size: 1, width: 400, height: 300 },
     ...{ ready: false, progress: null, failed: false, locked: false },
   }
-  const album = { chat: 0, shots: [{ file, title: "Проверка", date: 1 }] }
+  const title = "Проверка " + sign
+  const album = { chat: 0, shots: [{ file, title, date: 1 }] }
   await p.evaluate(
     (all) =>
       window.__TAURI_INTERNALS__.invoke("viewer", all, {
@@ -202,10 +239,12 @@ async function photo(p) {
       }),
     { key, album, full: false, secret: false },
   )
-  const view = await until("окно фото", async () => {
+  const view = await until("окно фото", () => {
     const all = browser.contexts().flatMap((c) => c.pages())
-    for (const v of all) if (v.url().includes("view=" + key)) return v
+    return all.find((v) => /#view=[0-9a-f]{32}&/.test(v.url()))
   })
+  if (was) assert.equal(view, was, "Окно фото то же самое")
+  await view.locator(".viewer", { hasText: title }).waitFor()
   const hasText = await told(view, "Фото")
   await view.locator(".viewer-who b", { hasText }).waitFor()
   await (await button(view, "Повторить")).waitFor()
@@ -215,8 +254,13 @@ async function photo(p) {
     const frame = document.querySelector(".viewer")
     return frame && Number(getComputedStyle(frame).opacity) > 0
   })
+  assert.equal(windows(), 2, "Окно фото видно рядом с главным")
   await (await button(view, "Закрыть")).click()
-  await until("закрытие окна фото", () => view.isClosed())
+  await until("закрытие окна фото", () =>
+    view.evaluate(() => !document.querySelector(".viewer") && !window.album),
+  )
+  await until("окно фото спрятано", () => windows() === 1, 20)
+  return view
 }
 
 try {
@@ -230,8 +274,8 @@ try {
   await number(p)
   await shot(p, "2-phone")
   say("приветствие, потом номер телефона, ключей никто не просит")
-  await photo(p)
-  say("окно фото получает то, что показывать")
+  await photo(p, "cd", await photo(p, "ab"))
+  say("окно фото получает то, что показывать, прячется и показывает следующее")
   if (process.env.NO_TELEGRAM) say("ответ Telegram не проверялся")
   else {
     await (await button(p, "Войти по QR-коду")).click()
