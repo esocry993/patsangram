@@ -25,17 +25,21 @@ export function PeoplePick({
   action,
   without,
   busy,
+  past,
   close,
   done,
 }: {
   title: string
   action: (n: number) => string
+  // Telegram can give the last words of a small group to those who come.
+  past?: boolean
   // Those who are there already.
   without?: number[]
   busy?: boolean
   close: () => void
-  done: (ids: number[]) => void
+  done: (ids: number[], past: boolean) => void
 }) {
+  const [given, setGiven] = useState(true)
   const [all, setAll] = useState<Contact[]>()
   const [ids, setIds] = useState<number[]>([])
   const [query, setQuery] = useState("")
@@ -88,9 +92,23 @@ export function PeoplePick({
         {rows && !rows.length && <small>Никого не нашлось</small>}
       </div>
       <footer>
+        {past && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={given}
+              onChange={(e) => setGiven(e.target.checked)}
+            />
+            Показать последние 100 сообщений
+          </label>
+        )}
         <div className="buttons">
           <button onClick={close}>Отмена</button>
-          <button className="primary" disabled={busy} onClick={() => done(ids)}>
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={() => done(ids, !!past && given)}
+          >
             {action(ids.length)}
           </button>
         </div>

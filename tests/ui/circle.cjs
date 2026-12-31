@@ -23,7 +23,94 @@ async function prepare(p, rows) {
 const open = (p, id) => p.locator(`.bubble[data-mid="${id}"]`)
 const share = (b) => b.locator(".round-around").getAttribute("aria-valuenow").then(Number)
 
+// The circle has stopped growing.
+const grown = (p, id) => p.waitForFunction((id) => { const e = document.querySelector(`[data-mid="${id}"] .round-video`); return e && !e.getAnimations({ subtree: true }).some((a) => a.transitionProperty === "width") }, id)
+
 module.exports = {
+  async "a round video is large while it is watched"(p) {
+    const line = (id) => message(id, "Строка " + id, [], { out: id % 3 === 0 })
+    await p.evaluate(() => document.documentElement.removeAttribute("data-still"))
+    await prepare(p, [...Array.from({ length: 14 }, (_, i) => line(60 + i)), round(101), ...Array.from({ length: 28 }, (_, i) => line(102 + i)), round(131)])
+    const at = (id) => p.evaluate((id) => { const r = document.querySelector(`[data-mid="${id}"] .round-video`)?.getBoundingClientRect(); return r && [r.top, r.bottom, r.width].map(Math.round) }, id)
+    const sight = await p.evaluate(() => { const list = document.querySelector("#timeline [data-virtuoso-scroller]"), r = list.getBoundingClientRect(), s = getComputedStyle(list); return [r.top + parseFloat(s.getPropertyValue("--high")), r.bottom - parseFloat(s.getPropertyValue("--low"))].map(Math.round) })
+    const large = Math.round(await p.evaluate(() => Math.min(360, innerHeight * 0.58)))
+    // Every frame of the way, as it is drawn: the width only grows, without a jump.
+    const watch = (id) => p.evaluate((id) => { window.steps = new Promise((done) => { const l = [], t0 = performance.now(); const go = () => { const r = document.querySelector(`[data-mid="${id}"] .round-video`)?.getBoundingClientRect(); if (r) l.push([r.width, r.top, r.bottom]); performance.now() - t0 < 900 ? requestAnimationFrame(() => setTimeout(go)) : done(l) }; go() }) }, id)
+    const smooth = (l, up) => { for (let i = 1; i < l.length; i++) assert.ok(up ? l[i][0] >= l[i - 1][0] - 0.5 : l[i][0] <= l[i - 1][0] + 0.5, "шаг " + i); assert.ok(l.filter(([w]) => w > 221 && w < large - 1).length >= 4, "кадров по пути мало") }
+    // The last one grows upwards, the end of the chat stays in its place.
+    const small = await at(131)
+    assert.equal(small[2], 220)
+    await watch(131)
+    await open(p, 131).getByLabel("Смотреть со звуком").click()
+    await p.waitForFunction(() => film()?.currentTime > 0)
+    await p.evaluate(() => { film().loop = true })
+    const way = await p.evaluate(() => steps)
+    smooth(way, true)
+    assert.ok(way.every(([, , b]) => Math.abs(b - small[1]) < 3), "низ уехал: " + Math.max(...way.map(([, , b]) => Math.abs(b - small[1]))))
+    assert.equal((await at(131))[2], large)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/round-large.png" })
+    // A pause leaves it large, the end makes it small again.
+    await open(p, 131).getByLabel("Пауза").click()
+    await p.waitForTimeout(300)
+    assert.equal((await at(131))[2], large)
+    await watch(131)
+    await p.getByLabel("Закрыть плеер").click()
+    smooth(await p.evaluate(() => steps), false)
+    assert.deepEqual(await at(131), small)
+    // In the middle, half under the line for the message: it comes out whole.
+    await p.evaluate((low) => { const list = document.querySelector("#timeline [data-virtuoso-scroller]"); list.scrollTop = 0 }, sight[1])
+    await open(p, 101).locator(".round-video").waitFor()
+    for (let i = 0; i < 30; i++) {
+      const [top] = await at(101)
+      const by = Math.round(top - (sight[1] - 90))
+      if (Math.abs(by) < 3) break
+      await p.evaluate((by) => { document.querySelector("#timeline [data-virtuoso-scroller]").scrollTop += by }, by)
+      await p.waitForTimeout(60)
+    }
+    const half = await at(101)
+    assert.ok(half[1] > sight[1] + 40, JSON.stringify([half, sight]))
+    await watch(101)
+    await p.mouse.click(await p.evaluate(() => { const r = document.querySelector('[data-mid="101"] .round-video').getBoundingClientRect(); return r.left + r.width / 2 }), half[0] + 60)
+    await p.waitForFunction(() => film()?.currentTime > 0)
+    await p.evaluate(() => { film().loop = true })
+    const out = await p.evaluate(() => steps)
+    smooth(out, true)
+    const whole = await at(101)
+    assert.ok(whole[0] >= sight[0] && whole[1] <= sight[1], JSON.stringify([whole, sight]))
+    const hops = out.slice(1).map(([, t], i) => Math.abs(t - out[i][1]))
+    assert.ok(Math.max(...hops) < 90, "рывок " + Math.max(...hops))
+    // It is away above, whole or nearly so, and what is read stays where it is when it ends.
+    for (const away of [260, 600, 430]) {
+    if (away > 260) {
+      await p.waitForTimeout(200)
+      await p.locator(".player-bar").waitFor({ state: "detached" })
+      await p.evaluate(() => { const list = document.querySelector("#timeline [data-virtuoso-scroller]"); list.scrollTop = 0 })
+      await open(p, 101).locator(".round-video").waitFor()
+      await open(p, 101).getByLabel("Смотреть со звуком").click()
+      await p.waitForFunction(() => film()?.currentTime > 0)
+      await p.evaluate(() => { film().loop = true })
+      await grown(p, 101)
+    }
+    // 430: only its lower edge is left, under the bar of the player.
+    await p.evaluate(([away, bottom]) => { document.querySelector("#timeline [data-virtuoso-scroller]").scrollTop += away === 430 ? bottom - 60 : away }, [away, (await at(101))[1]])
+    if (away > 260) await p.locator(".afloat").waitFor()
+    await p.waitForTimeout(250)
+    const places = () => p.evaluate((sight) => Object.fromEntries([...document.querySelectorAll("#timeline [data-mid]")].map((e) => [e.dataset.mid, Math.round(e.getBoundingClientRect().top)]).filter(([, t]) => t > sight[0] && t < sight[1])), sight)
+    const read = await places()
+    await p.getByLabel("Закрыть плеер").click()
+    await p.waitForTimeout(500)
+    const after = await places()
+    assert.ok(Object.keys(read).length > 5)
+    for (const [id, top] of Object.entries(read)) assert.ok(id in after && Math.abs(after[id] - top) <= 2, away + " " + id + ": " + top + " → " + after[id])
+    }
+    // Who does not like it keeps the small one.
+    await p.evaluate(() => { const s = JSON.parse(localStorage.getItem("potsangram.settings") ?? "{}"); localStorage.setItem("potsangram.settings", JSON.stringify({ ...s, roundLarge: false })) })
+    await p.reload()
+    await prepare(p, [round(103)])
+    await open(p, 103).getByLabel("Смотреть со звуком").click()
+    await p.waitForFunction(() => film()?.currentTime > 0.3)
+    assert.equal((await at(103))[2], 220)
+  },
   async "a round video has the bar of a voice, with a pause and a speed"(p) {
     await prepare(p, [voice(101), round(102), round(103)])
     const b = open(p, 103)
@@ -33,9 +120,8 @@ module.exports = {
     assert.equal(await b.locator(".length").innerText(), "0:03")
     assert.ok(await b.locator(".unheard").evaluate((e) => e.getBoundingClientRect().width > 5))
     assert.equal(await open(p, 102).locator(".unheard").evaluate((e) => e.getBoundingClientRect().width), 0)
-    const box = await b.locator(".round-video").boundingBox()
-    const middle = [box.x + 110, box.y + 110]
-    await p.mouse.click(...middle)
+    const press = async () => { const r = await b.locator(".round-video").boundingBox(); await p.mouse.click(r.x + r.width / 2, r.y + r.height / 2) }
+    await press()
     await p.waitForFunction(() => film()?.currentTime > 0.15 && !film().muted && "seen" in film().dataset)
     // From the start, in its own circle, and the silent one waits under it.
     assert.ok(await p.evaluate(() => film().currentTime < 1.5))
@@ -48,14 +134,14 @@ module.exports = {
     await p.getByLabel("Скорость 1×").click()
     await p.getByLabel("Скорость 1.5×").click()
     assert.equal(await p.evaluate(() => film().playbackRate), 2)
-    await p.mouse.click(...middle)
+    await press()
     await p.waitForFunction(() => film().paused)
     await b.getByLabel("Продолжить").waitFor()
     const at = await p.evaluate(() => film().currentTime)
     await p.waitForTimeout(200)
     assert.equal(await p.evaluate(() => film().currentTime), at)
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/round-paused.png" })
-    await p.mouse.click(...middle)
+    await press()
     await p.waitForFunction((at) => !film().paused && film().currentTime > at, at)
     // The end gives the circle back to the silent one.
     await p.locator(".player-bar").waitFor({ state: "detached" })
@@ -71,11 +157,15 @@ module.exports = {
   async "a round video is led around its circle"(p) {
     await prepare(p, [round(103)])
     const b = open(p, 103)
-    const box = await b.locator(".round-video").boundingBox()
-    const spot = (turn, r = 98) => [box.x + 110 + r * Math.sin(turn * 2 * Math.PI), box.y + 110 - r * Math.cos(turn * 2 * Math.PI)]
+    let box = await b.locator(".round-video").boundingBox()
+    const spot = (turn, r = 98) => { const k = box.width / 220; return [box.x + (110 + r * Math.sin(turn * 2 * Math.PI)) * k, box.y + (110 - r * Math.cos(turn * 2 * Math.PI)) * k] }
     // The band is a part of the button until something is heard.
     await p.mouse.click(...spot(0.25))
     await p.waitForFunction(() => film()?.currentTime > 0 && film().duration > 0)
+    await p.evaluate(() => { film().loop = true })
+    await grown(p, 103)
+    box = await b.locator(".round-video").boundingBox()
+    assert.ok(box.width > 300, String(box.width))
     const whole = await p.evaluate(() => film().duration)
     const now = () => p.evaluate(() => film().currentTime)
     await p.mouse.move(...spot(0.25))
@@ -101,7 +191,7 @@ module.exports = {
     await p.waitForFunction((from) => !film().paused && film().currentTime > from, whole * 0.3)
     assert.equal(await p.locator(".pick-bar").count(), 0)
     // A paused one stays paused at its new place.
-    await p.mouse.click(box.x + 110, box.y + 110)
+    await p.mouse.click(...spot(0, 0))
     await p.waitForFunction(() => film().paused)
     await p.mouse.click(...spot(0.4))
     await p.waitForTimeout(150)
@@ -119,7 +209,7 @@ module.exports = {
     await p.waitForFunction((to) => Math.abs(film().currentTime - to) < 0.1, whole * 0.7)
     await p.mouse.up()
     // Let go at the end, it ends.
-    await p.mouse.click(box.x + 110, box.y + 110)
+    await p.mouse.click(...spot(0, 0))
     await p.waitForFunction(() => !film().paused)
     await p.mouse.move(...spot(0.8))
     await p.mouse.down()

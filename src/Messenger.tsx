@@ -4,7 +4,11 @@ import {
   useLayoutEffect,
   useState,
   useRef,
+  type ReactNode,
 } from "react"
+import { drawAhead } from "./EmojiSearch"
+import { column } from "./flow"
+import { useFarewell, useVacancy } from "./motion"
 import { AccountList, short } from "./AccountList"
 import { arrived, folded, keepFolded, useAccounts, whyNot } from "./roster"
 import {
@@ -37,13 +41,15 @@ import { TextMenu } from "./TextMenu"
 import { Icon } from "./icons"
 import { MessageSearch } from "./MessageSearch"
 import { Peek } from "./Peek"
+import { Fx } from "./Fx"
+import { Interpreter, useInterpreter } from "./Interpreter"
 import { Pinned } from "./Pinned"
 import { PlayerBar } from "./PlayerBar"
 import { known, Profile, profile } from "./Profile"
 import { Ring } from "./Stories"
 import { Fresh } from "./Update"
 import { Behind, Sheet, type Point } from "./Picker"
-import { account } from "./ipc"
+import { account, invoke } from "./ipc"
 import { quietly } from "./native"
 import { SettingsView, type Section } from "./SettingsView"
 import { StarsHome } from "./Ledger"
@@ -114,6 +120,15 @@ export function Messenger({ network, authError }: Props) {
   useLayoutEffect(() => {
     if (there) arrived()
   }, [there])
+  useEffect(() => (there ? drawAhead() : undefined), [there])
+  // The window of photos takes long to start: it does so while nothing else is asked for.
+  useEffect(() => {
+    if (!there) return
+    const timer = setTimeout(() => {
+      invoke("ready_viewer").catch(() => {})
+    }, 2500)
+    return () => clearTimeout(timer)
+  }, [there])
   const [screens, setScreens] = useState<Window[]>([])
   const window_ = screens.at(-1)
   const show = (screen?: Window) => setScreens(screen ? [screen] : [])
@@ -178,6 +193,10 @@ export function Messenger({ network, authError }: Props) {
     if (chosen === false) setPicks(undefined)
   }, [chosen])
   const selected = data?.current ?? undefined
+  // The chat of the list: the comments under a post belong to its channel.
+  const listed = useRef(0)
+  if (!discussion) listed.current = chat
+  const tongue = useInterpreter(selected, data?.messages ?? [])
   // A channel has a colour of its own.
   const tone = selected?.kind === "channel" ? selected.tone : undefined
   const sign = useSign(selected?.sign, tone ?? 0)
@@ -350,6 +369,8 @@ export function Messenger({ network, authError }: Props) {
         />
         {data && selected ? (
           <div
+            ref={column}
+            data-chat={listed.current}
             className={"conversation" + (tone === undefined ? "" : " tinted")}
             style={
               tone === undefined
@@ -360,10 +381,11 @@ export function Messenger({ network, authError }: Props) {
                   } as React.CSSProperties)
             }
           >
-            <Walls own={wall} />
-            <Walls own={wall} edge />
+            <Walls own={wall} chat={listed.current} />
+            <Walls own={wall} chat={listed.current} edge />
             {discussion ? (
-              <header className="chat-head discussion-head">
+              // Another head, not the same one with other words in it: they change places.
+              <header key="talk" className="chat-head discussion-head">
                 <button
                   className="person"
                   aria-label="Назад в канал"
@@ -383,7 +405,7 @@ export function Messenger({ network, authError }: Props) {
                 </button>
               </header>
             ) : (
-              <header className="chat-head">
+              <header key={"head" + listed.current} className="chat-head">
                 <span className="head-side">
                   <button
                     className="flat back"
@@ -394,6 +416,7 @@ export function Messenger({ network, authError }: Props) {
                   </button>
                 </span>
                 <button
+                  key={selected.id}
                   className="person"
                   aria-label="Открыть профиль"
                   onClick={() => show({ kind: "profile", id: selected.id })}
@@ -473,8 +496,16 @@ export function Messenger({ network, authError }: Props) {
                 show={(id) => setSeek({ id, time: Date.now() })}
               />
             )}
+            {tongue && selected && (
+              <Interpreter
+                key={"tongue" + chat}
+                chat={selected}
+                from={tongue}
+              />
+            )}
             <Timeline
-              key={key + "/" + data.anchor}
+              key={[key, data.anchor, data.mark ?? 0].join("/")}
+              who={listed.current}
               comments={comments}
               restore={
                 place.current?.channel === chat ? place.current : undefined
@@ -546,11 +577,9 @@ export function Messenger({ network, authError }: Props) {
             )}
           </div>
         ) : (
-          <div className="empty">
-            <Walls />
+          <Vacant>
             <PlayerBar jump={jump} />
-            <span className="pill">Выберите, кому хотели бы написать</span>
-          </div>
+          </Vacant>
         )}
         {window_?.kind === "menu" && data && (
           <Drawer
@@ -857,14 +886,15 @@ export function Messenger({ network, authError }: Props) {
           room={(link) => !data?.room && setInvited({ link })}
           report={setNotice}
         />
+        <Fx />
         <TextMenu />
         <Blast />
         <Fresh />
         <ZoomLayer />
         {(notice || error || authError) && (
-          <div className="notice" role="alert">
+          <Notice key={notice || error || authError}>
             {notice || error || authError}
-          </div>
+          </Notice>
         )}
       </main>
     </Give>
@@ -894,7 +924,7 @@ function Status({
     )
   if (typing)
     return (
-      <small className="online typing">
+      <small key="typing" className="online typing">
         {typing.name ? typing.name + " " : ""}
         {typing.action}
         <i />
@@ -902,8 +932,12 @@ function Status({
         <i />
       </small>
     )
-  if (saved) return <small>видно только вам</small>
-  return <small className={presence?.kind}>{status(presence)}</small>
+  if (saved) return <small key="saved">видно только вам</small>
+  return (
+    <small key={presence?.kind} className={presence?.kind}>
+      {status(presence)}
+    </small>
+  )
 }
 
 function Drawer({
@@ -1019,16 +1053,10 @@ function Drawer({
         <AccountList close={close} />
       </div>
       <nav>
-        {rows.map(([icon, label, run], i) => (
+        {rows.map(([icon, label, run]) => (
           <button
             className={"row" + (icon === "outline-star" ? " own" : "")}
             key={label}
-            style={
-              {
-                "--row": i,
-                "--rest": rows.length - 1 - i,
-              } as React.CSSProperties
-            }
             role={icon === "moon" ? "switch" : undefined}
             aria-checked={icon === "moon" ? theme !== "light" : undefined}
             onClick={run}
@@ -1043,5 +1071,26 @@ function Drawer({
         ))}
       </nav>
     </Sheet>
+  )
+}
+function Notice({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useFarewell(ref)
+  return (
+    <div className="notice" role="alert" ref={ref}>
+      {children}
+    </div>
+  )
+}
+// No chat is open.
+function Vacant({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useVacancy(ref)
+  return (
+    <div className="empty" ref={ref}>
+      <Walls />
+      {children}
+      <span className="pill">Выберите, кому хотели бы написать</span>
+    </div>
   )
 }

@@ -1,36 +1,55 @@
 import { useEffect, useState } from "react"
 import { command, explain, type Dialog, type How, type Message } from "./inbox"
+import { EffectPick } from "./Fx"
 import { Aside } from "./Media"
 import { Menu } from "./Menu"
+import { ClockField, DayField } from "./Moment"
 import { inspect } from "./native"
+import { usePerks } from "./perks"
 import { Sheet, type Point } from "./Picker"
 import { useSettings } from "./settings"
 import { Bubble } from "./Timeline"
 import { wallpaper } from "./walls"
 import { day, time } from "./when"
 
+// Something of which blocks can be made: a heading, a list, a quote, a line, code, a table.
+const marked =
+  /^(#{1,6} \S|[-*•] \S|[1-9]\d*\. \S|> \S|---$|```)|^\|.*\|[ \t]*\n\|[ :|-]*--/m
 // The other ways to send, by a right click on the button.
 export function HowMenu({
   at,
   chat,
+  text = "",
   send,
+  rewrite,
   close,
 }: {
   at: Point
+  // The words can be put in another way first.
+  rewrite?: () => void
   // Nobody comes online in a group or in the own notes.
   chat?: Dialog
+  // What is written, when nothing goes together with it.
+  text?: string
   send: (how: How) => void
   close: () => void
 }) {
   const [when, setWhen] = useState(false)
+  const [effects, setEffects] = useState(false)
+  const { effects: known, premium } = usePerks()
+  if (effects)
+    return (
+      <EffectPick at={at} pick={(effect) => send({ effect })} close={close} />
+    )
   if (when)
     return (
       <When
         title={chat?.saved ? "Напомнить" : "Отправить позже"}
-        done={(at) => {
+        done={(at, every) => {
           close()
-          send({ at })
+          send({ at, ...(every && { every }) })
         }}
+        again
         close={close}
       />
     )
@@ -44,6 +63,25 @@ export function HowMenu({
           icon: "belloff",
           label: "Без звука¦отправить",
           run: () => send({ silent: true }),
+        },
+        chat?.kind === "user" &&
+          !chat.saved &&
+          known.length > 0 && {
+            icon: "spark",
+            label: "С эффектом…",
+            stay: true,
+            run: () => setEffects(true),
+          },
+        premium &&
+          marked.test(text) && {
+            icon: "notes",
+            label: "Как статью¦отправить",
+            run: () => send({ rich: true }),
+          },
+        rewrite && {
+          icon: "translate",
+          label: "Перевести или переписать…",
+          run: rewrite,
         },
         {
           icon: "clock",
@@ -79,17 +117,35 @@ export function moments(now = new Date()): [string, Date][] {
   ]
   return all.filter(([, d]) => d.getTime() > now.getTime() + 60_000)
 }
+// A message can go out again and again, with the subscription.
+const periods: [number, string][] = [
+  [0, "Не повторять"],
+  [1, "Каждый день"],
+  [7, "Каждую неделю"],
+  [14, "Каждые две недели"],
+  [30, "Каждый месяц"],
+  [91, "Каждые три месяца"],
+  [182, "Каждые полгода"],
+  [365, "Каждый год"],
+]
+const named = (every: number) =>
+  periods.find(([days]) => days * 86400 === every)?.[1].toLowerCase()
 export function When({
   title,
   start,
+  again,
   done,
   close,
 }: {
   title: string
   start?: number
-  done: (at: number) => void
+  // It is a new message, only that one can be repeated.
+  again?: boolean
+  done: (at: number, every: number) => void
   close: () => void
 }) {
+  const { premium } = usePerks()
+  const [every, setEvery] = useState(0)
   const [value, setValue] = useState(() =>
     local(new Date(start ? start * 1000 : Date.now() + 3600_000)),
   )
@@ -106,7 +162,7 @@ export function When({
         onSubmit={(e) => {
           e.preventDefault()
           e.stopPropagation()
-          if (!soon && !far) done(at)
+          if (!soon && !far) done(at, every)
         }}
       >
         <div className="chips">
@@ -124,20 +180,31 @@ export function When({
           ))}
         </div>
         <div className="moment">
-          <input
-            type="date"
-            aria-label="День"
+          <DayField
             value={value.day}
             min={local(new Date()).day}
-            onChange={(e) => setValue({ ...value, day: e.target.value })}
+            change={(day) => setValue({ ...value, day })}
           />
-          <input
-            type="time"
-            aria-label="Время"
+          <ClockField
             value={value.clock}
-            onChange={(e) => setValue({ ...value, clock: e.target.value })}
+            change={(clock) => setValue({ ...value, clock })}
           />
         </div>
+        {again && premium && (
+          <label className="option">
+            <span>Повторять</span>
+            <select
+              value={every}
+              onChange={(e) => setEvery(Number(e.target.value))}
+            >
+              {periods.map(([days, label]) => (
+                <option key={days} value={days * 86400}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button className="primary wide" disabled={soon || far}>
           {soon
             ? "Это время уже прошло"
@@ -150,7 +217,7 @@ export function When({
   )
 }
 
-type Row = { at: number; message: Message }
+type Row = { at: number; every?: number; message: Message }
 const nothing = () => {}
 // What waits in one chat for its time.
 export function Waiting({
@@ -207,6 +274,7 @@ export function Waiting({
                 {r.at < 0
                   ? "Когда будет в сети"
                   : day(r.at) + " в " + time(r.at)}
+                {!!r.every && ", " + named(r.every)}
               </div>
               <Bubble
                 message={{ ...r.message, date: r.at > 0 ? r.at : 0 }}

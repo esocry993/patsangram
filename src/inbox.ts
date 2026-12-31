@@ -2,7 +2,8 @@ import type { Paint } from "./Backdrop"
 import type { Guest } from "./call/crowd"
 import type { Entity } from "./format"
 import { invoke } from "./ipc"
-import { useEffect, useState } from "react"
+import { tellPerks } from "./perks"
+import { useEffect, useRef, useState } from "react"
 import { group, type Row } from "./rows"
 import { plural, type Presence } from "./when"
 
@@ -68,12 +69,23 @@ export type Link = {
   photo: import("./Media").Attachment | null
 }
 // How a message goes out. -1 means when the other side comes online.
-export type How = { silent?: boolean; at?: number }
+// The effect is that of Fx.tsx, by its number.
+// With "every" it goes out again after so many seconds.
+export type How = {
+  silent?: boolean
+  at?: number
+  effect?: string
+  every?: number
+  // Headings, lists and tables are made of the marks in the text.
+  rich?: boolean
+}
 export type Quote = { text: string; entities: Entity[]; position: number }
 export type Folder = {
   id: number
   name: { text: string; entities: Entity[] }
   icon: string
+  // From 0 to 6, -1 without a colour.
+  color: number
   unread: number
   loud: boolean
   more: boolean
@@ -127,6 +139,10 @@ export interface Message {
   call: Past | null
   gift: Present | null
   poll: Poll | null
+  // A list of things to do.
+  todo?: Todo
+  // The number of the effect that it came with.
+  effect?: string
   link?: Link
   // The part of the other message that is answered.
   quote?: string
@@ -144,6 +160,20 @@ export interface Message {
   album: string
   service: boolean
   deleted: number
+}
+export type Todo = {
+  title: string
+  entities: Entity[]
+  tasks: {
+    id: number
+    text: string
+    entities: Entity[]
+    at: number
+    by: string
+  }[]
+  // What this account may do with it.
+  add: boolean
+  mark: boolean
 }
 // A gift, its picture is the attachment of the message.
 export type Present = {
@@ -220,6 +250,7 @@ export type Account =
   | { kind: "username"; name: string }
   | { kind: "bio"; text: string }
   | { kind: "photo"; image: string }
+  | { kind: "film"; video: string }
   | { kind: "unphoto"; id: string }
   | { kind: "status"; emoji: string | null }
   | { kind: "birthday"; day: number; month: number; year: number }
@@ -249,6 +280,9 @@ export interface Inbox {
   alerts_ready: boolean | null
   current: Dialog | null
   anchor: number
+  // What had been read last when the chat was opened: the unread begins after it.
+  mark?: number
+  perks?: import("./perks").Perks
   revision: number
   dialogs: Dialog[]
   folders: Folder[]
@@ -436,6 +470,19 @@ type Command =
       keep: boolean
     }
   | { kind: "poll"; chat: number; poll: NewPoll }
+  | {
+      kind: "checklist"
+      chat: number
+      list: { title: string; tasks: string[]; add: boolean; mark: boolean }
+    }
+  | {
+      kind: "tick"
+      chat: number
+      id: number
+      done?: number[]
+      undone?: number[]
+      add?: string[]
+    }
   // Also a chat that is not in the list, at one of its messages.
   | { kind: "visit"; chat: number; id?: number }
   | { kind: "chat"; user: number }
@@ -533,6 +580,8 @@ const reasons: Record<string, string> = {
   premium: "Для этого нужен Telegram Premium.",
   boosts: "Не хватает бустов: нужен уровень выше.",
   privacy: "Не разрешено настройками приватности этого человека.",
+  refused:
+    "Добавлены не все: кому-то это запрещено их приватностью. Отправьте ссылку-приглашение.",
   occupied: "Это имя уже занято.",
   name: "Такое имя не подходит.",
   stars: "Не хватает звёзд.",
@@ -595,7 +644,13 @@ export function merge(old: View | null, next: Inbox): View {
           here ? old!.rows : [],
         )
   let first = 1_000_000
-  if (old && here && old.anchor === next.anchor && old.messages.length) {
+  if (
+    old &&
+    here &&
+    old.anchor === next.anchor &&
+    old.mark === next.mark &&
+    old.messages.length
+  ) {
     first = old.first
     if (rows !== old.rows) {
       const places = new Map(rows.flatMap((r, i) => r.map((m) => [m.id, i])))
@@ -638,7 +693,9 @@ export function useInbox() {
     let live = true
     invoke<Inbox>("inbox", { after: data?.revision ?? null, ticket })
       .then((next) => {
-        if (live) setData((old) => merge(old, next))
+        if (!live) return
+        tellPerks(next.perks)
+        setData((old) => merge(old, next))
       })
       .catch(() => live && disconnected())
     return () => {
@@ -655,7 +712,13 @@ export function useInbox() {
 }
 
 // Only report messages actually visible in a focused window, including after Alt+Tab.
-export function useReadReceipts(chat: number) {
+// `news` counts what came to messages that were seen before: a reaction, a mention. Telegram
+// takes it for seen only when the message is reported once more.
+export function useReadReceipts(chat: number, news = 0) {
+  const again = useRef(() => {})
+  useEffect(() => {
+    if (news) again.current()
+  }, [news])
   useEffect(() => {
     const seen = new Set<number>()
     const visible = new Set<number>()
@@ -677,6 +740,10 @@ export function useReadReceipts(chat: number) {
     function schedule() {
       window.clearTimeout(timer)
       timer = window.setTimeout(flush, 180)
+    }
+    again.current = () => {
+      seen.clear()
+      schedule()
     }
     const observer = new IntersectionObserver(
       (entries) => {

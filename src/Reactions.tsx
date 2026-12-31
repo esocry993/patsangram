@@ -6,22 +6,25 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import { flushSync } from "react-dom"
 import {
   bare,
   SearchLine,
   useAlike,
   useEmojiSearch,
+  useMiddle,
+  useSymbols,
   type Search,
 } from "./EmojiSearch"
 import { command, type Emote } from "./inbox"
 import { Icon } from "./icons"
 import { quietly } from "./native"
+import { still } from "./motion"
 import { useSettings } from "./settings"
 import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
   Grid,
-  Kin,
   onlyCustom,
   Shelf,
   sideways,
@@ -129,111 +132,82 @@ export function SmallFace({ of }: { of: Emote }) {
     </span>
   )
 }
-// Five on the line above a menu and the arrow, more in the window under it.
+// Five and a half on the line above a menu and the arrow. In the open window all of them
+// stand in columns of the same width, so the line stays where it is and only gets longer.
 const ROW = 6
-const WIDE = 7
+const WIDE = 8
+const LINE = 38
+const SOME = LINE * 7
 type Choice = {
   allowed: Allowed
   chosen: (e: Emote) => boolean
   pick: (e: Emote) => void
 }
-// The reactions of the chat and the own packs of Premium, chosen with a ribbon of covers as
-// in the panel of emoji.
-function Everything({
-  search,
-  allowed,
-  skip = 0,
-  chosen,
-  pick,
-}: Choice & {
-  search: Search
-  // So many of them already stand above.
-  skip?: number
-}) {
-  const [packs, setPacks] = useState<Pack[]>([])
-  const { here, go } = search
-  const may = useMemo(
-    () =>
-      new Map(
-        allowed.list.filter((e) => !e.custom).map((e) => [bare(e.emoji), e]),
-      ),
-    [allowed.list],
-  )
-  useEffect(() => {
-    if (!allowed.any) return
-    let live = true
-    quietly<Pack[]>({ kind: "packs", custom: true })
-      .then((p) => live && setPacks(p))
-      .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [allowed.any])
+// The tabs above the search, as in Telegram Desktop: the used ones and the own packs of
+// Premium. Without packs there is nothing to choose from.
+function Tabs({ search: s, packs }: { search: Search; packs?: Pack[] }) {
+  const strip = useMiddle(s.here)
+  if (packs && !packs.length) return null
   const mark = (id: string, title: string, content: ReactNode) => (
     <button
       key={id}
       type="button"
       title={title}
-      aria-current={here === id || undefined}
-      onClick={() => go(id)}
+      aria-current={(!s.asking && s.here === id) || undefined}
+      onClick={() => {
+        // What was found gives way to the list first.
+        if (s.asking) flushSync(s.clear)
+        s.go(id)
+      }}
     >
       {content}
     </button>
   )
   return (
-    <>
-      {packs.length > 0 && (
-        <div className="ribbon" onWheel={sideways}>
-          {mark("", "Реакции", <Icon name="smile" size={21} />)}
-          <hr />
-          {packs.map((p) =>
-            mark(p.id, p.title, <Cover file={p.cover} pack={p.id} />),
-          )}
-        </div>
+    <div className="ribbon" ref={strip} onWheel={sideways}>
+      {mark("", "Часто используемые", <Icon name="stories" size={21} />)}
+      {packs?.map((p) =>
+        mark(p.id, p.title, <Cover file={p.cover} pack={p.id} />),
       )}
-      <div className="reactions-grid" {...search.track}>
-        <div className="reactions-bar">
-          {allowed.list.slice(skip).map((e) => (
-            <One key={e.custom ?? e.emoji} of={e} chosen={chosen} pick={pick} />
-          ))}
-        </div>
-        {search.categories.map((m) => (
-          <section key={m.id} data-group={m.id}>
-            <h4>{m.name}</h4>
-            <div className="reactions-bar">
-              {m.emojis.map((e) => (
-                <One
-                  key={e}
-                  of={may.get(bare(e))!}
-                  chosen={chosen}
-                  pick={pick}
-                />
-              ))}
-            </div>
-            {allowed.any && (
-              <Kin
-                emojis={m.sense}
-                columns={WIDE}
-                label="Поставить"
-                pick={(s) => pick({ emoji: "", custom: s.custom! })}
-              />
-            )}
-          </section>
-        ))}
-        {packs.map((p) => (
-          <Shelf
-            key={p.id}
-            section={{
-              ...p,
-              get: () =>
-                quietly<Sticker[]>({ kind: "pack", id: p.id }).then(onlyCustom),
-            }}
-            columns={WIDE}
-            label="Поставить"
-            pick={(s) => pick({ emoji: "", custom: s.custom! })}
-          />
+    </div>
+  )
+}
+// All the reactions of the chat in one list without parts: the ones put most often, the last
+// ones, then the rest. The own packs of Premium stand under it.
+function Everything({
+  packs = [],
+  allowed,
+  skip = 0,
+  whole = true,
+  chosen,
+  pick,
+}: Choice & {
+  packs?: Pack[]
+  // So many of them already stand above.
+  skip?: number
+  // Otherwise only what is seen at first.
+  whole?: boolean
+}) {
+  return (
+    <>
+      <div className="reactions-bar">
+        {allowed.list.slice(skip).map((e) => (
+          <One key={e.custom ?? e.emoji} of={e} chosen={chosen} pick={pick} />
         ))}
       </div>
+      {packs.slice(0, whole ? undefined : 1).map((p) => (
+        <Shelf
+          key={p.id}
+          section={{
+            ...p,
+            get: () =>
+              quietly<Sticker[]>({ kind: "pack", id: p.id }).then(onlyCustom),
+          }}
+          columns={WIDE}
+          label="Поставить"
+          pick={(s) => pick({ emoji: "", custom: s.custom! })}
+        />
+      ))}
     </>
   )
 }
@@ -279,12 +253,16 @@ function Found({ of: s, allowed, chosen, pick }: Choice & { of: Search }) {
 // All of them with the search, as a window of its own.
 export function ReactionGrid(all: Choice) {
   const s = useEmojiSearch(true, all.allowed.list)
+  const packs = useSymbols(all.allowed.any)
   return (
     <>
+      <Tabs search={s} packs={packs} />
       <SearchLine of={s} label="Поиск" focus />
       <div className="reactions-stage" data-asking={s.asking || undefined}>
         <div inert={s.asking}>
-          <Everything search={s} {...all} />
+          <div className="reactions-grid" {...s.track}>
+            <Everything packs={packs} {...all} />
+          </div>
         </div>
         {s.asking && <Found of={s} {...all} />}
       </div>
@@ -306,8 +284,50 @@ function One({
     </button>
   )
 }
+// The line stays under the pointer: the search grows over it and the rest under it, as far as
+// the window of the program lets them. Both sizes are measured before anything moves.
+function spread(root: HTMLElement) {
+  const menu = root.closest<HTMLElement>(".context")
+  if (!menu) return
+  const fold = menu.querySelector<HTMLElement>(".menu-fold")
+  const wide = (on: boolean) => {
+    root.toggleAttribute("data-open", on)
+    fold?.toggleAttribute("data-away", on)
+    return menu.offsetHeight
+  }
+  const bar = document.querySelector<HTMLElement>(".frame")?.offsetHeight ?? 0
+  const [top, bottom] = [bar + 8, window.innerHeight - 8]
+  // Not where it is drawn: it may be still coming.
+  const { offsetTop: at, offsetHeight: low } = menu
+  menu.dataset.measured = ""
+  menu.style.setProperty("--highest", bottom - top + "px")
+  menu.style.removeProperty("--tall")
+  let height = wide(true)
+  const tall = (name: string) =>
+    root.querySelector<HTMLElement>(name)!.offsetHeight
+  const search = tall(".reactions-top")
+  const list = tall(".reactions-grid")
+  // Near the lower edge the list gives up some of its lines, so that the first one stays where
+  // it is. In a low window it gives up as many as it has to.
+  const over = at - search + height - bottom
+  const spare = Math.max(Math.min(list, SOME), list - Math.max(0, over))
+  const room = bottom - top - (height - list)
+  menu.style.setProperty(
+    "--tall",
+    Math.max(LINE * 3, Math.min(spare, room)) + "px",
+  )
+  height = menu.offsetHeight
+  menu.style.setProperty("--below", tall(".reactions-rest") + "px")
+  wide(false)
+  void menu.offsetHeight
+  delete menu.dataset.measured
+  const from = Math.max(top, Math.min(at - search, bottom - height))
+  menu.style.setProperty("--rise", from - at + "px")
+  menu.style.setProperty("--sink", at + low - from - height + "px")
+}
 // The row above a menu. It is turned by the wheel, the arrow makes a window of it: the
-// search comes above, the rest below, and the actions of the menu give their place.
+// search comes above, the rest below, and the actions of the menu give their place. As in
+// Telegram, the window is left by choosing, by Escape or by a press beside it.
 export function Reactions({
   allowed,
   quick,
@@ -332,57 +352,111 @@ export function Reactions({
   const [open, setOpen] = useState(!list.length)
   // The rest is made when it is needed for the first time.
   const [made, setMade] = useState(open)
+  // Hundreds of emoji are below the edge: they come when nothing moves any more.
+  const [whole, setWhole] = useState(open)
+  useEffect(() => {
+    if (!open || whole) return
+    const timer = setTimeout(() => startTransition(() => setWhole(true)), 420)
+    return () => clearTimeout(timer)
+  }, [open])
   const line = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
   const s = useEmojiSearch(made, list)
+  const packs = useSymbols(made && any)
   const every = { allowed: { list, any }, chosen, pick }
-  useEffect(() => opened(open), [open])
+  const measured = useRef(false)
+  useEffect(() => opened(open), [])
+  // Measured ahead too, so that the press has nothing to wait for. The tabs come with the
+  // first pack.
+  useEffect(() => {
+    if (!made || open) return
+    measured.current = false
+    const timer = setTimeout(measure, 30)
+    return () => clearTimeout(timer)
+  }, [made, !packs, packs?.length])
+  // Never in the open window: it would close.
+  function measure() {
+    if (!measured.current) spread(root.current!)
+    measured.current = true
+  }
+  function unfold() {
+    line.current!.scrollTo({
+      left: 0,
+      behavior: still() ? "instant" : "smooth",
+    })
+    if (still()) setWhole(true)
+    if (!made) flushSync(() => setMade(true))
+    measure()
+    // Both in one frame, or the line would jump.
+    setOpen(true)
+    opened(true)
+  }
   return (
-    <div className="reactions" data-open={open || undefined}>
+    <div
+      ref={root}
+      className="reactions"
+      data-open={open || undefined}
+      // The emoji are drawn before the press, not at the first frame of the movement.
+      onPointerEnter={() => startTransition(() => setMade(true))}
+    >
       <div className="reactions-top" inert={!open}>
-        <div>{made && <SearchLine of={s} label="Поиск" focus={open} />}</div>
+        <div>
+          {made && (
+            <>
+              <Tabs search={s} packs={packs} />
+              <SearchLine of={s} label="Поиск" focus={open} />
+            </>
+          )}
+        </div>
       </div>
       <div className="reactions-stage" data-asking={s.asking || undefined}>
         <div inert={s.asking}>
-          {list.length > 0 && (
-            <div className="reactions-bar">
-              <div
-                className="reactions-line"
-                ref={line}
-                onWheel={(e) => {
-                  if (!open) line.current!.scrollLeft += e.deltaY || e.deltaX
-                }}
-              >
-                {list.slice(0, 40).map((e) => (
-                  <One
-                    key={e.custom ?? e.emoji}
-                    of={e}
-                    chosen={chosen}
-                    pick={pick}
-                  />
-                ))}
-              </div>
-              {(list.length >= ROW || any) && (
-                <button
-                  className="reactions-more"
-                  aria-label={open ? "Свернуть реакции" : "Все реакции"}
-                  aria-expanded={open}
-                  // Hundreds of emoji are drawn before the press, not at the first frame
-                  // of the movement.
-                  onPointerEnter={() => startTransition(() => setMade(true))}
-                  onClick={() => {
-                    line.current!.scrollTo({ left: 0, behavior: "smooth" })
-                    setMade(true)
-                    setOpen(!open)
+          <div
+            className="reactions-grid"
+            data-whole={whole || undefined}
+            {...s.track}
+          >
+            {list.length > 0 && (
+              <div className="reactions-bar">
+                <div
+                  className="reactions-line"
+                  ref={line}
+                  onWheel={(e) => {
+                    if (!open) line.current!.scrollLeft += e.deltaY || e.deltaX
                   }}
                 >
-                  <Icon name="chevron" size={17} />
-                </button>
-              )}
-            </div>
-          )}
-          <div className="reactions-rest" inert={!open}>
-            <div>
-              {made && <Everything search={s} {...every} skip={ROW - 1} />}
+                  {list.slice(0, whole ? WIDE : 40).map((e) => (
+                    <One
+                      key={e.custom ?? e.emoji}
+                      of={e}
+                      chosen={chosen}
+                      pick={pick}
+                    />
+                  ))}
+                </div>
+                {(list.length >= ROW || any) && (
+                  <button
+                    className="reactions-more"
+                    aria-label="Все реакции"
+                    inert={open}
+                    onClick={unfold}
+                  >
+                    <Icon name="chevron" size={17} />
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="reactions-rest" inert={!open}>
+              <div>
+                {made && (
+                  <Everything
+                    packs={packs}
+                    {...every}
+                    skip={WIDE}
+                    whole={whole}
+                  />
+                )}
+              </div>
             </div>
           </div>
         </div>

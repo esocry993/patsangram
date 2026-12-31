@@ -3,11 +3,13 @@ use super::*;
 // Enough to fill the window that shows a chat without opening it.
 const SCREEN: usize = 25;
 
-pub(super) fn parse(v: &Value) -> Vec<Value> {
-    list(&v["messages"])
-        .iter()
-        .map(|m| json!({"id":m["id"],"text":body(&m["content"]),"mini":mini(m)}))
-        .collect()
+impl Model {
+    pub(super) fn pins(&self, v: &Value) -> Vec<Value> {
+        list(&v["messages"])
+            .iter()
+            .map(|m| json!({"id":m["id"],"text":body(&m["content"]),"mini":self.seen(m)}))
+            .collect()
+    }
 }
 // TDLib may answer with only what it already has, so a short answer is continued.
 pub(super) fn history(chat: i64, from: i64, rows: Vec<Value>) -> Query {

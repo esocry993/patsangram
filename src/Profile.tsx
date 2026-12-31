@@ -11,6 +11,7 @@ import { Backdrop, type Paint } from "./Backdrop"
 import { useFold } from "./Fold"
 import { Sheet, type Point } from "./Picker"
 import { Icon } from "./icons"
+import { Page } from "./Page"
 import { Code } from "./Code"
 import { Shot as Preview } from "./Sidebar"
 import { Songs } from "./Songs"
@@ -21,18 +22,19 @@ import { Menu, type Item } from "./Menu"
 import { Shape } from "./Shapes"
 import type { BusinessInfo } from "./businessData"
 import { BusinessFacts } from "./BusinessProfile"
-import { Avatar } from "./Avatar"
+import { Avatar, drawn } from "./Avatar"
 import { Crewman, Kick, useFresh, type Rank } from "./Crew"
 import { Badge } from "./Badge"
 import { command, explain, type Dialog } from "./inbox"
 import { Confirm, type Ask } from "./ChatMenu"
-import { showGallery, type Shot } from "./gallery"
+import { showFace, type Shot } from "./gallery"
 import { ReceivedGifts } from "./Gifts"
-import type { Attachment } from "./Media"
+import { source, type Attachment } from "./Media"
+import { calm } from "./reel"
 import { get, inspect, quietly } from "./native"
 import { Common, Shared, type Kind, type Item as PhotoItem } from "./Shared"
 import { PickBar } from "./Select"
-import { clean, useSettings } from "./settings"
+import { clean, settings, useSettings } from "./settings"
 import { plural, stamp, status, type Presence } from "./when"
 
 type Person = Rank & {
@@ -118,18 +120,14 @@ export const profile = (id: number) =>
     return card
   })
 export const photos = (id: number) => quietly<Photo[]>({ kind: "photos", id })
-export async function showPhotos(card: Card) {
-  const list = await photos(card.id)
-  if (!list.length) throw Error("empty")
-  const shots: Shot[] = list.map((file) => ({
+export const portraits = async (id: number, title: string) =>
+  (await photos(id)).map((file): Shot => ({
     file,
-    title: card.title,
+    title,
     date: file.date,
     thumb: file.thumb,
     caption: file.personal ? "Эту аватарку поставили вы" : null,
   }))
-  await showGallery(shots, 0)
-}
 
 export const born = (b: NonNullable<Card["birthdate"]>) => {
   const now = new Date()
@@ -246,6 +244,42 @@ export function Facts({ card }: { card: Card }) {
   )
 }
 
+// The photo of a person with the subscription moves, the still one stays under it.
+function Lively({ card }: { card: Card }) {
+  const [key, setKey] = useState("")
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    let live = true
+    setKey("")
+    setOn(false)
+    if (!(card.premium || card.me) || !card.big || calm()) return
+    if (!settings().animations) return
+    void photos(card.id)
+      .then(async ([first]) => {
+        if (first?.kind !== "gif" || !live) return
+        if (!first.ready) await quietly({ kind: "fetch", key: first.key })
+        if (live) setKey(first.key)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [card.id, card.big])
+  if (!key) return null
+  return (
+    <video
+      className="lively"
+      data-on={on || undefined}
+      src={source(key)}
+      autoPlay
+      loop
+      muted
+      playsInline
+      onPlaying={() => setOn(true)}
+      onError={() => setKey("")}
+    />
+  )
+}
 export function Portrait({
   card,
   report,
@@ -259,10 +293,17 @@ export function Portrait({
   stories?: Live
 }) {
   const picture = (
-    <Avatar
-      large
-      chat={{ id: card.id, title: card.title, avatar: card.big || card.avatar }}
-    />
+    <>
+      <Avatar
+        large
+        chat={{
+          id: card.id,
+          title: card.title,
+          avatar: card.big || card.avatar,
+        }}
+      />
+      <Lively card={card} />
+    </>
   )
   const fresh = stories?.items.some((m) => m.id > stories.read)
   const [told, setTold] = useState(true)
@@ -293,7 +334,13 @@ export function Portrait({
             className="portrait-photo"
             title="Посмотреть фото"
             aria-label="Посмотреть фото профиля"
-            onClick={() => void showPhotos(card).catch(missing)}
+            onClick={() =>
+              void showFace(
+                card.id,
+                card.title,
+                drawn(card.big, card.avatar),
+              ).catch(missing)
+            }
           >
             {picture}
           </button>
@@ -731,7 +778,7 @@ export function Profile({
           <Icon name="back" />
         </button>
       )}
-      <div className={"place" + came} key={place}>
+      <Page name="place" came={came} key={place}>
         {failed ? (
           <p role="alert">Профиль сейчас недоступен. Попробуйте ещё раз.</p>
         ) : !card && seed ? (
@@ -993,7 +1040,7 @@ export function Profile({
             )}
           </>
         )}
-      </div>
+      </Page>
     </Sheet>
   )
 }

@@ -438,7 +438,7 @@ module.exports = {
     assert.equal(await head.getAttribute("aria-expanded"), "true")
     // The menu grows out of its button first.
     await p.waitForTimeout(300)
-    await p.waitForFunction(() => !document.querySelector(".drawer").getAnimations({ subtree: true }).some((a) => a.playState === "running"))
+    await p.waitForFunction(() => !document.querySelector(".drawer").getAnimations({ subtree: true }).some((a) => a.playState === "running" && a.timeline === document.timeline))
     const whole = await height()
     assert.ok(whole > 130, String(whole))
     await shot(p, "accounts-open")
@@ -745,7 +745,7 @@ module.exports = {
     })
     await p.locator('[data-mid="9"]').waitFor()
     // A slow machine still has its last frames.
-    await p.locator(".splash").waitFor({ state: "detached" })
+    await p.waitForFunction(() => !document.querySelector(".splash"))
     assert.deepEqual(errors, [])
   },
 }

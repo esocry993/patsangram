@@ -1,5 +1,5 @@
 // The names of emoji in other languages: words/emoji/<language>.json.
-//   node scripts/emoji-words.mjs <folder with en-annotations.json, en-annotationsDerived.json, …>
+//   node scripts/emoji-words.mjs <folder with en-annotations.json, en-annotationsDerived.json, …> [en de uk]
 // The files are annotations.json of cldr-annotations-full and cldr-annotations-derived-full
 // from https://github.com/unicode-org/cldr-json (Unicode License).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
@@ -8,7 +8,8 @@ const read = (path) => JSON.parse(readFileSync(path, "utf8"))
 const bare = (emoji) => emoji.replaceAll("\ufe0f", "")
 const list = read("src/assets/emoji.json").flat().map(([e]) => bare(e))
 mkdirSync("words/emoji", { recursive: true })
-for (const lang of ["en", "de"]) {
+const wanted = process.argv.slice(3)
+for (const lang of wanted.length ? wanted : ["en", "de", "uk"]) {
   const known = Object.assign(
     {},
     ...["annotationsDerived", "annotations"].map((k) => read(`${process.argv[2]}/${lang}-${k}.json`)[k].annotations),

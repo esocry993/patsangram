@@ -33,6 +33,9 @@ const GET: &[&str] = &[
     "getChatInviteLinks",
     "getChatJoinRequests",
     "searchEmojis",
+    "getNewChatPrivacySettings",
+    "getArchiveChatListSettings",
+    "getSavedMessagesTags",
 ];
 const SET: &[&str] = &[
     "setUserPrivacySettingRules",
@@ -80,10 +83,12 @@ const SET: &[&str] = &[
     "editChatFolder",
     "deleteChatFolder",
     "reorderChatFolders",
+    "toggleChatFolderTags",
     "addChatToList",
     "readChatList",
     "readAllChatMentions",
     "readAllChatReactions",
+    "addChatMember",
     "addChatMembers",
     "setChatMemberStatus",
     "setChatMemberTag",
@@ -107,6 +112,15 @@ const SET: &[&str] = &[
     "setChatEmojiStatus",
     "setSupergroupStickerSet",
     "setSupergroupCustomEmojiStickerSet",
+    // What the subscription gives, see perks.rs.
+    "recognizeSpeech",
+    "rateSpeechRecognition",
+    "setAccentColor",
+    "setProfileAccentColor",
+    "setNewChatPrivacySettings",
+    "setArchiveChatListSettings",
+    "setSavedMessagesTagLabel",
+    "activateStoryStealthMode",
 ];
 fn named(list: &[&str], name: &str, mut args: Value) -> Option<Value> {
     if !list.contains(&name) || !args.is_object() {
@@ -210,6 +224,7 @@ impl Model {
         let step = match name {
             "getBusinessConnectedBot" => Step::ConnectedBot,
             "getGreetingStickers" => Step::Stickers,
+            "getSavedMessagesTags" => Step::Message,
             "loadQuickReplyShortcutMessages" => Step::ReplyMessages(args["shortcut_id"].as_i64()?),
             "businessBot" => {
                 let request = if let Some(id) = args["id"].as_i64() {
@@ -383,7 +398,7 @@ impl Model {
             Step::Posts => list(&v["messages"])
                 .iter()
                 .filter(|m| m.is_object())
-                .map(|m| json!({"id":m["id"],"date":m["date"],"text":body(&m["content"]),"out":m["is_outgoing"],"sender":self.dialogs.name(&m["sender_id"])}))
+                .map(|m| json!({"id":m["id"],"date":m["date"],"text":body(&m["content"]),"out":m["is_outgoing"],"mini":self.seen(m),"sender":self.dialogs.name(&m["sender_id"])}))
                 .collect(),
             Step::Replies => self.replies.values().cloned().collect(),
             Step::Albums => list(&v["albums"])

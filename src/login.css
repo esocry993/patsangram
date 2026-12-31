@@ -4,18 +4,18 @@
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 0.28s;
-  animation-timing-function: var(--soft);
+  animation-timing-function: ease-out;
 }
-::view-transition-new(root) {
-  animation-name: account-in;
+/* See swap in roster.ts. */
+:root[data-moving]
+  :is(aside > *, .conversation > :not(.walls), .empty > :not(.walls)) {
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
 }
-@keyframes account-in {
-  from {
-    opacity: 0;
-    transform: scale(0.985);
-  }
+/* What is pressed meanwhile is pressed. */
+::view-transition {
+  pointer-events: none;
 }
-
 :is(.welcome, .login) {
   position: relative;
   display: grid;
@@ -104,6 +104,20 @@
 }
 .welcome p {
   font-size: 17px;
+}
+.tally-notice {
+  margin: 0;
+  line-height: 1.4;
+  font-size: 13.5px;
+  color: var(--text);
+}
+.welcome .tally-notice {
+  max-width: 440px;
+  font-size: 13px;
+  text-wrap: pretty;
+}
+.welcome:has(.tally-notice) .welcome-lad {
+  width: min(460px, calc(100vw - 48px), max(126px, (100dvh - 395px) * 1.2));
 }
 .welcome .go {
   margin-top: 22px;
@@ -412,7 +426,7 @@
   text-align: left;
 }
 .phone-land:hover {
-  background: var(--press);
+  background: var(--over);
 }
 .phone-land > .icon {
   color: var(--dim);
@@ -447,7 +461,7 @@
   font-style: normal;
 }
 .phone-flag .come {
-  animation: flag-in 0.42s cubic-bezier(0.3, 1.35, 0.5, 1);
+  animation: flag-in 0.46s var(--spring);
 }
 .phone-flag .gone {
   opacity: 0;
@@ -577,7 +591,7 @@
   font-weight: 500;
 }
 .login .link:hover {
-  background: var(--press);
+  background: var(--over);
 }
 .login .link[disabled] {
   color: var(--dim);
@@ -622,7 +636,7 @@
   }
 }
 .login-back:hover {
-  background: var(--press);
+  background: var(--over);
 }
 .login ol {
   display: grid;
@@ -705,11 +719,14 @@
   width: 26px;
   height: 26px;
   margin-left: -8px;
-  box-shadow: 0 0 0 2px var(--menu);
   font-size: 10.5px;
 }
-.painted > .drawer-turn .avatar {
-  box-shadow: 0 0 0 2px rgb(0 0 0 / 25%);
+/* The next one lies over it: a gap is cut out, no ring is drawn, the menu is of glass. */
+:root:not([data-square]) .drawer-turn .avatar:has(+ .avatar) {
+  mask: radial-gradient(circle at 31px 50%, transparent 14.7px, #000 15.2px);
+}
+[data-square] .drawer-turn .avatar + .avatar {
+  margin-left: 3px;
 }
 .drawer-turn .icon {
   margin-left: 6px;
@@ -854,14 +871,12 @@ aside > header .flat {
 }
 aside > header .flat .dot {
   position: absolute;
-  top: 5px;
-  right: 4px;
-  box-sizing: content-box;
+  top: 7px;
+  right: 6px;
   width: 8px;
   height: 8px;
-  border: 2px solid var(--side);
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--unread);
 }
 /* For whom of the several people a notification is. */
 .popup-text b small {

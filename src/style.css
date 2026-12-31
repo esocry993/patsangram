@@ -115,7 +115,6 @@
   --field: #253140;
   --line: rgb(160 185 210 / 11%);
   --edge: #0e151c;
-  --hover: #202c39;
   --chosen: #3b69a3;
   --in: #212d3a;
   --out: #3d69a5;
@@ -129,9 +128,13 @@
   --play: #4298e3;
   --danger: #ff6b66;
   --good: #4fcf6b;
+  /* Who is there now: green in every theme, whatever its accent is. */
+  --online: #4dcd5e;
   --quote: rgb(75 173 255 / 11%);
   --press: rgb(140 160 180 / 14%);
-  --font: 15px;
+  /* Under the pointer: seen, but not a plate of its own. */
+  --over: rgb(150 168 188 / 9%);
+  --font: 13px;
   --radius: 16px;
   --small: 8px;
   --plate: 12px;
@@ -176,6 +179,8 @@
     1.0022,
     1
   );
+  /* A colour under the pointer. */
+  --touch: 0.16s;
   --quick: 0.18s;
   --fade: 0.26s;
   --swap: 0.24s;
@@ -183,6 +188,12 @@
   --menu-out: 0.26s;
   --box: 0.42s;
   --box-out: 0.26s;
+  /* A menu and a window with their lines, see lineUp in motion.ts. They go as long as they
+     come: first the lines, then the plate. */
+  --menu-come: 0.48s;
+  --menu-go: 0.46s;
+  --box-come: 0.48s;
+  --box-go: 0.42s;
   --page: 0.4s;
   --photo: 0.36s;
   font-family:
@@ -199,7 +210,6 @@
   --menu: #232134;
   --field: #2b2940;
   --edge: #100f19;
-  --hover: #252337;
   --chosen: #5b48a6;
   --in: #272539;
   --out: #604dae;
@@ -220,7 +230,6 @@
   --field: #232327;
   --line: rgb(255 255 255 / 9%);
   --edge: #1c1c1f;
-  --hover: #1c1c1f;
   --chosen: #34343a;
   --in: #1c1c1f;
   --out: #35353c;
@@ -242,7 +251,6 @@
   --field: #eff1f4;
   --line: rgb(20 35 50 / 9%);
   --edge: #dfe3e8;
-  --hover: #f2f4f6;
   --chosen: #4892d6;
   --in: #fff;
   --out: #e2f8cb;
@@ -257,6 +265,7 @@
   --good: #2fa84c;
   --quote: rgb(26 131 216 / 9%);
   --press: rgb(60 80 100 / 9%);
+  --over: rgb(60 80 100 / 6%);
   --lift: 0 0 0 0.5px rgb(20 35 50 / 8%), 0 3px 14px rgb(20 40 60 / 14%);
   --lift-high:
     0 0 0 0.5px rgb(20 35 50 / 9%), 0 18px 60px rgb(20 35 50 / 26%),

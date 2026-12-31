@@ -19,31 +19,39 @@ const long = (count, first = 1000) =>
     })
   })
 const scroller = "#timeline [data-virtuoso-scroller]"
-// What stands at the upper edge in every frame, and how far the end is. It is looked at after
-// the frame is painted: before that rows are measured and the list is put in its place.
+// What stands at the upper edge in every frame, and how far the end is. It is looked at as the
+// last thing before the frame is painted: until then rows are measured and the list is put in
+// its place, and right after it the wheel moves the list already for the next frame.
 const watch = (p) =>
   p.evaluate((selector) => {
     window.trace = []
-    const after = new MessageChannel()
-    after.port1.onmessage = () => {
+    let n = 0
+    const probe = document.createElement("div")
+    probe.style.cssText = "position:fixed;top:0;visibility:hidden"
+    document.body.append(probe)
+    const look = new ResizeObserver(() => {
       const s = document.querySelector(selector)
-      if (s) {
-        const top = s.getBoundingClientRect().top + 60
-        let id = 0
-        for (const m of s.querySelectorAll("[data-mid]")) {
-          const r = m.getBoundingClientRect()
-          if (r.bottom > top) {
-            id = Number(m.dataset.mid)
-            break
-          }
+      if (!s) return
+      const top = s.getBoundingClientRect().top + 60
+      let id = 0
+      for (const m of s.querySelectorAll("[data-mid]")) {
+        const r = m.getBoundingClientRect()
+        if (r.bottom > top) {
+          id = Number(m.dataset.mid)
+          break
         }
-        window.trace.push({ id, gap: s.scrollHeight - s.clientHeight - s.scrollTop, rows: chats[1].length })
       }
-      window.tracing = requestAnimationFrame(() => after.port2.postMessage(0))
+      window.trace[n] = { id, gap: s.scrollHeight - s.clientHeight - s.scrollTop, rows: chats[1].length }
+    })
+    look.observe(probe)
+    look.observe(document.querySelector(selector + ' [data-testid="virtuoso-item-list"]'))
+    const frame = () => {
+      probe.style.width = 1 + (++n % 2) + "px"
+      window.tracing = requestAnimationFrame(frame)
     }
-    after.port2.postMessage(0)
+    frame()
   }, scroller)
-const told = (p) => p.evaluate(() => (cancelAnimationFrame(window.tracing), window.trace))
+const told = (p) => p.evaluate(() => (cancelAnimationFrame(window.tracing), window.trace.filter(Boolean)))
 // A jump towards the end of the chat, in messages, larger than an album.
 const thrown = (trace) => {
   const back = []
@@ -138,7 +146,15 @@ module.exports = {
     const rows = long(200)
     const { p, errors } = await begin(open, { rows, shown: 200 })
     await p.mouse.wheel(0, -3000)
-    await p.waitForTimeout(700)
+    // The wheel goes on by itself for a while, on a busy machine for longer.
+    await p.waitForTimeout(500)
+    await p.locator(scroller).evaluate(async (s) => {
+      for (let still = 0, last = NaN; still < 20; ) {
+        await new Promise(requestAnimationFrame)
+        still = s.scrollTop === last ? still + 1 : 0
+        last = s.scrollTop
+      }
+    })
     const place = () =>
       p.locator(scroller).evaluate((s) => {
         const m = [...s.querySelectorAll("[data-mid]")].find((m) => m.getBoundingClientRect().top > s.getBoundingClientRect().top + 100)

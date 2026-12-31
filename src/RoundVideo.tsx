@@ -4,6 +4,7 @@ import {
   useRef,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
 } from "react"
 import { Icon } from "./icons"
 import { Clip } from "./Media"
@@ -22,6 +23,7 @@ import {
   useTrack,
   type Sound,
 } from "./player"
+import { useSettings } from "./settings"
 import { length } from "./when"
 
 // The video that is heard now, in this circle. There is one for the whole window, so
@@ -33,7 +35,16 @@ export function Film({ of }: { of?: HTMLVideoElement }) {
     const home = box.current!
     home.append(of)
     return () => {
-      if (of.parentNode === home) park(of)
+      if (of.parentNode !== home) return
+      // The video itself is heard further, so the chat that is left goes with its last frame.
+      if (home.closest("[data-parting]") && of.videoWidth) {
+        const last = document.createElement("canvas")
+        last.width = of.videoWidth
+        last.height = of.videoHeight
+        last.getContext("2d")?.drawImage(of, 0, 0)
+        home.append(last)
+      }
+      park(of)
     }
   }, [of])
   return <span className="round-film" ref={box} />
@@ -93,6 +104,7 @@ export function Around({ id, duration }: { id: string; duration: number }) {
         <g style={{ rotate: share + "turn" }}>
           <circle className="round-knob" cx="110" cy="5" r="5" />
         </g>
+        <circle className="round-reach" cx="110" cy="110" r="98" />
       </svg>
     </Seek>
   )
@@ -136,6 +148,78 @@ function Drift() {
   )
 }
 
+// The circle that is watched grows, see .round-video[data-big]. The list keeps the whole of
+// it in sight meanwhile, and nothing under the eyes jumps when it is small again.
+function useRoom(ref: RefObject<HTMLElement | null>, big: boolean) {
+  const was = useRef(big)
+  useLayoutEffect(() => {
+    if (was.current === big) return
+    was.current = big
+    const box = ref.current!
+    const list = box.closest<HTMLElement>("[data-virtuoso-scroller]")
+    if (!list) return
+    const edge = getComputedStyle(box)
+    const margin = (name: string) =>
+      parseFloat(edge.getPropertyValue(name)) || 0
+    const { top, bottom } = box.getBoundingClientRect()
+    const all = list.getBoundingClientRect()
+    // How far it stands past an edge: under the head it is less than nothing.
+    // The bar of the player comes meanwhile and moves the list for one measure.
+    const past = () => {
+      const now = box.getBoundingClientRect()
+      const slip = list.getBoundingClientRect().top - all.top
+      const over = now.bottom - slip - (all.bottom - margin("--low") - 10)
+      const under = now.top - slip - (all.top + margin("--high") + 10)
+      return under < 0 ? under : over > 0 ? Math.min(over, under) : 0
+    }
+    if (bottom <= all.top || top >= all.bottom) {
+      // Nobody sees it, and the list itself holds what is on the screen.
+      box.style.transition = "none"
+      const frame = requestAnimationFrame(() => (box.style.transition = ""))
+      return () => {
+        cancelAnimationFrame(frame)
+        box.style.transition = ""
+      }
+    }
+    // It is half away already: what is under it is being read and does not move.
+    if (!big && top >= all.top + margin("--high")) return
+    // What was hidden before comes out together with the growth, and what grows past an edge
+    // is made up for at once. The growth itself tells the time.
+    let first = past()
+    let high = margin("--high")
+    let frame = 0
+    const step = () => {
+      const way = box
+        .getAnimations()
+        .find((a) => (a as CSSTransition).transitionProperty === "width")
+      const part = way?.effect?.getComputedTiming().progress ?? 1
+      if (!big) {
+        const slip = list.getBoundingClientRect().top - all.top
+        list.scrollTop += box.getBoundingClientRect().bottom - slip - bottom
+        if (part < 1) frame = requestAnimationFrame(step)
+        return
+      }
+      const by = past()
+      if (high !== margin("--high")) {
+        high = margin("--high")
+        first = by / Math.max(0.1, 1 - part)
+      }
+      const left = first * (1 - part)
+      if (by < 0 ? by < left : by > left) list.scrollTop += by - left
+      if (part < 1) frame = requestAnimationFrame(step)
+    }
+    step()
+    const leave = () => cancelAnimationFrame(frame)
+    list.addEventListener("wheel", leave, { passive: true })
+    list.addEventListener("pointerdown", leave)
+    return () => {
+      leave()
+      list.removeEventListener("wheel", leave)
+      list.removeEventListener("pointerdown", leave)
+    }
+  }, [big])
+}
+
 // A round video in its message. It moves by itself without a sound. A press plays it from
 // the start with the sound, the next ones pause it and let it go on.
 export function Round({
@@ -149,6 +233,7 @@ export function Round({
   stop: cancel,
   played,
   overlay,
+  more,
 }: {
   sound: Sound
   src: string
@@ -160,6 +245,8 @@ export function Round({
   stop: () => void
   played: () => void
   overlay?: ReactNode
+  // What stands beside it.
+  more?: ReactNode
 }) {
   const { id, duration } = sound
   const now = useTrack(id)
@@ -167,6 +254,9 @@ export function Round({
   const busy = loading ?? (mine && now.busy ? 30 : undefined)
   const { listen, forget } = useListen({ sound, start, played, failed })
   const box = useRef<HTMLDivElement>(null)
+  const { roundLarge } = useSettings()
+  const big = roundLarge && mine && !now.failed
+  useRoom(box, big)
   useEffect(() => {
     if (!mine) return
     const eye = new IntersectionObserver(
@@ -208,6 +298,7 @@ export function Round({
       ref={box}
       style={{ backgroundImage: poster }}
       data-heard={heard || undefined}
+      data-big={big || undefined}
     >
       <button
         aria-label={
@@ -244,6 +335,7 @@ export function Round({
         {overlay}
       </button>
       <Around id={id} duration={duration} />
+      {more}
     </div>
   )
 }

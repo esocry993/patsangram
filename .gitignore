@@ -32,6 +32,11 @@ EBWebView/
 /saved/
 /wallpaper
 /sound.wav
+/tally.json
+/tally.tmp
+/tally.off
+stats-key.txt*
+secrets.json
 archive-*
 *.dpapi
 *.dpapi.tmp

@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { bars } from "../src/wave.ts"
-import { length, plural, size, stamp, status, day } from "../src/when.ts"
+import { length, plural, readClock, size, stamp, status, day } from "../src/when.ts"
 import { clean, defaults, restore } from "../src/settings.ts"
 
 const now = new Date(2026, 11, 27, 15, 0).getTime()
@@ -78,8 +78,8 @@ test("damaged settings fall back to the defaults field by field", () => {
     const s = restore(JSON.stringify({ wallpaper, dim }))
     return [s.wallpaper, s.dim, s.look]
   }
-  assert.deepEqual(older("night", 20), ["auto", 0, 4])
-  assert.deepEqual(older("sea", 20), ["sea", 20, 4])
+  assert.deepEqual(older("night", 20), ["auto", 0, 5])
+  assert.deepEqual(older("sea", 20), ["sea", 20, 5])
   assert.equal(restore('{"wallpaper":"night","look":2}').wallpaper, "night")
   // The glass of the list of chats came later than the rest, once it is turned on for everybody.
   assert.equal(restore('{"glassSide":false,"look":2}').glassSide, true)
@@ -91,6 +91,10 @@ test("damaged settings fall back to the defaults field by field", () => {
   assert.equal(restore('{"solid":99,"look":3}').solid, 76)
   assert.equal(restore('{"solid":99,"look":4}').solid, 99)
   assert.equal(restore('{"glass":false,"look":3}').glass, false)
+  // The words became smaller for whoever had not chosen their size.
+  assert.equal(restore('{"font":15,"look":4}').font, 13)
+  assert.equal(restore('{"font":17,"look":4}').font, 17)
+  assert.equal(restore('{"font":15,"look":5}').font, 15)
   const s = restore(
     JSON.stringify({
       theme: "light",
@@ -111,4 +115,9 @@ test("stacks of marks are trimmed, ordinary accents stay", () => {
   const messy = "п" + "\u0300\u0301\u0302\u0303\u0304\u0305"
   assert.equal(clean(messy), "п\u0300\u0301")
   assert.equal(clean("й café ё"), "й café ё")
+})
+
+test("a time is read the way people type it", () => {
+  const said = ["19:03", "1903", "903", "9.30", "9", " 7:05 ", "24:00", "12:60", "", "abc", "12:3"]
+  assert.deepEqual(said.map(readClock), ["19:03", "19:03", "09:03", "09:30", "09:00", "07:05", "", "", "", "", ""])
 })

@@ -622,6 +622,9 @@ pub struct Dialog {
     // The chat with oneself. Telegram titles it with the user's own name.
     pub saved: bool,
     pub read: i64,
+    // The last message of the others that the user has read.
+    #[serde(skip)]
+    pub seen: i64,
     // The last message is the own one: waiting, failed, sent or read.
     tick: &'static str,
     // The message whose tiny picture can be asked for, 0 without a picture.
@@ -737,6 +740,8 @@ pub struct Folder {
     pub id: i64,
     name: Value,
     icon: String,
+    // From 0 to 6, -1 without a colour.
+    color: i64,
     // Chats with something new in them, and whether any of them is not muted.
     unread: i64,
     loud: bool,
@@ -1133,27 +1138,44 @@ impl Dialogs {
     fn tone(&self, name: i64) -> usize {
         tone(self.names.known.get(&name).map_or(name, |s| s.basic))
     }
+    // How the own account looks for everybody. All colours are open to the subscription.
+    pub fn my_style(&self) -> Option<Value> {
+        let u = self.users.get(&self.me())?;
+        Some(
+            json!({"channel":true,"group":0,"title":u.name,"avatar":u.photo,"emoji":u.emoji,"worn":u.look.worn,
+            "name":{"id":u.look.name,"sign":u.look.sign},
+            "profile":{"id":u.look.accent.unwrap_or(-1),"sign":u.look.pattern},
+            "names":self.name_shades(0),"profiles":self.profile_shades(0),"themes":[],
+            "wall":{"theme":"","own":false},"sets":false,"stickers":"","symbols":""}),
+        )
+    }
+    // Built-in shades have no entry in "colors", but the list of choices still determines their
+    // availability and position.
+    fn name_shades(&self, side: usize) -> Vec<Value> {
+        self.names.offered.iter().filter_map(|n| {
+            if (0..=6).contains(n) {
+                return Some(json!({"id":n,"tone":tone(*n),"dark":[],"light":[]}));
+            }
+            let s = self.names.known.get(n)?;
+            Some(json!({"id":n,"tone":tone(s.basic),"dark":s.dark,"light":s.light,"level":s.levels[side]}))
+        }).collect()
+    }
+    fn profile_shades(&self, side: usize) -> Vec<Value> {
+        self.accents.offered.iter().filter_map(|n| {
+            let s = self.accents.known.get(n)?;
+            Some(json!({"id":n,"dark":s.dark,"light":s.light,"ground":s.ground.as_ref()?,"level":s.levels[side]}))
+        }).collect()
+    }
     // How a channel or a group looks now, and what else its administrator may choose.
     pub fn style(&self, id: i64, full: &Value) -> Option<Value> {
         let d = self.items.get(&id)?;
         let channel = d.kind == "channel";
-        let level = |s: &Shade| s.levels[usize::from(channel)];
-        let mut names: Vec<Value> = vec![];
-        if channel {
-            // Built-in shades have no entry in "colors", but the list of choices
-            // still determines their availability and position.
-            names.extend(self.names.offered.iter().filter_map(|n| {
-                if (0..=6).contains(n) {
-                    return Some(json!({"id":n,"tone":tone(*n),"dark":[],"light":[]}));
-                }
-                let s = self.names.known.get(n)?;
-                Some(json!({"id":n,"tone":tone(s.basic),"dark":s.dark,"light":s.light,"level":level(s)}))
-            }));
-        }
-        let profiles = self.accents.offered.iter().filter_map(|n| {
-            let s = self.accents.known.get(n)?;
-            Some(json!({"id":n,"dark":s.dark,"light":s.light,"ground":s.ground.as_ref()?,"level":level(s)}))
-        });
+        let side = usize::from(channel);
+        let names = if channel {
+            self.name_shades(side)
+        } else {
+            vec![]
+        };
         let themes = self.themes.iter().map(|(name, b)| {
             let (colors, angle) = fill(&b["background"]["type"]["fill"]);
             json!({"name":name,"colors":colors,"angle":angle})
@@ -1164,7 +1186,7 @@ impl Dialogs {
             json!({"channel":channel,"group":d.peer,"title":d.title,"avatar":d.avatar,"emoji":d.emoji,"worn":d.look.worn,
             "name":{"id":d.look.name,"sign":d.look.sign},
             "profile":{"id":d.look.accent.unwrap_or(-1),"sign":d.look.pattern},
-            "names":names,"profiles":profiles.collect::<Vec<_>>(),"themes":themes.collect::<Vec<_>>(),
+            "names":names,"profiles":self.profile_shades(side),"themes":themes.collect::<Vec<_>>(),
             // The name of a theme, or a background of its own.
             "wall":{"theme":string(&own["type"]["theme_name"]),"own":!own.is_null()},
             "sets":full["can_set_sticker_set"] == true,
@@ -1406,6 +1428,7 @@ impl Dialogs {
                             id,
                             name: f["name"]["text"].clone(),
                             icon: string(&f["icon"]["name"]).into(),
+                            color: num(&f["color_id"]),
                             ..was.unwrap_or(Folder {
                                 more: true,
                                 ..Default::default()
@@ -1628,6 +1651,7 @@ impl Dialogs {
                     ttl: num(&c["message_auto_delete_time"]),
                     unread: num(&c["unread_count"]),
                     read: num(&c["last_read_outbox_message_id"]),
+                    seen: num(&c["last_read_inbox_message_id"]),
                     channel: c["type"]["is_channel"] == true,
                     marked: c["is_marked_as_unread"] == true,
                     blocked: kind(&c["block_list"]) == "blockListMain",
@@ -1724,7 +1748,10 @@ impl Dialogs {
             "updateChatUnreadReactionCount" | "updateMessageUnreadReactions" => {
                 d.hearts = num(&v["unread_reaction_count"])
             }
-            "updateChatReadInbox" => d.unread = num(&v["unread_count"]),
+            "updateChatReadInbox" => {
+                d.unread = num(&v["unread_count"]);
+                d.seen = num(&v["last_read_inbox_message_id"])
+            }
             "updateChatReadOutbox" => d.read = num(&v["last_read_outbox_message_id"]),
             "updateMessageContent" if d.last == num(&v["message_id"]) => {
                 d.document_name(&v["new_content"]);

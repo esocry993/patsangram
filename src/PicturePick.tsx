@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import { filmed } from "./film"
 import { base64 } from "./native"
 
 // Opens the file dialog of the system and returns a picture as an address.
@@ -12,6 +13,27 @@ export function choosePicture(): Promise<string | null> {
       if (!file) return resolve(null)
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result))
+      reader.onerror = () => resolve(null)
+      reader.readAsDataURL(file)
+    }
+    input.oncancel = () => resolve(null)
+    input.click()
+  })
+}
+// A photo of a profile can also be a video. That one is an address of the file itself.
+export function chooseFace(): Promise<{ src: string; film: boolean } | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input")
+    input.type = "file"
+    input.accept = "image/*,video/mp4,video/webm,video/quicktime"
+    input.onchange = () => {
+      const file = input.files?.[0]
+      if (!file) return resolve(null)
+      if (file.type.startsWith("video/"))
+        return resolve({ src: URL.createObjectURL(file), film: true })
+      // Pictures of such addresses are not allowed in the program, only films are.
+      const reader = new FileReader()
+      reader.onload = () => resolve({ src: String(reader.result), film: false })
       reader.onerror = () => resolve(null)
       reader.readAsDataURL(file)
     }
@@ -72,21 +94,46 @@ const SIZE = 640
 // Choosing the square for a profile photo: drag and zoom.
 export function Crop({
   src,
+  film,
   busy,
   save,
   cancel,
 }: {
   src: string
+  // It is a video, and what is saved is a video too.
+  film?: boolean
   busy: boolean
   save: (image: string) => void
   cancel: () => void
 }) {
-  const [image, setImage] = useState<HTMLImageElement>()
+  const [image, setImage] = useState<HTMLImageElement | HTMLVideoElement>()
+  // How much of the video is ready.
+  const [part, setPart] = useState<number>()
+  const left = useRef<AbortController>(undefined)
+  useEffect(() => {
+    left.current = new AbortController()
+    return () => left.current!.abort()
+  }, [])
   const [failed, setFailed] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [at, setAt] = useState({ x: 0, y: 0 })
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
+    if (film) {
+      const next = document.createElement("video")
+      next.muted = next.loop = next.playsInline = true
+      next.src = src
+      next.onloadeddata = () => {
+        setImage(next)
+        void next.play().catch(() => {})
+      }
+      next.onerror = () => setFailed(true)
+      return () => {
+        next.onerror = null
+        next.removeAttribute("src")
+        next.load()
+      }
+    }
     const next = new Image()
     next.src = src
     next
@@ -94,11 +141,14 @@ export function Crop({
       .then(() => setImage(next))
       .catch(() => setFailed(true))
   }, [src])
-  const fit = image
-    ? Math.max(VIEW / image.naturalWidth, VIEW / image.naturalHeight) * zoom
-    : 1
-  const width = (image?.naturalWidth ?? 0) * fit
-  const height = (image?.naturalHeight ?? 0) * fit
+  const [wide, tall] = !image
+    ? [0, 0]
+    : image instanceof HTMLVideoElement
+      ? [image.videoWidth, image.videoHeight]
+      : [image.naturalWidth, image.naturalHeight]
+  const fit = image ? Math.max(VIEW / wide, VIEW / tall) * zoom : 1
+  const width = wide * fit
+  const height = tall * fit
   // The picture always covers the whole square.
   const hold = (v: number, side: number) =>
     Math.max(-(side - VIEW) / 2, Math.min((side - VIEW) / 2, v))
@@ -116,13 +166,29 @@ export function Crop({
         height * k,
       )
   }
+  const show = useRef(() => {})
+  show.current = () => {
+    if (image && canvas.current) draw(canvas.current, VIEW)
+  }
+  useEffect(() => show.current())
+  // A video goes on in the square that is chosen.
   useEffect(() => {
-    if (image) draw(canvas.current!, VIEW)
-  })
+    if (!film || !image) return
+    let next = requestAnimationFrame(function again() {
+      show.current()
+      next = requestAnimationFrame(again)
+    })
+    return () => cancelAnimationFrame(next)
+  }, [film, image])
+  const making = part !== undefined
   return (
     <div className="crop">
       {failed ? (
-        <p role="alert">Эту картинку открыть не удалось.</p>
+        <p role="alert">
+          {film
+            ? "Это видео открыть не удалось."
+            : "Эту картинку открыть не удалось."}
+        </p>
       ) : (
         <canvas
           ref={canvas}
@@ -131,10 +197,11 @@ export function Crop({
           aria-label="Выбор области"
           onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
           onPointerMove={(e) => {
-            if (e.buttons === 1)
+            if (e.buttons === 1 && !making)
               setAt({ x: x + e.movementX, y: y + e.movementY })
           }}
           onWheel={(e) =>
+            !making &&
             setZoom((z) =>
               Math.min(4, Math.max(1, z * (e.deltaY < 0 ? 1.1 : 1 / 1.1))),
             )
@@ -148,17 +215,33 @@ export function Crop({
         max={4}
         step={0.01}
         value={zoom}
+        disabled={making}
         onChange={(e) => setZoom(Number(e.target.value))}
       />
+      {film && !failed && (
+        <small className="crop-note">
+          {making
+            ? `Готовим видео: ${Math.round(part * 100)}%`
+            : "Возьмём первые 10 секунд, без звука"}
+        </small>
+      )}
       <div className="buttons">
-        <button type="button" disabled={busy} onClick={cancel}>
+        <button type="button" disabled={busy || making} onClick={cancel}>
           Отмена
         </button>
         <button
           type="button"
           className="primary"
-          disabled={!image || busy}
+          disabled={!image || busy || making}
           onClick={() => {
+            if (image instanceof HTMLVideoElement) {
+              setPart(0)
+              const { signal } = left.current!
+              return void filmed(image, draw, setPart, signal)
+                .then(save)
+                .catch(() => setFailed(true))
+                .finally(() => setPart(undefined))
+            }
             const target = document.createElement("canvas")
             target.width = target.height = SIZE
             draw(target, SIZE)

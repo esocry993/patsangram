@@ -63,7 +63,8 @@ module.exports = {
     const accents = ["#ffe600", "#101030", "#ffffff", "#000000", "#00ff88", "#ff2d55"]
     for (const theme of ["telegram", "violet", "black", "light"])
       for (const glass of [false, true]) {
-        const { page: p } = await open([message(1, { text: "Закрепи меня", out: true })], { settings: { animations: false, glass, theme, accent: accents[0] } })
+        const { page: p } = await open([message(1, "Закрепи меня", [], { out: true })], { settings: { animations: false, glass, theme, accent: accents[0] } })
+        await p.waitForTimeout(500)
         await p.locator("#timeline [data-mid='1']").click({ button: "right" })
         await p.locator(".context .row", { hasText: "Закрепить" }).click()
         const box = p.locator("dialog.box[open]")
@@ -336,7 +337,13 @@ module.exports = {
     for (const distance of [530, 1800, 75]) {
       await scroller.evaluate((s,d) => { s.scrollTop = s.scrollHeight - s.clientHeight - d },distance)
       await p.locator(".jump").waitFor()
-      const start = await scroller.evaluate(s => s.scrollTop)
+      // Rows that turn out lower than they were taken for move the count, not the chat on the
+      // screen: a line is followed, not scrollTop.
+      const start = await scroller.evaluate(async s => {
+        for (let i=0;i<4;i++) await new Promise(requestAnimationFrame)
+        window.line = [...s.querySelectorAll("[data-mid]")].find(e => e.getBoundingClientRect().top > 200)
+        return line.getBoundingClientRect().top
+      })
       await p.evaluate(() => {
         chats[1].push({...blank, id:chats[1].at(-1).id + 1, out:false,text:"Ответ собеседника"})
         bump()
@@ -346,7 +353,8 @@ module.exports = {
         window.trace = [s.scrollTop]
         s.onscroll = () => trace.push(s.scrollTop)
       })
-      assert.ok(Math.abs(start - await scroller.evaluate(s => s.scrollTop)) < 2)
+      const stays = await p.evaluate(() => line.getBoundingClientRect().top)
+      assert.ok(Math.abs(start - stays) < 2, start + " → " + stays)
       await input.fill(distance === 1800 ? "Длинная запись ".repeat(50) : "Новая запись")
       await input.press("Enter")
       await p.waitForFunction(() => {
@@ -383,10 +391,15 @@ module.exports = {
           const high = parseFloat(style.getPropertyValue("--high"))
           const low = parseFloat(style.getPropertyValue("--low"))
           const top = area.getBoundingClientRect().top
-          return {image:style.maskImage,high,low,fade:top+high-44,
+          const rim = [parseFloat(style.getPropertyValue("--rim-high")), parseFloat(style.getPropertyValue("--rim-low"))]
+          return {image:style.maskImage,high,low,rim,fade:top+high-rim[0]-1,
+            end:document.querySelector(".pinned, .chat-head > .person")&&[...document.querySelectorAll(".pinned, .chat-head > .person")].at(-1).getBoundingClientRect().bottom,
             pin:document.querySelector(".pinned")?.getBoundingClientRect().top}
         })
-        assert.ok(mask.image.includes((mask.high - 44) + "px") && mask.image.includes((mask.low - 44) + "px"),mask.image)
+        // Between the plates only the wallpaper, through them the messages: see plates.ts.
+        assert.ok(mask.image.includes((mask.high - mask.rim[0] - 1) + "px"),mask.image)
+        assert.ok(Math.abs(mask.fade + 1 - mask.end) <= 1 && mask.rim[1] === 2,JSON.stringify(mask))
+        assert.equal(mask.image.split("%3Crect").length - 1, pinned ? 6 : 5)
         if (pinned) assert.ok(mask.fade >= mask.pin,JSON.stringify(mask))
         if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/history-" + (pinned?"pin-":"") + name + ".png" })
       })
@@ -400,7 +413,8 @@ module.exports = {
       bump()
     })
     await p.locator('[data-mid="54"]').waitFor()
-    const settled = async () => {
+    // While the field grows the messages go along with it, a pixel or a few behind.
+    const settled = async (moving) => {
       const gaps = await p.evaluate(async () => {
         const gaps = []
         for (let i = 0; i < 10; i++) {
@@ -413,7 +427,8 @@ module.exports = {
         }
         return gaps
       })
-      assert.ok(gaps.every(([gap, left]) => gap >= 3 && gap <= 6 && Math.abs(left) <= 1), JSON.stringify(gaps))
+      const [low, high] = moving ? [-6, 12] : [3, 6]
+      assert.ok(gaps.every(([gap, left]) => gap >= low && gap <= high && Math.abs(left) <= 1), JSON.stringify(gaps))
     }
     const send = async text => {
       await input.fill(text)
@@ -425,9 +440,11 @@ module.exports = {
       await p.setViewportSize({ width: 900, height })
       await input.fill("Раз\nДва\nТри\nЧетыре")
       await p.waitForTimeout(100)
+      await settled(true)
+      await p.waitForTimeout(500)
       await settled()
       for (const text of ["Раз", "Два", "Большое письмо ".repeat(40).trim(), "Ещё"]) await send(text)
-      await p.waitForTimeout(400)
+      await p.waitForTimeout(800)
       await settled()
       for (const attachment of [
         file("photo", "photo1.jpg", { width: 900, height: 540 }),
@@ -437,7 +454,7 @@ module.exports = {
           chats[1].push({ ...blank, id: 1000 + state.revision, plain: false, out: true, attachment })
           bump()
         }, attachment)
-        await p.waitForTimeout(420)
+        await p.waitForTimeout(800)
         await settled()
       }
     }

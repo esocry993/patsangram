@@ -239,7 +239,7 @@ export class RoundRecorder {
     }
   }
 }
-function copy(source: AllowSharedBufferSource) {
+export function copy(source: AllowSharedBufferSource) {
   return source instanceof ArrayBuffer
     ? new Uint8Array(source.slice(0))
     : new Uint8Array(

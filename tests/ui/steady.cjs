@@ -66,6 +66,8 @@ module.exports = {
     })
     await p.evaluate((rows) => {
       document.documentElement.removeAttribute("data-still")
+      // Every turn is one leap here, so that any other movement is seen: without the spring.
+      document.addEventListener("wheel", (e) => e.stopPropagation())
       dialogs.find((d) => d.id === 1).kind = "group"
       chats[1] = rows.slice(-36)
       window.earlier = rows.slice(0, -36)

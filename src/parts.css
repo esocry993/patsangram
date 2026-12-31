@@ -128,6 +128,9 @@
   padding-block: 24px 14px;
   background: none;
 }
+.style-head .sample .bubble {
+  min-width: min(240px, 100%);
+}
 .style-head .sample {
   height: 142px;
   border-radius: 0;
@@ -138,7 +141,8 @@
 .shades {
   display: grid;
   grid-template-columns: repeat(auto-fill, 34px);
-  gap: 11px;
+  gap: 8px;
+  justify-content: space-between;
   padding: 14px;
 }
 .shades button {
@@ -330,10 +334,7 @@
   z-index: 2;
 }
 :root:not([data-still]) .pick-bar.leaving {
-  animation: sink 0.18s ease-in forwards;
-}
-:root:not([data-still]) :has(> .pick-bar.leaving) > :is(.composer, .read-only) {
-  animation: fade 0.18s;
+  animation: sink 0.2s ease-out forwards;
 }
 @keyframes sink {
   to {
@@ -355,7 +356,7 @@
   border-radius: 50%;
 }
 .pick-bar .flat:hover:enabled {
-  background: var(--press);
+  background: var(--over);
 }
 .pick-bar .flat:disabled {
   opacity: 0.35;
@@ -472,7 +473,7 @@
   color: var(--dim);
 }
 .attached-file .tile-close:hover {
-  background: var(--press);
+  background: var(--over);
   color: var(--text);
 }
 .attached-file > span {
@@ -506,6 +507,46 @@ figure .tile-close {
   flex: 1;
   min-width: 0;
   color-scheme: dark;
+}
+.moment .clock-field {
+  flex: 0 0 84px;
+  text-align: center;
+}
+.clock-field {
+  font-variant-numeric: tabular-nums;
+}
+/* The words lie over the field, a press anywhere opens the calendar. */
+.day-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.day-field > span {
+  position: absolute;
+  inset: 0 12px;
+  display: flex;
+  align-items: center;
+  color: var(--text);
+  font-size: 15px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.day-field > input {
+  cursor: pointer;
+}
+.day-field > input::-webkit-datetime-edit {
+  opacity: 0;
+}
+.when .chips {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.when .chips button {
+  justify-content: center;
+}
+.when .option {
+  gap: 14px;
 }
 [data-theme="light"] .moment input {
   color-scheme: light;
@@ -880,5 +921,5 @@ button.primary.wide:hover:enabled {
   border-radius: 50%;
 }
 .reply-line .flat:hover {
-  background: var(--press);
+  background: var(--over);
 }

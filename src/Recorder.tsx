@@ -136,18 +136,28 @@ export function Recorder({
   const [preview, setPreview] = useState<Ready>()
   const [hands, setHands] = useState(!!held)
   const [away, setAway] = useState(0)
+  // It is ready almost at once. Other words would only blink, so the last look stays meanwhile.
+  const [busy, setBusy] = useState(false)
+  const rest = () => {
+    setActive(false)
+    setHands(false)
+  }
   const canvas = useRef<HTMLCanvasElement>(null)
   const take = useRef<Take>(undefined)
   const live = useRef(true)
   // The button may be released before the microphone is on.
   const early = useRef(false)
   const limit = mode === "round" ? 60 : 300
-  async function deliver(data: Recording) {
+  async function deliver(ready: Ready) {
+    setError("")
     setStatus("Отправляем…")
-    setActive(false)
     try {
-      await send(data)
+      await send(ready.data)
+      if (!preview) URL.revokeObjectURL(ready.url)
     } catch {
+      rest()
+      // What was said is not lost: it can be heard and sent once more.
+      setPreview(ready)
       setError("Не удалось отправить. Проверьте соединение и права в чате.")
     }
   }
@@ -158,17 +168,23 @@ export function Recorder({
       return
     }
     take.current = undefined
-    setActive(false)
-    setHands(false)
+    setBusy(true)
     setStatus("Готовим запись…")
+    const slow = setTimeout(rest, 350)
     try {
       const ready = await current.finish()
       if (!live.current) return ready && URL.revokeObjectURL(ready.url)
-      if (!ready) return held ? cancel() : setError("Слишком короткая запись.")
-      setPreview(ready)
-      if (now) await deliver(ready.data)
+      if (!ready && held) return cancel()
+      if (ready && now) return await deliver(ready)
+      rest()
+      if (ready) setPreview(ready)
+      else setError("Слишком короткая запись.")
     } catch {
-      if (live.current) setError("Не удалось обработать запись.")
+      if (!live.current) return
+      rest()
+      setError("Не удалось обработать запись.")
+    } finally {
+      clearTimeout(slow)
     }
   }
   const latest = useRef(finish)
@@ -184,6 +200,7 @@ export function Recorder({
         setActive(true)
         if (early.current) return void latest.current(!confirm)
         timer = window.setInterval(() => {
+          if (take.current !== t) return clearInterval(timer)
           // The button breathes with the voice.
           box.current?.style.setProperty(
             "--loud",
@@ -221,7 +238,7 @@ export function Recorder({
   )
   // While the button is held: left to cancel, up to go on without hands.
   useEffect(() => {
-    if (!hands || !held) return
+    if (!hands || !held || busy) return
     const move = (e: PointerEvent) => {
       const left = held.x - e.clientX
       if (left > AWAY) cancel()
@@ -237,7 +254,7 @@ export function Recorder({
       window.removeEventListener("pointerup", up)
       window.removeEventListener("pointercancel", cancel)
     }
-  }, [hands])
+  }, [hands, busy])
   const drop = (
     <button
       className="flat round danger"
@@ -253,10 +270,8 @@ export function Recorder({
       className="flat round send"
       aria-label="Отправить запись"
       title="Отправить"
-      disabled={!!error || !(active || preview)}
-      onClick={() =>
-        preview ? void deliver(preview.data) : void finish(!confirm)
-      }
+      disabled={!(active || preview)}
+      onClick={() => void (preview ? deliver(preview) : finish(!confirm))}
     >
       <Icon name="send" size={26} />
     </button>
@@ -307,7 +322,7 @@ export function Recorder({
                 {!hands && halt}
               </>
             ) : (
-              <p>{status}</p>
+              <p key={status}>{status}</p>
             )}
           </div>
         </div>
@@ -354,7 +369,7 @@ export function Recorder({
             )}
           </>
         ) : (
-          <p>{status}</p>
+          <p key={status}>{status}</p>
         )}
         {go}
       </div>

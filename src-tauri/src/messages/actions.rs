@@ -18,6 +18,32 @@ pub enum Inspect {
         chat: i64,
         id: i64,
     },
+    // What a message says in another language.
+    Translate {
+        chat: i64,
+        id: i64,
+        to: String,
+    },
+    // The own text in another language or another tone.
+    Reword {
+        text: String,
+        #[serde(default)]
+        entities: Vec<Value>,
+        #[serde(default)]
+        to: String,
+        #[serde(default)]
+        style: String,
+        #[serde(default)]
+        emoji: bool,
+    },
+    // An effect of a message, by its number.
+    Effect {
+        id: String,
+    },
+    // What a sticker of the subscription throws around itself, by the key of the sticker.
+    Burst {
+        key: String,
+    },
     // Who has read an own message and when.
     Read {
         chat: i64,
@@ -290,6 +316,8 @@ pub(super) enum Query {
 }
 pub(super) enum Step {
     Message,
+    Reworded,
+    Effect,
     Read,
     // The chat and the messages that have already come.
     Peek(i64, Vec<Value>),
@@ -397,7 +425,10 @@ pub async fn inspect(
     };
     let preview = matches!(
         request,
-        Inspect::Preview { .. } | Inspect::Custom { .. } | Inspect::Art { .. }
+        Inspect::Preview { .. }
+            | Inspect::Custom { .. }
+            | Inspect::Art { .. }
+            | Inspect::Burst { .. }
     );
     let song = match &request {
         Inspect::Art { key } => Some(key.clone()),
@@ -483,7 +514,7 @@ pub(super) struct Reaction {
     who: Vec<Value>,
 }
 
-fn custom(reaction: &Value) -> Option<String> {
+pub(super) fn custom(reaction: &Value) -> Option<String> {
     let id = &reaction["custom_emoji_id"];
     let id = id
         .as_str()
@@ -496,7 +527,7 @@ pub(super) fn emote(t: &Value) -> Option<Value> {
     matches!(kind(t), "reactionTypeEmoji" | "reactionTypeCustomEmoji").then_some(one)
 }
 // And back, as Telegram takes it.
-pub(super) fn reaction_type(emoji: &str, custom: Option<&str>) -> Option<Value> {
+pub(crate) fn reaction_type(emoji: &str, custom: Option<&str>) -> Option<Value> {
     if emoji.len() > 64 || emoji.is_empty() != custom.is_some() {
         return None;
     }
@@ -590,7 +621,7 @@ impl Model {
                     if matches!(request, Inspect::Properties { .. }) {
                         json!({"@type":"getMessageProperties","chat_id":chat,"message_id":id})
                     } else {
-                        json!({"@type":"getMessageAvailableReactions","chat_id":chat,"message_id":id,"row_size":7})
+                        json!({"@type":"getMessageAvailableReactions","chat_id":chat,"message_id":id,"row_size":8})
                     },
                     Step::Message,
                 )
@@ -608,6 +639,39 @@ impl Model {
                 Query::Ask(
                     json!({"@type":method,"chat_id":chat,"message_id":id}),
                     Step::Read,
+                )
+            }
+            Inspect::Translate { chat, id, to }
+                if chat != 0
+                    && chat == t.chat
+                    && t.rows.get(&id).is_some_and(|m| m.deleted == 0) =>
+            {
+                perks::translation(chat, id, &to)?
+            }
+            Inspect::Reword {
+                text,
+                entities,
+                to,
+                style,
+                emoji,
+            } => perks::reworded(&text, entities, &to, &style, emoji)?,
+            Inspect::Effect { id } if id.parse::<i64>().ok()? != 0 => Query::Ask(
+                json!({"@type":"getMessageEffect","effect_id":id}),
+                Step::Effect,
+            ),
+            Inspect::Burst { key } => {
+                let burst = t
+                    .rows
+                    .values()
+                    .filter_map(|m| m.attachment.as_ref())
+                    .find(|a| a.key == key)?
+                    .burst;
+                if burst == 0 {
+                    return None;
+                }
+                Query::Ask(
+                    json!({"@type":"downloadFile","file_id":burst,"priority":6,"synchronous":true}),
+                    Step::Preview(false),
                 )
             }
             Inspect::Thumb { chat } => {
@@ -704,6 +768,8 @@ impl Model {
                 ready(self.reply_messages.get(&id)?.clone())
             }
             Step::Commands => ready(bots::commands(v, &self.dialogs)),
+            Step::Reworded => ready(perks::answer(v)?),
+            Step::Effect => ready(self.effect(v)?),
             Step::Callback if kind(v) == "callbackQueryAnswer" => {
                 ready(json!({"text":v["text"],"alert":v["show_alert"],"url":v["url"]}))
             }
@@ -801,18 +867,20 @@ impl Model {
                         "active":s["last_active_date"],"place":s["location"],"pending":s["is_password_pending"]})
                 })
                 .collect(),
+            // Reactions of the subscription are for those who have it.
             "messageProperties" => {
                 json!({"edit":v["can_be_edited"],"copy":v["can_be_saved"],"forward":v["can_be_forwarded"],"local":v["can_be_deleted_only_for_self"],"all":v["can_be_deleted_for_all_users"],"read":v["can_get_read_date"]==true||v["can_get_viewers"]==true,"pin":v["can_be_pinned"]==true,"stats":v["can_get_statistics"]==true})
             }
             "availableReactions" => {
                 let mut result: Vec<Value> = Vec::new();
-                // Those that the user has put last come first, ordinary and custom ones alike.
-                for row in ["recent_reactions", "top_reactions", "popular_reactions"] {
+                // As in Telegram Desktop: the ones put most often, then the last ones, then the rest.
+                // Ordinary and custom ones alike.
+                for row in ["top_reactions", "recent_reactions", "popular_reactions"] {
                     for r in list(&v[row]) {
                         let t = &r["type"];
                         let one = json!({"emoji":string(&t["emoji"]),"custom":custom(t)});
                         if kind(t) != "reactionTypePaid"
-                            && r["needs_premium"] != true
+                            && (r["needs_premium"] != true || self.premium())
                             && !result.contains(&one)
                         {
                             result.push(one)
@@ -820,8 +888,9 @@ impl Model {
                     }
                 }
                 // Where it is allowed, any custom emoji can be a reaction.
-                json!({"list":result,"any":v["allow_custom_emoji"]==true})
+                json!({"list":result,"any":v["allow_custom_emoji"] == true && self.premium()})
             }
+            "savedMessagesTags" => json!(perks::tags(v)),
             _ => return None,
         })
     }
@@ -839,7 +908,7 @@ impl Model {
                 let formatted = format::formatted(&text, entities)?;
                 if m.plain && n <= 4096 && !text.trim().is_empty() {
                     json!({"@type":"editMessageText","chat_id":chat,"message_id":id,"input_message_content":{"@type":"inputMessageText","text":formatted}})
-                } else if m.caption.is_some() && n <= 1024 {
+                } else if m.caption.is_some() && n as i64 <= self.allowed().caption {
                     json!({"@type":"editMessageCaption","chat_id":chat,"message_id":id,"caption":formatted,"show_caption_above_media":m.above})
                 } else {
                     return None;

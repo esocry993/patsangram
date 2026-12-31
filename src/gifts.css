@@ -55,7 +55,7 @@
   font-variant-numeric: tabular-nums;
 }
 .gift-balance:hover {
-  background: rgb(128 140 152 / 26%);
+  background: var(--over);
   color: var(--ink);
 }
 .gift-balance .stars {
@@ -174,7 +174,7 @@
   contain-intrinsic-height: 156px;
 }
 .gifting .gifts > button:hover:enabled {
-  background: color-mix(in srgb, var(--text) 5%, var(--card));
+  background: color-mix(in srgb, var(--text) 4%, var(--card));
 }
 .gifting .gifts > button:disabled {
   opacity: 1;
@@ -634,11 +634,7 @@
 }
 .gifts.mine > button:hover:enabled {
   background:
-    radial-gradient(
-      78px 68px at 50% 42%,
-      color-mix(in srgb, var(--text) 13%, transparent),
-      transparent
-    ),
+    radial-gradient(78px 68px at 50% 42%, var(--over), transparent),
     color-mix(in srgb, var(--text) 4%, var(--card));
 }
 .gifts.mine .gift-art {
@@ -943,7 +939,7 @@
   color: var(--text);
 }
 .gift-own > .wide:not(.primary):hover {
-  background: color-mix(in srgb, var(--text) 13%, transparent);
+  background: var(--over);
 }
 /* The question before it goes */
 .sheet.box.gift-part {
@@ -980,7 +976,7 @@
       scale 0.2s var(--ease);
   }
   .gifts.mine .gift-art {
-    transition: scale 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+    transition: scale 0.4s var(--spring);
   }
   .gifts.mine > button:hover:enabled .gift-art {
     scale: 1.07;
@@ -995,10 +991,14 @@
     transition: opacity 0.3s;
   }
   .gift-page[data-back] {
-    animation: page-back var(--page) var(--soft);
+    animation:
+      page-back var(--page) var(--soft),
+      fade 0.22s ease-out;
   }
   .market {
-    animation: page-in var(--page) var(--soft);
+    animation:
+      page-in var(--page) var(--soft),
+      fade 0.22s ease-out;
   }
   .gifting .gifts:not([data-first]) {
     animation: fade var(--fade) var(--soft);
@@ -1013,7 +1013,7 @@
     transition: opacity 0.2s;
   }
   .gifting .gifts > button > .figure {
-    transition: scale 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+    transition: scale 0.4s var(--spring);
   }
   .gifting .gifts > button {
     transition:

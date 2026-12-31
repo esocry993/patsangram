@@ -8,6 +8,7 @@ import { Menu } from "./Menu"
 import { still } from "./motion"
 import { get } from "./native"
 import { Group, Switch } from "./Options"
+import { usePerks } from "./perks"
 import { Sheet, type Point } from "./Picker"
 import { RichText } from "./RichText"
 import { clean } from "./settings"
@@ -15,6 +16,37 @@ import { useSort } from "./sort"
 import { plural } from "./when"
 
 const list = (id: number) => ({ "@type": "chatListFolder", chat_folder_id: id })
+// All chats have a place among the folders too, with the subscription it is not always the first.
+export const ranged = (ids: number[], home = 0) =>
+  ids.toSpliced(Math.min(home, ids.length), 0, 0)
+// The same colours as those of the names.
+export const paints = [
+  "#e8636a",
+  "#e08a3c",
+  "#9d74e8",
+  "#4fb04a",
+  "#35adbd",
+  "#4b97dd",
+  "#dd6595",
+]
+export function Labels({ of }: { of: Folder[] }) {
+  return (
+    <span className="labels">
+      {of.map((f) => (
+        <small
+          key={f.id}
+          style={
+            {
+              "--paint": paints[f.color] ?? "var(--dim)",
+            } as React.CSSProperties
+          }
+        >
+          <Name of={f} />
+        </small>
+      ))}
+    </span>
+  )
+}
 export const Name = ({ of }: { of: Folder }) => <RichText value={of.name} />
 
 // The folders over the list of chats. The line under the chosen one slides to the next.
@@ -34,9 +66,14 @@ export function Tabs({
   const row = useRef<HTMLElement>(null)
   const line = useRef<HTMLElement>(null)
   const [menu, setMenu] = useState<{ id: number; at: Point }>()
+  const { home } = usePerks()
   const all = useMemo(
-    () => [{ id: 0 } as const, ...folders] as (Folder | { id: 0 })[],
-    [folders],
+    () =>
+      ranged(
+        folders.map((f) => f.id),
+        home,
+      ).map((id) => folders.find((f) => f.id === id) ?? { id: 0 as const }),
+    [folders, home],
   )
   useLayoutEffect(() => {
     const now = row.current?.querySelector<HTMLElement>("[aria-current]")
@@ -48,7 +85,7 @@ export function Tabs({
       left: now.offsetLeft - (box.clientWidth - now.offsetWidth) / 2,
       behavior: still() ? "instant" : "smooth",
     })
-  }, [at, folders])
+  }, [at, folders, home])
   const next = useRef(go)
   next.current = go
   useEffect(() => {
@@ -166,16 +203,16 @@ export function Folders({
     { folder: Draft; description: string }[]
   >([])
   const [error, setError] = useState("")
-  const sort = useSort(
-    folders.map((f) => f.id),
-    (ids) =>
-      set("reorderChatFolders", {
-        chat_folder_ids: ids,
-        main_chat_list_position: 0,
-      }).catch((e) => {
-        setError(explain(e))
-        throw e
-      }),
+  const { premium, home, labels } = usePerks()
+  const ids = folders.map((f) => f.id)
+  const sort = useSort(premium && ids.length ? ranged(ids, home) : ids, (ids) =>
+    set("reorderChatFolders", {
+      chat_folder_ids: ids.filter(Boolean),
+      main_chat_list_position: Math.max(0, ids.indexOf(0)),
+    }).catch((e) => {
+      setError(explain(e))
+      throw e
+    }),
   )
   const load = () =>
     void get<{ chat_folders: typeof offers }>("getRecommendedChatFolders")
@@ -192,6 +229,18 @@ export function Folders({
       <div className="part" ref={sort.list}>
         {sort.order.map((id) => {
           const f = folders.find((x) => x.id === id)
+          if (!id)
+            return (
+              <div className="row folder-row" key={0} data-sort={0}>
+                <button aria-disabled {...sort.keys(0)}>
+                  <Icon name="chat" size={24} />
+                  <span>Все чаты</span>
+                </button>
+                <i {...sort.grip(0)} title="Переместить">
+                  <Icon name="menu" size={18} />
+                </i>
+              </div>
+            )
           return (
             f && (
               <div className="row folder-row" key={id} data-sort={id}>
@@ -214,6 +263,20 @@ export function Folders({
           <span>Создать папку</span>
         </button>
       </div>
+      {premium && ids.length > 0 && (
+        <Group title="В списке чатов">
+          <Switch
+            label="Метки папок"
+            note="Цветные названия папок под именем чата"
+            on={labels}
+            set={(on) =>
+              void set("toggleChatFolderTags", { are_tags_enabled: on }).catch(
+                (e) => setError(explain(e)),
+              )
+            }
+          />
+        </Group>
+      )}
       {offers.length > 0 && (
         <Group title="Telegram предлагает">
           {offers.map(({ folder, description }) => (
@@ -266,6 +329,7 @@ function FolderSheet({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [sure, setSure] = useState(false)
+  const { premium } = usePerks()
   useEffect(() => {
     if (id)
       get<Draft>("getChatFolder", { chat_folder_id: id })
@@ -331,6 +395,25 @@ function FolderSheet({
               })
             }
           />
+          {premium && (
+            <Group title="Цвет метки">
+              <div className="paints" role="radiogroup" aria-label="Цвет метки">
+                {[-1, ...paints.keys()].map((n) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    key={n}
+                    aria-checked={(draft.color_id ?? -1) === n}
+                    aria-label={n < 0 ? "Без цвета" : "Цвет " + (n + 1)}
+                    style={n < 0 ? undefined : { background: paints[n] }}
+                    onClick={() => put({ color_id: n })}
+                  >
+                    {n < 0 && <Icon name="close" size={14} />}
+                  </button>
+                ))}
+              </div>
+            </Group>
+          )}
           <Group title="Что в папке">
             <button
               type="button"

@@ -1,0 +1,27 @@
+// How the counter is put on Cloudflare. setup.mjs makes a copy of this file in the folder local
+// and adds the number of the database there: nothing of anybody's account is kept in Git.
+{
+  "name": "potsangram-stats",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  // A journal of Cloudflare would keep every request together with its headers, and the address of
+  // the sender is one of them. By default it is on.
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
+  "logpush": false,
+  // Once a day what was not seen for half a year is forgotten.
+  "triggers": { "crons": ["0 0 * * *"] },
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "12701", "simple": { "limit": 120, "period": 60 } }
+  ],
+  "secrets": { "required": ["ADMIN_KEY"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "potsangram-stats", "database_id": "", "migrations_dir": "migrations" }
+  ]
+}

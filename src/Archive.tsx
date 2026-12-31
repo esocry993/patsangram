@@ -4,6 +4,8 @@ import { invoke } from "./ipc"
 import { useEffect, useRef, useState } from "react"
 import type { Dialog } from "./inbox"
 import { Icon } from "./icons"
+import { useFlow } from "./flow"
+import { arrive, useFarewell } from "./motion"
 import { beside } from "./Picker"
 
 type Author = {
@@ -84,6 +86,8 @@ export function Archive({
   close: () => void
 }) {
   const modal = useRef<HTMLDialogElement>(null)
+  useFarewell(modal)
+  useFlow(modal)
   const [scope, setScope] = useState<Scope>({
     chat: selected?.id ?? null,
     view: "deleted",
@@ -100,6 +104,7 @@ export function Archive({
   useEffect(() => {
     const el = modal.current!
     el.showModal()
+    arrive(el)
     return () => el.close()
   }, [])
   async function load(before?: number) {
@@ -166,7 +171,11 @@ export function Archive({
     <dialog
       className="sheet box records-box"
       ref={modal}
-      onCancel={close}
+      onCancel={(e) => {
+        // The browser would close it itself, at once.
+        e.preventDefault()
+        close()
+      }}
       aria-label="Удалённые сообщения"
       onMouseDown={(e) => beside(e) && close()}
     >

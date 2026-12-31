@@ -124,6 +124,9 @@ exports.installFixtures = async (page, messages, saved) => {
       window.words = sessionStorage.getItem("words") ?? saved.words
       // The bang of the start would shake everything that is measured.
       if (!saved.bang) sessionStorage.setItem("potsangram.bang", "1")
+      // A new installation begins with the entrance and has not seen the bang yet.
+      if (saved.step) window.step ??= saved.step
+      else localStorage.setItem("potsangram.blast", "1")
       // It is over in a moment, so its pushes are kept to be looked at one by one.
       const animate = Element.prototype.animate
       Element.prototype.animate = function (frames, how) {
@@ -151,7 +154,7 @@ exports.installFixtures = async (page, messages, saved) => {
       window.calls = []
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
-      const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, discussion: state.discussion, current: state.discussion?.dialog ?? dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(state.discussion?.messages ?? chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: !!window.behind?.length, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, room: state.room ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
+      const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, discussion: state.discussion, current: state.discussion?.dialog ?? dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, mark: state.mark ?? 0, perks: window.perks, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(state.discussion?.messages ?? chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: !!window.behind?.length, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, room: state.room ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
       // Several accounts, see accounts.rs. Everything above is of the first one, the others
       // have one chat each.
       const roster = { revision: 1, active: 0, list: [{ slot: 0, id: 7, name: "Тест", photo: 0, step: "ready", unread: 0 }, ...(saved.accounts ?? [])], waiting: [] }
@@ -343,6 +346,8 @@ exports.installFixtures = async (page, messages, saved) => {
             return (window.ghosted = o.on ?? window.ghosted ?? false)
           }
           if (cmd === "alerts") return o.enabled ?? !window.silenced
+        // Nothing: this build has nowhere to send it, see tally.rs.
+        if (cmd === "tally") return window.tally ? window.tally(o.enabled, o.shown) : null
           if (cmd === "popups") return (window.news ?? []).splice(0)
           if (cmd === "close_popups") return true
           if (cmd === "rest") return window.away ?? 0
@@ -358,7 +363,9 @@ exports.installFixtures = async (page, messages, saved) => {
           if (cmd === "active_chat") return state.active
           if (cmd === "unveil" || cmd === "picture_shown") return
           if (cmd === "expand_viewer") return (window.wide = !window.wide)
-          if (cmd === "dock_viewer") return
+          if (cmd === "dock_viewer" || cmd === "ready_viewer") return
+          if (cmd === "viewer_album") return window.given ?? null
+          if (cmd === "close_viewer") return o?.turn === window.turn
           if (cmd === "release") return window.release ?? null
           if (cmd === "fetch_release") {
             const tell = window.callbacks[o.progress.id]
@@ -441,6 +448,9 @@ exports.installFixtures = async (page, messages, saved) => {
               return { messages: structuredClone(chats[r.chat] ?? []), next: 0 }
             }
             if (r.kind === "properties") return { edit: true, copy: true, forward: true, local: true, all: true, read: false, pin: true, ...window.rights }
+            if (r.kind === "translate") return (window.asked = (window.asked ?? []).concat(r)), window.translate(r)
+            if (r.kind === "reword") return (window.asked = (window.asked ?? []).concat(r)), window.reword(r)
+            if (r.kind === "effect") return window.effect?.(r.id) ?? Promise.reject()
             if (r.kind === "read") return window.seen ?? { at: now - 120 }
             if (r.kind === "reactions") return window.reactions ?? { any: false, list: ["👍", "❤️", "🔥", "😂", "😮", "😢", "👎", "🎉", "🤔", "🤯", "😱", "🤬", "🥰", "👏", "🤩", "🙏", "👌", "🕊", "🤡", "🥱", "🥴", "😍", "🐳", "💯", "🤣", "⚡️", "🍌", "🏆", "💔"].map((emoji) => ({ emoji, custom: null })) }
             const pack = (from, n, custom) => Array.from({ length: n }, (_, i) => ({ file: from + i, emoji: "🙂", custom: custom ? "53683241706712" + (from + i) : null }))
@@ -565,6 +575,14 @@ exports.installFixtures = async (page, messages, saved) => {
             if (c.kind === "locateComment") state.anchor = c.id
             const list = state.discussion?.messages ?? chats[c.chat]
             if (c.kind === "open" || c.kind === "jump") state.active = c.chat
+            // What was read last when the chat is opened, see Thread::mark in messages.rs.
+            if (c.kind === "open") {
+              const d = dialogs.find((x) => x.id === c.chat)
+              state.mark = d?.unread ? (d.seen ?? 0) : 0
+              if (state.mark && window.ahead?.length) state.newer = true
+            }
+            if (c.kind === "jump") state.mark = 0
+            if (c.kind === "jump" && !c.id && window.ahead?.length) chats[c.chat] = window.ahead.splice(0).at(-1)
             if (c.kind === "back") state.active = 0
             if (c.kind === "jump") Object.assign(state, { anchor: c.id, newer: c.id > 0 && !!window.ahead?.length })
             if (c.kind === "newer") {

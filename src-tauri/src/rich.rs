@@ -501,7 +501,10 @@ mod tests {
             "Дальше · Назад\n\nКнопка\n\n[Геопозиция]\nподпись\nавтор\n\nhttps://example.org/a\nподпись\nавтор\n\nраз\nподпись\nавтор\n\nавтор"
         );
         assert_eq!(c["text"]["entities"][0]["length"], 6);
-        assert_eq!(c["text"]["entities"][1]["type"]["url"], "https://example.org");
+        assert_eq!(
+            c["text"]["entities"][1]["type"]["url"],
+            "https://example.org"
+        );
     }
     #[test]
     fn a_message_deeper_than_the_reader_does_not_take_its_neighbours() {
@@ -509,12 +512,17 @@ mod tests {
         for _ in 0..400 {
             deep = json!({"@type":"richTextBold","text":deep});
         }
-        let part = |id: i64, words: Value| json!({"@type":"message","id":id,"chat_id":1,"content":{"@type":KIND,
-            "message":{"blocks":[{"@type":"pageBlockParagraph","text":plain("Верх \\ \"{[")},{"@type":"pageBlockParagraph","text":words}],"is_full":true}}});
+        let part = |id: i64, words: Value| {
+            json!({"@type":"message","id":id,"chat_id":1,"content":{"@type":KIND,
+            "message":{"blocks":[{"@type":"pageBlockParagraph","text":plain("Верх \\ \"{[")},{"@type":"pageBlockParagraph","text":words}],"is_full":true}}})
+        };
         let page = json!({"@type":"messages","messages":[part(1, deep), part(2, plain("сосед"))]});
         let (v, cut) = read(page.to_string().as_bytes()).unwrap();
         assert_eq!(v["messages"][0]["content"]["text"]["text"], "Верх \\ \"{[");
-        assert_eq!(v["messages"][1]["content"]["text"]["text"], "Верх \\ \"{[\n\nсосед");
+        assert_eq!(
+            v["messages"][1]["content"]["text"]["text"],
+            "Верх \\ \"{[\n\nсосед"
+        );
         assert!(cut.is_empty());
     }
     #[test]

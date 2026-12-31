@@ -2,6 +2,7 @@ import { invoke } from "./ipc"
 import { useState } from "react"
 import { Avatar } from "./Avatar"
 import { Icon } from "./icons"
+import { Page } from "./Page"
 import { Group, Slider, Switch } from "./Options"
 import { sideways } from "./Stickers"
 import {
@@ -30,7 +31,60 @@ const accents = [
   "#4fc16d",
   "#2ec4b6",
 ]
-const tabs = ["Тема", "Обои", "Стекло", "Сообщения", "Вид"] as const
+const tabs = [
+  ...(["Тема", "Цвета", "Обои"] as const),
+  ...(["Стекло", "Сообщения", "Вид"] as const),
+]
+// One colour out of a few, or any other. The first is the usual one.
+function Shades({
+  value,
+  usual,
+  set,
+}: {
+  value: string
+  usual: { name: string; hue?: string }
+  set: (hue: string) => void
+}) {
+  // Green is there already.
+  const list = accents.filter((c) => !usual.hue || c !== "#4fc16d")
+  if (usual.hue) list.splice(1, 0, "accent")
+  const mine = /^#[0-9a-f]{6}$/i.test(value) && !accents.includes(value)
+  return (
+    <div className="shades">
+      {list.map((c) => {
+        const hue = c === "accent" ? "" : c || usual.hue
+        const name = c === "accent" ? "Как в теме" : c || usual.name
+        return (
+          <button
+            key={c}
+            aria-label={name}
+            title={name}
+            aria-pressed={value === c}
+            style={hue ? { background: hue } : undefined}
+            onClick={() => set(c)}
+          >
+            {hue ? value === c && <Icon name="check" size={18} /> : "A"}
+          </button>
+        )
+      })}
+      <label
+        className="own-shade"
+        title="Свой цвет"
+        data-on={mine || undefined}
+        style={mine ? { background: value } : undefined}
+      >
+        <input
+          type="color"
+          aria-label="Свой цвет"
+          value={mine ? value : "#5eb5f7"}
+          onChange={(e) => set(e.target.value)}
+        />
+        <Icon name={mine ? "check" : "plus"} size={18} />
+      </label>
+    </div>
+  )
+}
+const theme = { name: "Как в теме" }
 
 const people = [
   { id: 5, title: "Саня", avatar: 0 },
@@ -57,8 +111,11 @@ function Sample({ s }: { s: Settings }) {
         <i className="doodles" style={{ backgroundImage: doodle(s) }} />
       )}
       <div className="sample-side">
-        {people.map((chat) => (
-          <Avatar key={chat.id} chat={chat} />
+        {people.map((chat, i) => (
+          <span key={chat.id}>
+            <Avatar chat={chat} online={!i} />
+            {i === 1 && <em>3</em>}
+          </span>
         ))}
       </div>
       <div className="sample-chat">
@@ -95,13 +152,14 @@ function Sample({ s }: { s: Settings }) {
 export function Look() {
   const s = useSettings()
   const [tab, setTab] = useState<(typeof tabs)[number]>("Тема")
+  // The pages stand side by side in the order of their tabs.
+  const [came, setCame] = useState("")
   const [error, setError] = useState(false)
   const set =
     <K extends keyof Settings>(key: K) =>
     (value: Settings[K]) =>
       change({ [key]: value } as Partial<Settings>)
   const own = s.wallpaper.startsWith("own:")
-  const mine = /^#[0-9a-f]{6}$/i.test(s.accent) && !accents.includes(s.accent)
   return (
     <>
       <div className="look-top">
@@ -112,14 +170,22 @@ export function Look() {
               key={name}
               role="tab"
               aria-selected={tab === name}
-              onClick={() => setTab(name)}
+              onClick={() => {
+                if (name === tab) return
+                setCame(
+                  tabs.indexOf(name) > tabs.indexOf(tab)
+                    ? " page-in"
+                    : " page-back",
+                )
+                setTab(name)
+              }}
             >
               {name}
             </button>
           ))}
         </div>
       </div>
-      <div className="look-page" key={tab}>
+      <Page name="look-page" came={came} key={tab}>
         {tab === "Тема" && (
           <>
             <Group title="Оформление">
@@ -145,36 +211,27 @@ export function Look() {
               </div>
             </Group>
             <Group title="Цвет акцента">
-              <div className="shades">
-                {accents.map((c) => (
-                  <button
-                    key={c}
-                    aria-label={c || "Как в теме"}
-                    title={c || "Как в теме"}
-                    aria-pressed={s.accent === c}
-                    style={c ? { background: c } : undefined}
-                    onClick={() => set("accent")(c)}
-                  >
-                    {c
-                      ? s.accent === c && <Icon name="check" size={18} />
-                      : "A"}
-                  </button>
-                ))}
-                <label
-                  className="own-shade"
-                  title="Свой цвет"
-                  data-on={mine || undefined}
-                  style={mine ? { background: s.accent } : undefined}
-                >
-                  <input
-                    type="color"
-                    aria-label="Свой цвет"
-                    value={mine ? s.accent : "#5eb5f7"}
-                    onChange={(e) => set("accent")(e.target.value)}
-                  />
-                  <Icon name={mine ? "check" : "plus"} size={18} />
-                </label>
-              </div>
+              <Shades value={s.accent} usual={theme} set={set("accent")} />
+            </Group>
+          </>
+        )}
+        {tab === "Цвета" && (
+          <>
+            <Group title="Точка «в сети»">
+              <Shades
+                value={s.onlineHue}
+                usual={{ name: "Зелёный", hue: "#4dcd5e" }}
+                set={set("onlineHue")}
+              />
+            </Group>
+            <Group title="Счётчик непрочитанных">
+              <Shades value={s.countHue} usual={theme} set={set("countHue")} />
+            </Group>
+            <Group title="Мои сообщения">
+              <Shades value={s.outHue} usual={theme} set={set("outHue")} />
+            </Group>
+            <Group title="Сообщения собеседника">
+              <Shades value={s.inHue} usual={theme} set={set("inHue")} />
             </Group>
           </>
         )}
@@ -304,6 +361,21 @@ export function Look() {
             />
             <Switch label="Хвостик" on={s.tail} set={set("tail")} />
             <Switch label="Широкие сообщения" on={s.wide} set={set("wide")} />
+            <Switch
+              label="Фото канала у сообщений"
+              on={s.channelFace}
+              set={set("channelFace")}
+            />
+            <Switch
+              label="Большой кружок при просмотре"
+              on={s.roundLarge}
+              set={set("roundLarge")}
+            />
+            <Switch
+              label="Большие эмодзи с движением"
+              on={s.emojiLarge}
+              set={set("emojiLarge")}
+            />
           </Group>
         )}
         {tab === "Вид" && (
@@ -334,7 +406,7 @@ export function Look() {
             />
           </Group>
         )}
-      </div>
+      </Page>
     </>
   )
 }

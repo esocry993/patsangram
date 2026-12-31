@@ -12,6 +12,7 @@ set "MADE=%~dp0src-tauri\target\release"
 set "OLD=%~dp0src-tauri\target\debug\potsangram.exe"
 set "APP=%~dp0Potsangram"
 set "NEW=%~dp0Potsangram\update"
+set "OWN="
 
 rem Earlier the program was started from the build folder, and then it blocks the build.
 call :running
@@ -30,10 +31,10 @@ set "STEP=npm test"
 call npm.cmd test
 if %errorlevel% neq 0 goto failed
 set "STEP=cargo test"
-cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked %OWN% --manifest-path src-tauri/Cargo.toml
 if %errorlevel% neq 0 goto failed
 set "STEP=cargo build"
-cargo build --release --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml
+cargo build --release --locked --features tauri/custom-protocol %OWN% --manifest-path src-tauri/Cargo.toml
 if %errorlevel% neq 0 goto failed
 
 echo.

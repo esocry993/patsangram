@@ -11,6 +11,7 @@ import { Sheet } from "./Picker"
 import { Changes, Check } from "./Update"
 import { NAME } from "./brand"
 import { Icon } from "./icons"
+import { Page } from "./Page"
 import { change, defaults, useSettings, type Settings } from "./settings"
 import { Account } from "./Account"
 import { Avatar } from "./Avatar"
@@ -38,7 +39,7 @@ import { command, explain, type Dialog, type Emote, type Folder } from "./inbox"
 import { tune } from "./tune"
 import { day, plural, size, time } from "./when"
 
-const sections: [Section, string][][] = [
+const sections: [Open, string][][] = [
   [["account", "me"]],
   [
     ["alerts", "bell"],
@@ -113,7 +114,7 @@ function QuickReaction({
     </Group>
   )
 }
-const titles: Record<Section, string> = {
+const titles: Record<Open, string> = {
   account: "Мой аккаунт",
   alerts: "Уведомления",
   privacy: "Конфиденциальность",
@@ -129,7 +130,7 @@ const titles: Record<Section, string> = {
   about: "О программе",
   licenses: "Лицензии",
 }
-export type Section =
+type Open =
   | BusinessPart
   | "account"
   | "alerts"
@@ -144,6 +145,8 @@ export type Section =
   | "business"
   | "about"
   | "licenses"
+export type Section =
+  | Open
 
 export function SettingsView({
   me,
@@ -221,7 +224,7 @@ export function SettingsView({
   const guard = useRef<Leave>(null)
   const leave = (next: () => void) =>
     guard.current ? guard.current(next) : next()
-  const pages: Record<Exclude<Section, BusinessPart>, ReactNode> = {
+  const pages: Record<Exclude<Open, BusinessPart>, ReactNode> = {
     account: <Account me={me} />,
     look: <Look />,
     chats: (
@@ -335,9 +338,13 @@ export function SettingsView({
     ),
     licenses: <Licenses />,
   }
+  let title = at ? titles[at as Open] : "Настройки"
+  // A page and its row that only some builds have.
+  let more: ReactNode = null
+  let door: ReactNode = null
   return (
     <Sheet
-      title={at ? titles[at] : "Настройки"}
+      title={title}
       busy={false}
       close={() => leave(close)}
       body={body}
@@ -358,74 +365,76 @@ export function SettingsView({
           <Icon name="back" />
         </button>
       )}
-      <div className={"settings-page" + came} key={at ?? "all"}>
-        {at ? (
-          at in businessTitles ? (
-            <BusinessPage
-              part={at as BusinessPart}
-              card={card}
-              dialogs={dialogs}
-              guard={guard}
-              back={back}
-              reload={load}
-            />
+      <Page name="settings-page" came={came} key={at ?? "all"}>
+        {more ??
+          (at ? (
+            at in businessTitles ? (
+              <BusinessPage
+                part={at as BusinessPart}
+                card={card}
+                dialogs={dialogs}
+                guard={guard}
+                back={back}
+                reload={load}
+              />
+            ) : (
+              pages[at as keyof typeof pages]
+            )
           ) : (
-            pages[at as keyof typeof pages]
-          )
-        ) : (
-          <>
-            <Me id={me} card={card} open={() => person(me)} />
-            {sections.map((group, i) => (
-              <div className="part" key={i}>
-                {group.map(([name, icon]) => (
-                  <button key={name} className="row" onClick={() => go(name)}>
-                    <Icon name={icon} size={24} />
-                    <span>{titles[name]}</span>
-                    {name === "devices" && devices > 0 && <em>{devices}</em>}
-                    {name === "folders" && folders.length > 0 && (
-                      <em>{folders.length}</em>
-                    )}
-                    {name === "language" && (
-                      <em>{languages.find((l) => l.id === lang)?.name}</em>
-                    )}
-                    <Icon name="right" size={17} />
-                  </button>
-                ))}
+            <>
+              <Me id={me} card={card} open={() => person(me)} />
+              {sections.map((group, i) => (
+                <div className="part" key={i}>
+                  {group.map(([name, icon]) => (
+                    <button key={name} className="row" onClick={() => go(name)}>
+                      <Icon name={icon} size={24} />
+                      <span>{titles[name]}</span>
+                      {name === "devices" && devices > 0 && <em>{devices}</em>}
+                      {name === "folders" && folders.length > 0 && (
+                        <em>{folders.length}</em>
+                      )}
+                      {name === "language" && (
+                        <em>{languages.find((l) => l.id === lang)?.name}</em>
+                      )}
+                      <Icon name="right" size={17} />
+                    </button>
+                  ))}
+                </div>
+              ))}
+              <div className="part">
+                <button className="row" onClick={() => go("premium")}>
+                  <Icon name="premium" size={24} />
+                  <span>{titles.premium}</span>
+                  <Icon name="right" size={17} />
+                </button>
+                <button className="row" onClick={stars}>
+                  <Icon name="outline-star" size={24} />
+                  <span>Звёзды</span>
+                  {balance !== null && <em>{balance.toLocaleString("ru")}</em>}
+                  <Icon name="right" size={17} />
+                </button>
+                <button className="row" onClick={() => go("business")}>
+                  <Icon name="shop" size={24} />
+                  <span>{titles.business}</span>
+                  <Icon name="right" size={17} />
+                </button>
               </div>
-            ))}
-            <div className="part">
-              <button className="row" onClick={() => go("premium")}>
-                <Icon name="premium" size={24} />
-                <span>{titles.premium}</span>
-                <Icon name="right" size={17} />
-              </button>
-              <button className="row" onClick={stars}>
-                <Icon name="outline-star" size={24} />
-                <span>Звёзды</span>
-                {balance !== null && <em>{balance.toLocaleString("ru")}</em>}
-                <Icon name="right" size={17} />
-              </button>
-              <button className="row" onClick={() => go("business")}>
-                <Icon name="shop" size={24} />
-                <span>{titles.business}</span>
-                <Icon name="right" size={17} />
-              </button>
-            </div>
-            <div className="part">
-              <button className="row" onClick={() => go("kept")}>
-                <Icon name="trash" size={24} />
-                <span>{titles.kept}</span>
-                <Icon name="right" size={17} />
-              </button>
-              <button className="row" onClick={() => go("about")}>
-                <Icon name="info" size={24} />
-                <span>О программе</span>
-                <Icon name="right" size={17} />
-              </button>
-            </div>
-          </>
-        )}
-      </div>
+              {door}
+              <div className="part">
+                <button className="row" onClick={() => go("kept")}>
+                  <Icon name="trash" size={24} />
+                  <span>{titles.kept}</span>
+                  <Icon name="right" size={17} />
+                </button>
+                <button className="row" onClick={() => go("about")}>
+                  <Icon name="info" size={24} />
+                  <span>О программе</span>
+                  <Icon name="right" size={17} />
+                </button>
+              </div>
+            </>
+          ))}
+      </Page>
     </Sheet>
   )
 }

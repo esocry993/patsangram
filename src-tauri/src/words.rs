@@ -11,10 +11,11 @@ use std::{
 };
 
 // The first one is the language of the sources.
-const LANGUAGES: [(&str, &str); 3] = [
+const LANGUAGES: [(&str, &str); 4] = [
     ("ru", "{}"),
     ("en", include_str!("../../words/en.json")),
     ("de", include_str!("../../words/de.json")),
+    ("uk", include_str!("../../words/uk.json")),
 ];
 const FILE: &str = "language";
 static NOW: AtomicUsize = AtomicUsize::new(0);
@@ -97,16 +98,23 @@ fn of_system() -> usize {
     let typed = typed.iter().take(count.max(0) as usize);
     known(best(shown, typed.map(|l| *l as usize as u16))).unwrap_or(0)
 }
-// The low ten bits are the language, the others are the country. Many who speak Russian have
-// Windows in English, but the keyboard gives them away.
+// The low ten bits are the language, the others are the country. Many who speak Russian or
+// Ukrainian have Windows in English, but the keyboard gives them away.
 #[cfg(any(windows, test))]
-fn best(shown: u16, mut typed: impl Iterator<Item = u16>) -> &'static str {
-    // Russian, Ukrainian, Belarusian, Kazakh, Kyrgyz, Tajik, Uzbek, Armenian.
-    let near = [0x19, 0x22, 0x23, 0x3f, 0x40, 0x28, 0x43, 0x2b];
-    if near.contains(&(shown & 0x3ff)) || typed.any(|l| l & 0x3ff == 0x19) {
-        return "ru";
-    }
-    if shown & 0x3ff == 7 {
+fn best(shown: u16, typed: impl Iterator<Item = u16>) -> &'static str {
+    const RUSSIAN: u16 = 0x19;
+    const UKRAINIAN: u16 = 0x22;
+    // Russian, Belarusian, Kazakh, Kyrgyz, Tajik, Uzbek, Armenian.
+    let near = [RUSSIAN, 0x23, 0x3f, 0x40, 0x28, 0x43, 0x2b];
+    let shown = shown & 0x3ff;
+    let typed: Vec<u16> = typed.map(|l| l & 0x3ff).collect();
+    if shown == UKRAINIAN {
+        "uk"
+    } else if near.contains(&shown) || typed.contains(&RUSSIAN) {
+        "ru"
+    } else if typed.contains(&UKRAINIAN) {
+        "uk"
+    } else if shown == 7 {
         "de"
     } else {
         "en"
@@ -160,6 +168,9 @@ mod tests {
         assert_eq!(best(0x0c07, [0x0407].into_iter()), "de");
         assert_eq!(best(0x0409, [0x0409, 0x0407].into_iter()), "en");
         assert_eq!(best(0x0411, [].into_iter()), "en");
+        assert_eq!(best(0x0422, [0x0419].into_iter()), "uk");
+        assert_eq!(best(0x0409, [0x0409, 0x0422].into_iter()), "uk");
+        assert_eq!(best(0x0409, [0x0422, 0x0419].into_iter()), "ru");
     }
     #[test]
     fn the_choice_is_kept_and_old_profiles_stay_russian() {

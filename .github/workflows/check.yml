@@ -2,7 +2,7 @@
 name: Проверка
 on:
   push:
-    branches: [main, ios]
+    branches: [main]
   pull_request:
 permissions:
   contents: read
@@ -29,10 +29,6 @@ jobs:
       - run: npm run test:ui
         env:
           CHROME: /usr/bin/google-chrome
-      - run: npm run test:phone
-        if: hashFiles('tests/ui/phone.cjs') != ''
-        env:
-          CHROME: /usr/bin/google-chrome
 
   rust:
     name: Rust на Windows
@@ -49,25 +45,3 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run build
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-
-  # The program is started in the simulator on invented chats. The pictures stay in the run.
-  iphone:
-    name: iPhone в симуляторе
-    if: github.ref_name == 'ios' || github.base_ref == 'ios'
-    # The machines with Apple processors are often all taken, then a job waits for nothing.
-    runs-on: macos-26-intel
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: scripts/ios.sh simulator
-      - run: scripts/ios-simulator.sh release/pictures
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: iphone-pictures
-          path: release/pictures

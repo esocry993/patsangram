@@ -27,7 +27,7 @@ import { onLeave } from "./ipc"
 import { Actions, type Spot } from "./Actions"
 import { Album } from "./Album"
 import { react, same, SmallFace } from "./Reactions"
-import { Aside, arrived, frameOf, isSticker, Media } from "./Media"
+import { Aside, arrived, frameOf, Glimpse, isSticker, Media } from "./Media"
 import { Avatar } from "./Avatar"
 import { useSweep } from "./sweep"
 import { Badge } from "./Badge"
@@ -40,7 +40,13 @@ import { LinkCard } from "./LinkCard"
 import { quoteOf, useQuoted } from "./quoted"
 import { RichText } from "./RichText"
 import { head, type Row } from "./rows"
-import { still, useFarewell } from "./motion"
+import { growth } from "./flow"
+import { reshape, still, useFarewell, usePassage } from "./motion"
+import { useSaid } from "./translate"
+import { EffectMark, useBurst } from "./Fx"
+import { TodoView } from "./Todo"
+import { askFall, fall, fallen } from "./wheel"
+import { pictured, plates } from "./plates"
 import { inspect } from "./native"
 import { clean, settings, useSettings } from "./settings"
 import { Shape, StarIcon } from "./Shapes"
@@ -79,30 +85,149 @@ function useDrawn(
   box: React.RefObject<HTMLDivElement | null>,
   populated: boolean,
   end: boolean,
+  // Whether another place than the end has been reached, and the way to it. Pages that come
+  // meanwhile move that place, so both are asked anew each time.
+  there: (() => boolean) | undefined,
+  go: () => void,
 ) {
   const [drawn, setDrawn] = useState(false)
+  const way = useRef({ there, go })
+  way.current = { there, go }
   useLayoutEffect(() => {
     if (!populated) return setDrawn(false)
-    const area = box.current!.querySelector(":scope > .scroll-area")!
+    const area = box.current!.querySelector<HTMLElement>(":scope > .scroll-area")!
+    let frame = 0
+    let was = ""
+    const began = performance.now()
+    // Virtuoso shows the list by a timer, 150 ms after its last move. It stands in its
+    // place long before that: the same for two frames in a row, and where it has to be.
+    const settled = (list: HTMLElement, scroller: HTMLElement) => {
+      const { scrollTop, scrollHeight, clientHeight } = scroller
+      const now = [scrollTop, scrollHeight, clientHeight, list.childElementCount].join()
+      const same = now === was
+      was = now
+      if (!same) return false
+      if (end) return scrollHeight - clientHeight - scrollTop < 8
+      const { there, go } = way.current
+      if (!there) return false
+      if (there()) return true
+      go()
+      return false
+    }
     const ready = () => {
       const list = area.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')
-      if (!list?.childElementCount || list.style.visibility === "hidden") return
+      const scroller = list?.closest<HTMLElement>("[data-virtuoso-scroller]")
+      if (!scroller || !list?.childElementCount) return
+      const hidden = list.style.visibility === "hidden"
+      // Virtuoso may take its list for ready in a wrong place, it is not shown there.
+      const strict = hidden || !!way.current.there
+      if (strict && !settled(list, scroller) && performance.now() - began < 1500) {
+        cancelAnimationFrame(frame)
+        return void (frame = requestAnimationFrame(ready))
+      }
+      if (hidden) area.dataset.ready = ""
       observer.disconnect()
       // Fractional line heights can leave Virtuoso several pixels short.
-      const scroller = list.closest<HTMLElement>("[data-virtuoso-scroller]")
-      if (end && scroller) scroller.scrollTop = scroller.scrollHeight
+      if (end) scroller.scrollTop = scroller.scrollHeight
       setDrawn(true)
     }
     const observer = new MutationObserver(ready)
     observer.observe(area, { subtree: true, childList: true, attributeFilter: ["style"] })
     ready()
-    return () => observer.disconnect()
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
   }, [populated])
   return drawn
 }
 const ends = {
   Header: () => <div className="entry start" />,
   Footer: () => <div className="entry end" />,
+}
+// Older messages come above what is being read, and Virtuoso only guesses how high they are.
+// The first line that is seen stays where it is, until the person or a jump moves the list.
+function useHold(
+  ref: React.RefObject<HTMLDivElement | null>,
+  drawn: boolean,
+  // The end has a care of its own.
+  atEnd: () => boolean,
+  // For a message that is not drawn any more.
+  bring: (id: number, top: number) => void,
+  // Where the chat was opened, when that is not its end.
+  first: { id: number; top: number } | undefined,
+  // The number of the first row, less of it means more above.
+  number: number,
+) {
+  const free = useRef(() => {})
+  const grew = useRef({ number, at: -1e4 })
+  if (number < grew.current.number) grew.current.at = performance.now()
+  grew.current.number = number
+  const latest = useRef({ atEnd, bring })
+  latest.current = { atEnd, bring }
+  useLayoutEffect(() => {
+    if (!drawn) return
+    const box = ref.current!.querySelector<HTMLElement>(".scroll-area [data-virtuoso-scroller]")!
+    const list = box.querySelector<HTMLElement>('[data-testid="virtuoso-item-list"]')!
+    let held = first
+    // What grows by itself, like a round video that is watched, has its own way to stay.
+    let fresh = true
+    let timer = 0
+    let input = 0
+    const topOf = (e: Element) =>
+      (e.closest(".entry") ?? e).getBoundingClientRect().top - box.getBoundingClientRect().top
+    const take = () => {
+      held = undefined
+      if (latest.current.atEnd()) return
+      const line = highOf(ref.current)
+      for (const e of list.querySelectorAll<HTMLElement>("[data-mid]")) {
+        if (e.getBoundingClientRect().bottom - box.getBoundingClientRect().top < line + 60) continue
+        return void (held = { id: Number(e.dataset.mid), top: topOf(e) })
+      }
+    }
+    const later = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(take, 250)
+    }
+    free.current = () => {
+      held = undefined
+      later()
+    }
+    const touched = () => {
+      input = performance.now()
+      fresh = false
+      free.current()
+    }
+    const scrolled = () => {
+      if (!held) later()
+      else if (performance.now() - input < 500) free.current()
+    }
+    const settle = () => {
+      if (!held || latest.current.atEnd()) return
+      if (!fresh && performance.now() - grew.current.at > 700) return
+      const row = list.querySelector(`[data-mid="${held.id}"]`)
+      if (!row) return latest.current.bring(held.id, held.top)
+      const way = topOf(row) - held.top
+      if (Math.abs(way) > 0.5) box.scrollTop += way
+    }
+    const drawing = new MutationObserver(settle)
+    drawing.observe(list, { childList: true, attributeFilter: ["style"] })
+    const sizes = new ResizeObserver(settle)
+    sizes.observe(list)
+    const events = ["wheel", "pointerdown", "keydown"] as const
+    for (const name of events) window.addEventListener(name, touched, { capture: true, passive: true })
+    box.addEventListener("scroll", scrolled, { passive: true })
+    if (!held) later()
+    return () => {
+      free.current = () => {}
+      clearTimeout(timer)
+      drawing.disconnect()
+      sizes.disconnect()
+      for (const name of events) window.removeEventListener(name, touched, { capture: true })
+      box.removeEventListener("scroll", scrolled)
+    }
+  }, [drawn])
+  return free
 }
 // Tells the styles how high the parts above and below the list are.
 function useEdges(
@@ -116,42 +241,65 @@ function useEdges(
   const animate = useRef(slide)
   animate.current = slide
   const keep = useRef(() => {})
+  // The last messages go up or down together with the line under them, see flow.ts.
+  const glide = useRef((_way: number) => {})
   const followSent = useRef(() => {})
   useLayoutEffect(() => {
     const list = ref.current!
     const chat = list.parentElement!
     let was = ""
+    let room = ""
+    let lower = 0
+    let gliding = 0
+    let shapes = ""
+    const show = (now: string) => chat.style.setProperty("--plates", pictured(now))
     const measure = () => {
       let high = 0
       let low = 0
       for (const part of chat.children) {
-        if (part === list || part.matches(".walls, .leaving")) continue
+        if (part === list || part.matches(".walls, .leaving, .covering")) continue
         const { offsetHeight } = part as HTMLElement
         const { marginTop, marginBottom } = getComputedStyle(part)
         const height = offsetHeight + parseFloat(marginTop) + parseFloat(marginBottom)
         if (part.compareDocumentPosition(list) & 4) high += height
         else low += height
       }
-      // Between the plate with the name and the one with the buttons is a gap.
-      const head = chat.querySelector(":scope > .chat-head")
-      const [name, buttons] = [
-        head?.querySelector(":scope > .person"),
-        head?.querySelector(":scope > .head-side:last-child"),
-      ].map((e) => e?.getBoundingClientRect())
-      if (name && buttons) {
-        const { left } = chat.getBoundingClientRect()
-        chat.style.setProperty("--gap-x", name.right - left + "px")
-        chat.style.setProperty("--gap-w", buttons.left - name.right + "px")
-        chat.style.setProperty("--gap-h", head!.clientHeight + "px")
-      }
+      const before = shapes
+      const found = plates(chat)
+      shapes = found.shapes
       // One line in place of another of the same height moves nothing.
       const now = [high, low, list.offsetHeight].join()
-      if (now === was) return
+      if (now === was) {
+        if (shapes !== before && !("gliding" in chat.dataset)) show(shapes)
+        return
+      }
+      const place = [chat.clientWidth, chat.clientHeight].join()
+      const first = place !== room
       was = now
+      room = place
+      // A window of another size and a chat that is only being opened move nothing.
+      const calm = first || still() || "opening" in chat.dataset
+      if (!calm) chat.dataset.gliding = ""
+      // Under a plate that is going away the messages stay till it has gone.
+      show(calm ? shapes : before + shapes)
+      const way = low - lower
+      lower = low
       chat.style.setProperty("--high", high + "px")
       chat.style.setProperty("--low", low + "px")
+      // Up to the plates themselves, or words would be seen in the gap between two of them.
+      const rim = (part: number, whole: number) =>
+        Math.max(0, part && whole - part) + "px"
+      chat.style.setProperty("--rim-high", rim(found.above, high))
+      chat.style.setProperty("--rim-low", rim(found.below, low))
       // The last message stays above a line that has grown.
       keep.current()
+      if (calm) return
+      clearTimeout(gliding)
+      gliding = window.setTimeout(() => {
+        delete chat.dataset.gliding
+        show(shapes)
+      }, 340)
+      glide.current(way)
     }
     const sizes = new ResizeObserver(measure)
     const follow = () => {
@@ -159,10 +307,16 @@ function useEdges(
       // The list itself: a smaller window, or the keyboard of a phone.
       sizes.observe(list)
       for (const part of chat.children)
-        if (part !== list && !part.matches(".walls, .leaving")) {
+        if (part !== list && !part.matches(".walls, .leaving, .covering")) {
           sizes.observe(part)
           if (part.matches(".chat-head"))
             for (const plate of part.children) sizes.observe(plate)
+          // The buttons beside the field come and go without another height.
+          if (part.matches(".composer"))
+            for (const row of [part, ...part.querySelectorAll(":scope > form")]) {
+              parts.observe(row, { childList: true })
+              for (const plate of row.children) sizes.observe(plate)
+            }
         }
       measure()
     }
@@ -170,6 +324,8 @@ function useEdges(
     parts.observe(chat, { childList: true })
     follow()
     return () => {
+      clearTimeout(gliding)
+      delete chat.dataset.gliding
       sizes.disconnect()
       parts.disconnect()
     }
@@ -198,11 +354,25 @@ function useEdges(
         down.current = !newer
       top = box.scrollTop
     }
+    // Opened somewhere else, it may still have come to its end.
+    if (!newer && distance() <= 1) down.current = true
     keep.current = () => {
       if (!down.current || frame) return
       const gap = distance()
       if (Math.abs(gap) > 0.5) box.scrollTop += gap
       top = box.scrollTop
+    }
+    // At the end they stand on the line, elsewhere it only covers more or less of them.
+    glide.current = (way) => {
+      if (!down.current || frame || Math.abs(way) < 1) return
+      rows.animate(
+        { translate: [`0px ${way}px`, "0px 0px"] },
+        {
+          duration: 300,
+          easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+          composite: "add",
+        },
+      )
     }
     const cancel = () => {
       cancelAnimationFrame(frame)
@@ -243,9 +413,13 @@ function useEdges(
     observer.observe(rows, { box: "border-box" })
     observer.observe(footer)
     observer.observe(box)
+    // A message that grows by itself keeps the end where it is.
+    const alone = growth(rows, () => keep.current())
     return () => {
+      alone()
       cancel()
       followSent.current = keep.current = () => {}
+      glide.current = () => {}
       box.removeEventListener("wheel", cancel)
       box.removeEventListener("pointerdown", cancel)
       box.removeEventListener("keydown", cancel)
@@ -253,7 +427,7 @@ function useEdges(
       observer.disconnect()
     }
   }, [drawn, newer])
-  return followSent
+  return [followSent, down] as const
 }
 const short = (n: number) =>
   n < 1000
@@ -321,7 +495,8 @@ function useArrivals(messages: Message[], down: boolean) {
     }
   }
   return {
-    fresh: (id: number) => Date.now() - (fresh.current.get(id) ?? 0) < 400,
+    // Longer than any of the movements: without the class they would break off half way.
+    fresh: (id: number) => Date.now() - (fresh.current.get(id) ?? 0) < 1200,
     key: (id: number) => names.current.get(id) ?? id,
     // The whole list moves up to its new place instead of jumping there. Several messages
     // in a row add their ways together.
@@ -340,8 +515,8 @@ function useArrivals(messages: Message[], down: boolean) {
         list.animate(
           { transform: [`translateY(${way}px)`, "none"] },
           {
-            duration: 320,
-            easing: "cubic-bezier(0.22, 0.9, 0.28, 1)",
+            duration: 560,
+            easing: "cubic-bezier(0.3, 0.7, 0.1, 1)",
             composite: "add",
           },
         )
@@ -373,6 +548,7 @@ const Entry = memo(function Entry({
   chat,
   matched,
   fresh,
+  unread,
   reactions,
   quoted,
   calls,
@@ -385,6 +561,8 @@ const Entry = memo(function Entry({
   chat: Dialog
   matched: boolean
   fresh: boolean
+  // The first one that has not been read, see Thread::mark.
+  unread: boolean
   reactions: boolean
   quoted?: Message
   calls: Calls
@@ -420,6 +598,7 @@ const Entry = memo(function Entry({
       }}
     >
       {divider ? <div className="day">{day(m.date)}</div> : null}
+      {unread && <div className="day unread-line">Непрочитанные сообщения</div>}
       {!m.service && m.sponsor === null && <i className="tick" />}
       <Bubble
         message={m}
@@ -444,11 +623,16 @@ const Entry = memo(function Entry({
 const answerable = (chat: Dialog, m: Message) =>
   chat.write && m.state === "sent" && !m.deleted && !m.service
 
+const exact = (e: HTMLElement) => e.getBoundingClientRect().height
+// How high the plates over the list are, see useEdges.
+const highOf = (history: HTMLElement | null) =>
+  parseFloat(getComputedStyle(history ?? document.querySelector(".conversation") ?? document.body).getPropertyValue("--high")) || 64
 export function Timeline({
   data,
   restore,
   comments,
   chat,
+  who,
   older,
   newer,
   reply,
@@ -465,6 +649,8 @@ export function Timeline({
   comments: Calls["comments"]
   restore?: { id: number; top: number }
   chat: Dialog
+  // The chat of the list, see usePassage.
+  who: number
   older: () => void
   newer: () => void
   reply: (id: number, quote?: Quote) => void
@@ -480,31 +666,74 @@ export function Timeline({
   // A message to show, asked for from outside.
   seek?: { id: number; time: number }
 }) {
-  useReadReceipts(chat.id)
+  useReadReceipts(chat.id, (chat.hearts ?? 0) + (chat.mentions ?? 0))
   const ref = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
   // Save the visible post, not a pixel distance from the start of a virtual
   // list. More rows may have arrived at either end while reading comments.
   const [place] = useState(restore)
   const [index] = useState(() => place ? data.rows.findIndex((row) => row.some((m) => m.id === place.id)) : -1)
-  const end = !data.anchor && !data.newer && index < 0
-  const drawn = useDrawn(box, !!data.rows.length, end)
-  useLayoutEffect(() => {
-    if (!drawn || !place || index < 0) return
+  // The chat was opened with something unread: it is shown from there.
+  const border =
+    data.mark && !data.anchor && index < 0
+      ? data.rows.findIndex((row) => row.some((m) => m.id > data.mark! && !m.out && m.sponsor === null))
+      : -1
+  const begin =
+    index >= 0 && place
+      ? { index, top: place.top }
+      : border >= 0
+        ? { index: border, top: highOf(box.current) + 8 }
+        : undefined
+  const [fell] = useState(fallen)
+  const end = !data.anchor && !data.newer && index < 0 && !data.mark
+  // How far that row is from its place, nothing while it is not drawn.
+  const off = () => {
     const scroller = box.current?.querySelector<HTMLElement>("[data-virtuoso-scroller]")
-    const align = () => {
-      const row = scroller?.querySelector('[data-index="' + index + '"] .entry')
-      if (scroller && row)
-        scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - place.top
-    }
-    align()
-    const frame = requestAnimationFrame(align)
+    const row = scroller?.querySelector('[data-index="' + begin?.index + '"] .entry')
+    if (!begin || !scroller || !row) return
+    const top = border >= 0 ? highOf(box.current) + 8 : begin.top
+    return { scroller, way: row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - top }
+  }
+  const there = () => {
+    const now = off()
+    if (!now) return false
+    const { scroller, way } = now
+    // With too little below it, the end is as far as it goes.
+    return Math.abs(way) < 8 || (way > 0 && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 8)
+  }
+  const go = () => {
+    const now = off()
+    if (now) now.scroller.scrollTop += now.way
+    else if (begin) ref.current?.scrollToIndex({ index: begin.index, align: "start", offset: -begin.top })
+  }
+  // What Telegram has given so far ends before the first unread message.
+  const lacks = !!data.mark && !data.anchor && index < 0 && border < 0 && data.newer
+  useEffect(() => {
+    if (lacks && !data.leading && !data.fetching && !data.problem) newer()
+  }, [lacks, data.leading, data.fetching, data.problem])
+  const drawn = useDrawn(box, !!data.rows.length && !lacks, end, begin && there, go)
+  const travel = data.discussion ? "in" : place ? "out" : fell ? "down" : undefined
+  usePassage(box, drawn, !data.problem && (data.fetching || !!data.rows.length), who, !!travel)
+  const latestGo = useRef(go)
+  latestGo.current = go
+  useLayoutEffect(() => {
+    if (!drawn || !begin) return
+    go()
+    const frame = requestAnimationFrame(() => latestGo.current())
     return () => cancelAnimationFrame(frame)
   }, [drawn])
   // Nothing was known of the chat when it was opened.
   const [awaited] = useState(!data.rows.length)
   const { reactions } = useSettings()
   const [bottom, setBottom] = useState(true)
+  // While the list finds its place it says for a moment that it is not at its end.
+  const [away, setAway] = useState(false)
+  const far = drawn && (!bottom || data.newer)
+  useEffect(() => {
+    if (!far) return setAway(false)
+    const timer = setTimeout(() => setAway(true), 150)
+    return () => clearTimeout(timer)
+  }, [far])
   const [action, setAction] = useState<{ id: number; spot: Spot }>()
   const [pack, setPack] = useState<{ key: string }>()
   const target = data.messages.find((m) => m.id === action?.id)
@@ -522,12 +751,17 @@ export function Timeline({
 
   useEffect(() => arrived(chat.id, data.messages, report), [data])
   const arrivals = useArrivals(data.messages, bottom && !data.newer)
-  const followSent = useEdges(box, drawn && !!data.rows.length, end, data.newer, arrivals.slide)
+  const [followSent, down] = useEdges(box, drawn && !!data.rows.length, end, data.newer, arrivals.slide)
+  const free = useHold(box, drawn && !!data.rows.length, () => down.current, (id, top) => {
+    const at = find(id)
+    if (at >= 0) ref.current?.scrollToIndex({ index: at, align: "start", offset: -top })
+  }, begin && { id: data.rows[begin.index][0].id, top: begin.top }, data.first)
   // What is already loaded is reached by scrolling, the rest is opened anew.
   const [lit, setLit] = useState(0)
   function show(id: number) {
     const at = find(id)
     if (at < 0) return jump(id)
+    free.current()
     ref.current?.scrollToIndex({
       index: at,
       align: "center",
@@ -546,6 +780,7 @@ export function Timeline({
     const at = data.messages.findLastIndex(m => m.id === previous)
     const own = (m: Message) => m.out && !m.service && (m.state === "pending" || sentHere())
     if (at < 0 || !data.messages.slice(at + 1).some(own)) return
+    free.current()
     followSent.current()
   }, [data.messages, data.newer])
   useEffect(() => {
@@ -658,7 +893,7 @@ export function Timeline({
     <div
       className="history"
       id="timeline"
-      data-travel={data.discussion ? "in" : place ? "out" : undefined}
+      data-travel={travel}
       ref={box}
       data-picking={picks ? "" : undefined}
       onDragStart={chat.protected ? (e) => e.preventDefault() : undefined}
@@ -724,23 +959,26 @@ export function Timeline({
           {data.discussion ? "Не удалось загрузить комментарии. Повторить" : "Не удалось загрузить. Повторить"}
         </button>
       )}
-      <div className={"scroll-area" + (awaited && drawn ? " awaited" : "")}>
+      <div className={"scroll-area" + (!drawn ? "" : awaited ? " awaited" : " shown")}>
         {data.anchor > 0 && !data.fetching && anchor < 0 && !data.problem && (
           <small className="pill">Сообщение больше недоступно</small>
         )}
-        {rows.length && (data.messages.length || !data.fetching) ? (
+        {rows.length && !lacks && (data.messages.length || !data.fetching) ? (
           <Virtuoso
             ref={ref}
             // Measure rows above the viewport before paint. Waiting a frame
             // shows the new photos at their estimated positions first.
             skipAnimationFrameInResizeObserver
+            // Virtuoso rounds a row to a whole point, and what it makes up for is then up to half
+            // a point off at every row: the chat crept a little each time.
+            itemSize={exact}
             data={rows}
             firstItemIndex={data.first}
             computeItemKey={(_, [m]) =>
               m.sponsor === null ? "m" + arrivals.key(m.id) : "ad" + m.id
             }
             initialTopMostItemIndex={
-              index >= 0 && place ? { index, align: "start", offset: -place.top } : anchor < 0
+              begin ? { index: begin.index, align: "start", offset: -begin.top } : anchor < 0
                 ? { index: "LAST", align: "end" }
                 : { index: anchor, align: "center" }
             }
@@ -770,6 +1008,7 @@ export function Timeline({
                   chat={chat}
                   matched={!!wanted && row.some((m) => m.id === wanted)}
                   fresh={arrivals.fresh(row[0].id)}
+                  unread={at === border}
                   reactions={reactions}
                   quoted={m.reply ? byId.get(m.reply) : undefined}
                   calls={calls}
@@ -788,22 +1027,25 @@ export function Timeline({
           </div>
         ) : null}
         {!data.problem && !drawn &&
-          (data.fetching || (awaited && !!data.rows.length)) && <Ghosts />}
+          (data.fetching || lacks || (awaited && !!data.rows.length)) && <Ghosts />}
       </div>
       <Unseen
         chat={chat}
-        raised={!bottom || data.newer}
+        raised={away}
         show={(id) => show(id)}
         report={report}
       />
-      {(!bottom || data.newer) && (
+      {away && (
         <Down
           unread={chat.unread}
-          go={() =>
-            data.newer
-              ? jump(0)
-              : ref.current?.scrollToIndex({ index: "LAST", align: "end" })
-          }
+          go={() => {
+            const list = box.current?.querySelector("[data-virtuoso-scroller]")
+            free.current()
+            if (list) fall(list)
+            if (!data.newer) return
+            askFall()
+            jump(0)
+          }}
         />
       )}
     </div>
@@ -837,9 +1079,18 @@ function Unseen({
   show: (id: number) => void
   report: (text: string) => void
 }) {
+  const here = useRef(chat.id)
+  here.current = chat.id
+  useEffect(() => () => void (here.current = 0), [])
   const next = (hearts: boolean) =>
     void inspect<number>({ kind: "unseen", chat: chat.id, hearts })
-      .then((id) => id && show(id))
+      .then((id) => {
+        // Another chat has been opened meanwhile.
+        if (here.current !== chat.id) return
+        if (id) show(id)
+        // The message is gone, and nothing would ever take the number away.
+        else void set(hearts ? "readAllChatReactions" : "readAllChatMentions", { chat_id: chat.id }).catch(() => {})
+      })
       .catch(() => report("Не удалось найти сообщение."))
   const all = (hearts: boolean) => (e: React.MouseEvent) => {
     e.preventDefault()
@@ -907,6 +1158,7 @@ function Meta({ m, chat, over }: { m: Message; chat: Dialog; over?: boolean }) {
           {short(m.views)}
         </span>
       )}
+      {m.effect && !m.deleted && <EffectMark m={m} chat={chat.id} />}
       {m.edited && !m.deleted && s.editedMark && <span>{s.editedMark}</span>}
       <time title={full(m.date)}>{time(m.date, s.seconds)}</time>
       {m.out &&
@@ -933,6 +1185,28 @@ function Meta({ m, chat, over }: { m: Message; chat: Dialog; over?: boolean }) {
   )
 }
 
+// The words under one file of several.
+function Caption({
+  m,
+  chat,
+  person,
+}: {
+  m: Message
+  chat: number
+  person: (id: number) => void
+}) {
+  const { said } = useSaid(chat, m)
+  return (
+    <RichText
+      person={person}
+      value={
+        said?.state === "done"
+          ? said
+          : { text: m.caption ?? "", entities: m.entities ?? [] }
+      }
+    />
+  )
+}
 export function Bubble({
   message: m,
   comments,
@@ -968,7 +1242,16 @@ export function Bubble({
   pack?: (key: string) => void
   report?: (text: string) => void
 }) {
-  const { dimDeleted, seconds } = useSettings()
+  const { dimDeleted, seconds, channelFace, emojiLarge } = useSettings()
+  const card = useRef<HTMLElement>(null)
+  const { said, before } = useSaid(chat.id, m, card)
+  const done = said?.state === "done" ? said : undefined
+  useBurst(card, m.attachment, m.date, m.out)
+  useLayoutEffect(() => {
+    const from = before.current
+    before.current = undefined
+    if (from) reshape(card.current, from)
+  }, [done])
   const answered = useQuoted(chat.id, m.reply, quoted)
   const aside = useContext(Aside)
   const quote =
@@ -1003,7 +1286,8 @@ export function Bubble({
         {m.text}
       </div>
     )
-  const a = m.attachment
+  // A single emoji comes as a picture of its own. Whoever wants it small sees the words.
+  const a = m.plain && !emojiLarge ? null : m.attachment
   // A channel speaks for itself, also when its owner writes: the posts stand on the left.
   const channel = chat.kind === "channel"
   const post = channel && !aside && comments
@@ -1014,26 +1298,32 @@ export function Bubble({
   const info = post?.comments
   const mine = m.out && !channel
   const group = chat.kind === "group" && !m.out
-  const named = (group || channel) && first && !!m.sender && !(chat.thread && !m.from && m.forward)
+  // The photo of the channel stands beside its name, as that of a person beside the last words.
+  const face = channel && channelFace && !chat.thread
   const plain = m.caption ?? m.text
   // Ranges are counted in the original text, so only bare text is tidied up.
   const words =
     m.plain || m.caption ? (
       <RichText
         person={person}
-        value={{
-          text: m.entities?.length ? plain : clean(plain),
-          entities: m.entities ?? [],
-        }}
+        value={
+          done ?? {
+            text: m.entities?.length ? plain : clean(plain),
+            entities: m.entities ?? [],
+          }
+        }
       />
     ) : null
   // A text message has an attachment only when it is a single animated emoji.
   const emoji = m.plain && a
-  const bare = !!a && !m.gift && (isSticker(a) || a.kind === "round")
+  const art = !!a && !m.gift && (isSticker(a) || a.kind === "round")
+  const bare = art || !!emoji
+  // What has no bubble has no name either, as in Telegram: only the photo and the time.
+  const named = !bare && (group || channel) && first && !!m.sender && !(chat.thread && !m.from && m.forward)
   const picture = !!a && ["photo", "video", "gif"].includes(a.kind)
   // The words of files stand right under them.
   const files = !!album && !picture
-  const covered = !!a && !words && (picture || bare) && !a.lost
+  const covered = !!a && !words && (picture || art) && !a.lost
   // A gift has no time, like the other events of a chat. Only the bin is left.
   // The time of a call is in its second line.
   const event = !!m.gift || (!!m.call && !words)
@@ -1048,6 +1338,8 @@ export function Bubble({
   ) : (
     <Meta m={m} chat={chat} over={covered || !!emoji} />
   )
+  // The time lies on the picture itself, whatever stands below it.
+  const alone = (art && covered) || !!emoji
   const seen = reactions && m.reactions.length > 0
   const only = !post && picture && !words && !named && !m.forward && !m.reply
   const frame =
@@ -1071,6 +1363,7 @@ export function Bubble({
         file={a}
         fallback={<span className="big-emoji">{words}</span>}
         pack={pack}
+        deleted={m.deleted > 0}
       />
     )
   else
@@ -1082,10 +1375,7 @@ export function Bubble({
             chat={chat.id}
             overlay={covered ? meta : undefined}
             words={(m) => (
-              <RichText
-                person={person}
-                value={{ text: m.caption ?? "", entities: m.entities ?? [] }}
-              />
+              <Caption m={m} chat={chat.id} person={person} />
             )}
           />
         )}
@@ -1097,13 +1387,21 @@ export function Bubble({
             file={a}
             overlay={covered && picture ? meta : undefined}
             pack={pack}
+            deleted={m.deleted > 0}
           />
         )}
         {/* Without an attachment the label is all there is to show. */}
         {files
           ? null
           : (words ??
-            (m.poll ? (
+            (m.todo ? (
+              <TodoView
+                message={m}
+                chat={chat.id}
+                still={aside}
+                person={person}
+              />
+            ) : m.poll ? (
               <PollView message={m} chat={chat.id} still={aside} />
             ) : m.call ? (
               <button className="past-call" onClick={() => call(m.call!.video)}>
@@ -1136,17 +1434,20 @@ export function Bubble({
     )
   const bubble = (
     <article
+      ref={card}
+      data-said={said?.state}
       className={
         "bubble" +
         (mine ? " out" : "") +
         (last ? " last" : "") +
-        (bare || emoji ? " bare" : "") +
+        (bare ? " bare" : "") +
+        (emoji ? " lone-emoji" : "") +
         // The time of a post has a line of its own, elsewhere it stands beside the words.
         (channel && !event && !covered && !emoji ? " post" : "") +
         (a &&
         !words &&
         !picture &&
-        !bare &&
+        !art &&
         !m.gift &&
         (!channel || a.kind === "voice")
           ? " compact"
@@ -1156,7 +1457,7 @@ export function Bubble({
         (picture ? " framed" : "") +
         (only ? " only" : "") +
         (m.deleted ? " gone" + (dimDeleted ? " faded" : "") : "") +
-        (group ? " in-group" : "")
+        (group || face ? " in-group" : "")
       }
       data-mid={m.id}
       style={frame}
@@ -1204,6 +1505,15 @@ export function Bubble({
           <Avatar chat={{ id: m.from, title: m.sender, avatar: m.avatar }} />
         </button>
       )}
+      {face && first && (
+        <button
+          className="author above"
+          aria-label={"Профиль: " + clean(chat.title)}
+          onClick={() => person(chat.id)}
+        >
+          <Avatar chat={chat} />
+        </button>
+      )}
       {named && (
         <button
           className={
@@ -1243,6 +1553,7 @@ export function Bubble({
           style={{ minWidth: `min(100%, ${Math.min(22, quote.length)}ch)` }}
           onClick={() => jump(m.reply)}
         >
+          <Glimpse of={answered} />
           <b dir="auto">
             {answered
               ? answered.out && !channel
@@ -1256,9 +1567,16 @@ export function Bubble({
         </button>
       )}
       {m.link?.above && <LinkCard link={m.link} />}
-      {body}
+      {alone ? (
+        <div className="held">
+          {body}
+          {meta}
+        </div>
+      ) : (
+        body
+      )}
       {m.link && !m.link.above && <LinkCard link={m.link} />}
-      {!(covered && picture) && (!seen || covered || !!emoji) && meta}
+      {!alone && !(covered && picture) && (!seen || covered) && meta}
       {seen && (
         <div className="reaction-row">
           {m.reactions.map((r) => (

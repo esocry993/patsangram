@@ -50,9 +50,11 @@ export const useAccounts = () => useSyncExternalStore(watch, () => state)
 let drawn = () => {}
 export const arrived = () => drawn()
 async function swap(next: number) {
+  const root = document.documentElement
   const change = () => {
     // The old page goes first: what it saves on its way out belongs to the old account.
     flushSync(() => set({ shown: null }))
+    delete root.dataset.moving
     enter(next)
     const ready = new Promise<void>((done) => {
       drawn = done
@@ -68,7 +70,15 @@ async function swap(next: number) {
     !document.startViewTransition
   )
     return void change()
-  await document.startViewTransition(change).updateCallbackDone.catch(() => {})
+  // The words of the old one go to the end first, then the new ones come: at no moment do two
+  // lists of chats lie one over the other. The wallpaper and the glass stay as they are.
+  root.dataset.moving = ""
+  await new Promise((done) => setTimeout(done, 130))
+  // The first picture of the program is only for its start, between two accounts it would flash.
+  root.dataset.swap = ""
+  const turn = document.startViewTransition(change)
+  void turn.finished.catch(() => {}).finally(() => delete root.dataset.swap)
+  await turn.updateCallbackDone.catch(() => {})
 }
 // The program decides which account is shown: it can also change by itself, when one of
 // them is logged out from another device.

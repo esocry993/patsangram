@@ -29,12 +29,6 @@ export function PlayerBar({ jump }: { jump: Jump }) {
 function Bar({ jump }: { jump: Jump }) {
   const now = usePlayer()
   const bar = useRef<HTMLDivElement>(null)
-  // What stands under it makes room for it, but not when another chat is opened.
-  const [fresh, setFresh] = useState(true)
-  useEffect(() => {
-    const t = setTimeout(() => setFresh(false), 400)
-    return () => clearTimeout(t)
-  }, [])
   useFarewell(bar)
   const [open, setOpen] = useState(false)
   const { sound: s, queue } = now
@@ -51,13 +45,7 @@ function Bar({ jump }: { jump: Jump }) {
     else if (s.chat && s.message) jump(s.chat, s.message)
   }
   return (
-    <div
-      className="player-bar"
-      role="region"
-      aria-label="Плеер"
-      data-fresh={fresh || undefined}
-      ref={bar}
-    >
+    <div className="player-bar" role="region" aria-label="Плеер" ref={bar}>
       <button
         className="player-play"
         data-cover={!!art || undefined}
@@ -70,7 +58,7 @@ function Bar({ jump }: { jump: Jump }) {
         }
         onClick={() => toggle(s, queue)}
       >
-        {art && <img src={art} alt="" onError={lose} />}
+        {art && <img key={art} src={art} alt="" onError={lose} />}
         <span>
           {now.busy ? (
             <Ring value={30} size={24} />
@@ -84,8 +72,11 @@ function Bar({ jump }: { jump: Jump }) {
         title={music ? "Открыть плеер" : "Показать в чате"}
         onClick={lead}
       >
-        <b dir="auto">{clean(s.title)}</b>
-        <small dir="auto">
+        {/* Another track comes softly in place of this one. */}
+        <b key={s.id} dir="auto">
+          {clean(s.title)}
+        </b>
+        <small key={s.id + "/"} dir="auto">
           {now.failed ? "Файл не открылся" : clean(s.note)}
         </small>
       </button>

@@ -15,6 +15,9 @@ const languages = readdirSync(at("words"))
   .filter((f) => f.endsWith(".json"))
   .map((f) => f.slice(0, -5))
 
+// Ukrainian has no such letters, the others have none of Russian at all.
+const russian = (lang) => (lang === "uk" ? /[ыэёъ]/i : /[а-яё]/i)
+
 const said = new Map()
 const note = (phrase, file) => said.has(phrase) || said.set(phrase, file)
 for (const file of files("src", /\.tsx?$/)) for (const p of translate(read(file), file).phrases) note(p, file)
@@ -50,7 +53,7 @@ for (const lang of languages) {
   })
   test(`${lang}: values stay in their places and nothing is left in Russian`, () => {
     const places = (s) => (s.match(/\{\d\}/g) ?? []).toSorted().join()
-    const wrong = Object.entries(words).filter(([p, t]) => !t.trim() || t !== t.trim() || places(p) !== places(t) || /[а-яё]/i.test(t))
+    const wrong = Object.entries(words).filter(([p, t]) => !t.trim() || t !== t.trim() || places(p) !== places(t) || russian(lang).test(t))
     assert.deepEqual(wrong, [])
   })
   test(`${lang}: every emoji has a name`, () => {
@@ -67,7 +70,7 @@ test("the page of a release tells its news in every language", () => {
   assert.ok(points("ru").every((l) => /[а-яё]/i.test(l.text)))
   for (const lang of languages) {
     assert.equal(points(lang).length, points("ru").length, lang)
-    assert.ok(points(lang).every((l) => !/[а-яё]/i.test(l.text)), lang)
+    assert.ok(points(lang).every((l) => !russian(lang).test(l.text)), lang)
     const [first] = chapters(read(`words/news/${lang}.md`)), [own] = chapters(read("CHANGELOG.md"))
     assert.equal(first.version, own.version)
   }

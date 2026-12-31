@@ -21,7 +21,7 @@ const names = [
   /(^|\/)archive-\d+/i,
   /\.(sqlite|db)(3|-wal|-shm|-journal)?$/i,
   /\.(dpapi|binlog|pem|p8|p12|pfx|mobileprovision|keystore|dmp|log|env)$/i,
-  /(^|\/)(\.env[^/]*|id_rsa|id_ed25519|wallpaper|sound\.wav|notifications\.off|private-words\.txt)$/i,
+  /(^|\/)(\.env[^/]*|id_rsa|id_ed25519|wallpaper|sound\.wav|notifications\.off|tally\.(json|off|tmp)|stats-key\.txt(\.tmp)?|secrets\.json|private-words\.txt)$/i,
 ]
 const media = /\.(jpe?g|png|gif|webp|heic|bmp|mp4|mov|webm|mkv|ogg|oga|opus|mp3|m4a|flac|wav|tgs)$/i
 // Pictures of the program itself, drawn for the tests or made from them.

@@ -38,6 +38,8 @@ pub enum Account {
     Bio { text: String },
     // A square JPEG prepared by the interface.
     Photo { image: String },
+    // A square MP4 without sound, prepared by the interface too.
+    Film { video: String },
     Unphoto { id: String },
     Status { emoji: Option<String> },
     // All zeros remove the birthday, the year may be unknown.
@@ -83,6 +85,20 @@ pub(super) fn picture(data: &str) -> Option<tempfile::NamedTempFile> {
     f.write_all(&bytes).ok()?;
     let size = imagesize::size(f.path()).ok()?;
     (size.width > 0 && size.height > 0).then_some(f)
+}
+
+fn film(data: &str) -> Option<tempfile::NamedTempFile> {
+    // Two megabytes, as Telegram allows.
+    if data.len() > 2_800_000 {
+        return None;
+    }
+    let bytes = STANDARD.decode(data).ok()?;
+    if bytes.get(4..8)? != b"ftyp" {
+        return None;
+    }
+    let mut f = tempfile::Builder::new().suffix(".mp4").tempfile().ok()?;
+    f.write_all(&bytes).ok()?;
+    Some(f)
 }
 
 // Photos and videos together, as they are looked through one after another.
@@ -268,6 +284,12 @@ impl Model {
                     let path = self.hold(picture(&image)?)?;
                     json!({"@type":"setProfilePhoto","is_public":false,
                         "photo":{"@type":"inputChatPhotoStatic","photo":{"@type":"inputFileLocal","path":path}}})
+                }
+                Account::Film { video } => {
+                    let path = self.hold(film(&video)?)?;
+                    json!({"@type":"setProfilePhoto","is_public":false,
+                        "photo":{"@type":"inputChatPhotoAnimation","animation":{"@type":"inputFileLocal","path":path},
+                            "main_frame_timestamp":0}})
                 }
                 Account::Unphoto { id } => {
                     json!({"@type":"deleteProfilePhoto","profile_photo_id":id})
@@ -496,6 +518,9 @@ impl Model {
             Inspect::Get { name, args } => self.read(&name, args),
             Inspect::Tools { chat } => self.tools(chat),
             // How a channel or a big group looks, for those who may change it.
+            Inspect::Style { chat } if chat != 0 && chat == self.dialogs.me() => {
+                Some(Query::Ready(self.dialogs.my_style()?))
+            }
             Inspect::Style { chat } if self.dialogs.can_style(chat) => {
                 ask(self.dialogs.full_info(chat)?, Step::Style(chat))
             }

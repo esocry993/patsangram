@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { Notice, useNotice } from "./Tally"
 import lad from "./assets/lad.svg?raw"
 import { Tongues } from "./Language"
 import { settings } from "./settings"
@@ -13,6 +14,7 @@ export function met() {
 }
 // The first thing that is ever seen of the program. After that there is only the entrance.
 export function Welcome({ done }: { done: () => void }) {
+  const notice = useNotice()
   const [leaving, setLeaving] = useState(false)
   function go() {
     if (leaving) return
@@ -44,6 +46,7 @@ export function Welcome({ done }: { done: () => void }) {
         <span>Начать общение</span>
       </button>
       <Tongues />
+      {notice && <Notice />}
     </main>
   )
 }

@@ -7,23 +7,48 @@ pub struct How {
     silent: bool,
     // The time in seconds. -1 means when the other side comes online.
     at: i64,
+    // The effect that the message comes with, in a private chat.
+    #[serde(deserialize_with = "wide")]
+    effect: i64,
+    // After how many seconds it goes out again, only with the subscription.
+    every: i64,
+    // Headings, lists and tables are made of the marks in the text, see blocks.rs.
+    pub(super) rich: bool,
+}
+const DAY: i64 = 86400;
+const PERIODS: [i64; 8] = [
+    0,
+    DAY,
+    7 * DAY,
+    14 * DAY,
+    30 * DAY,
+    91 * DAY,
+    182 * DAY,
+    365 * DAY,
+];
+// A number that is too long for the page and comes as a text.
+fn wide<'d, D: serde::Deserializer<'d>>(d: D) -> Result<i64, D::Error> {
+    String::deserialize(d)?
+        .parse()
+        .map_err(serde::de::Error::custom)
 }
 impl How {
     pub(super) fn now(self) -> bool {
         self.at == 0
     }
     fn options(self) -> Value {
-        if !self.silent && self.at == 0 {
+        if !self.silent && self.at == 0 && self.effect == 0 {
             return Value::Null;
         }
-        json!({"@type":"messageSendOptions","disable_notification":self.silent,"scheduling_state":later(self.at)})
+        json!({"@type":"messageSendOptions","disable_notification":self.silent,"scheduling_state":later(self.at, self.every),"effect_id":self.effect.to_string()})
     }
 }
-fn later(at: i64) -> Value {
+fn later(at: i64, every: i64) -> Value {
     match at {
         0 => Value::Null,
         -1 => json!({"@type":"messageSchedulingStateSendWhenOnline"}),
-        at => json!({"@type":"messageSchedulingStateSendAtDate","send_date":at,"repeat_period":0}),
+        at => json!({"@type":"messageSchedulingStateSendAtDate","send_date":at,
+            "repeat_period":if PERIODS.contains(&every) {every} else {0}}),
     }
 }
 // The part of a message that is answered.
@@ -255,7 +280,7 @@ impl Model {
                 json!({"@type":"deleteMessages","chat_id":chat,"message_ids":[id],"revoke":true})
             }
             Planned::At { at } if at == -1 || at > 0 => {
-                json!({"@type":"editMessageSchedulingState","chat_id":chat,"message_id":id,"scheduling_state":later(at)})
+                json!({"@type":"editMessageSchedulingState","chat_id":chat,"message_id":id,"scheduling_state":later(at, 0)})
             }
             Planned::Now => {
                 json!({"@type":"editMessageSchedulingState","chat_id":chat,"message_id":id,"scheduling_state":null})
@@ -268,7 +293,7 @@ impl Model {
         if kind(v) != "messages" {
             return None;
         }
-        let mut rows: Vec<(i64, Message)> = vec![];
+        let mut rows: Vec<(i64, i64, Message)> = vec![];
         for m in list(&v["messages"]) {
             let mut message = self.build(m, chat, false, self.access(chat, m));
             message.attachment = message.attachment.map(|a| self.shelf.put(a));
@@ -277,13 +302,14 @@ impl Model {
                 "messageSchedulingStateSendAtDate" => num(&m["scheduling_state"]["send_date"]),
                 _ => -1,
             };
-            rows.push((at, message));
+            let every = num(&m["scheduling_state"]["repeat_period"]);
+            rows.push((at, every, message));
         }
-        rows.sort_by_key(|(at, m)| (*at, m.id));
+        rows.sort_by_key(|(at, _, m)| (*at, m.id));
         self.dirty = true;
         Some(Query::Ready(
             rows.into_iter()
-                .map(|(at, message)| json!({"at":at,"message":message}))
+                .map(|(at, every, message)| json!({"at":at,"every":every,"message":message}))
                 .collect(),
         ))
     }

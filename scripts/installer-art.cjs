@@ -51,11 +51,21 @@ const de = {
   removing: ["Entferne…", "Noch ein paar Sekunden."],
   removed: ["Mach's gut", "Das Programm ist hier nicht mehr."],
 }
+const uk = {
+  install: ["Potsangram", "Встановиться за кілька секунд.<br>Права адміністратора не потрібні."],
+  update: ["Оновимося?", "Вхід, повідомлення та налаштування залишаться на місці."],
+  progress: ["Ставлю…", "Ще кілька секунд."],
+  done: ["Стоїть.", "Тут за слова відповідають."],
+  remove: ["Йдеш?", "Вхід, збережені повідомлення та налаштування лежать окремо. Залишиш їх, і після нового встановлення все буде на місці."],
+  removing: ["Прибираю…", "Ще кілька секунд."],
+  removed: ["Ну, бувай", "Програми тут більше немає."],
+}
 // The same languages as in words.rs, installer-view.nsh chooses among them.
 const languages = {
   ru: { pages: ru, buttons: { install: "Установить", update: "Обновить", run: "Запустить", remove: "Удалить", bye: "Закрыть" }, folder: "Изменить папку", data: "Удалить и эти данные, вернуть их будет нельзя" },
   en: { pages: en, buttons: { install: "Install", update: "Update", run: "Launch", remove: "Uninstall", bye: "Close" }, folder: "Change folder", data: "Delete this data too, it cannot be brought back" },
   de: { pages: de, buttons: { install: "Installieren", update: "Aktualisieren", run: "Starten", remove: "Entfernen", bye: "Schließen" }, folder: "Ordner ändern", data: "Auch diese Daten löschen, sie lassen sich nicht zurückholen" },
+  uk: { pages: uk, buttons: { install: "Установити", update: "Оновити", run: "Запустити", remove: "Видалити", bye: "Закрити" }, folder: "Змінити папку", data: "Видалити й ці дані, повернути їх не вийде" },
 }
 
 const file = (name) => fs.readFileSync(path.join(root, name))

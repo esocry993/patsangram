@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 const schema = readFileSync(
-  "node_modules/@prebuilt-tdlib/types/tdlib-types.d.ts",
+  new URL(import.meta.resolve("@prebuilt-tdlib/types/tdlib-types.d.ts")),
   "utf8",
 )
 for (const [method, field] of Object.entries({

@@ -25,6 +25,32 @@ fn keys() {
     println!("cargo:rustc-env=APP_API_ID={id}");
     println!("cargo:rustc-env=APP_API_HASH={hash}");
 }
+// Where the anonymous count of installations goes, see tally.rs. GitHub Actions has the name in the
+// variables of the repository, a build of one's own in local/stats.txt. Without it nothing is
+// counted and nothing is asked.
+fn stats() {
+    const FILE: &str = "../local/stats.txt";
+    println!("cargo:rerun-if-changed={FILE}");
+    println!("cargo:rerun-if-env-changed=STATS_HOST");
+    let host = std::env::var("STATS_HOST")
+        .or_else(|_| std::fs::read_to_string(FILE))
+        .unwrap_or_default();
+    let host = host.trim_start_matches('\u{feff}').trim();
+    let good = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
+    assert!(
+        host.is_empty()
+            || host.len() <= 253
+                && host.contains('.')
+                && host.chars().all(good)
+                && host.split('.').all(|s| !s.is_empty()
+                    && s.len() <= 63
+                    && !s.starts_with('-')
+                    && !s.ends_with('-')),
+        "STATS_HOST is a name like counter.example.com"
+    );
+    println!("cargo:rustc-env=STATS_HOST={}", host.to_ascii_lowercase());
+
+}
 fn main() {
     // A build of one's own may have another name, the folder local never gets into Git.
     println!("cargo:rerun-if-changed=../local/name.txt");
@@ -34,6 +60,7 @@ fn main() {
     println!("cargo:rustc-env=APP_NAME={name}");
     println!("cargo:rerun-if-env-changed=APP_COPY");
     keys();
+    stats();
     // Where new versions come from. Only GitHub Actions and the author's own build know it:
     // a copy of that build given to a friend finds the releases as well.
     const REPO: &str = "../local/updates.txt";

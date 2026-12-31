@@ -144,6 +144,8 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .initialization_script(crate::words::script() + crate::desktop::CLEAR)
+        .on_navigation(crate::desktop::stays)
+        .on_new_window(crate::desktop::elsewhere)
         .always_on_top(true)
         .skip_taskbar(true)
         // What the user is typing elsewhere is not interrupted.

@@ -135,3 +135,9 @@ export function size(bytes: number) {
     (bytes / 1048576).toLocaleString("ru", { maximumFractionDigits: 1 }) + " МБ"
   )
 }
+// What a person types for a time: 19:03, 1903, 9.30 and 9 alone.
+export function readClock(text: string) {
+  const m = text.trim().match(/^(\d{1,2})(?:[\s:.,-]?(\d{2}))?$/)
+  if (!m || +m[1] > 23 || +(m[2] ?? 0) > 59) return ""
+  return m[1].padStart(2, "0") + ":" + (m[2] ?? "00")
+}

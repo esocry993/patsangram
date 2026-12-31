@@ -4,16 +4,46 @@
 
 ### New
 
-- The program speaks Russian, English and German: the whole interface, service messages, the tray menu and the installer. Choose the language on the first screen or in the settings, under “Language”. Texts from Telegram itself come in the same language.
+- The program speaks Russian, Ukrainian, English and German: the whole interface, service messages, the tray menu and the installer. Choose the language on the first screen or in the settings, under “Language”. Texts from Telegram itself come in the same language.
 - Posts made of blocks, which used to say “This message is not supported”, can be read now: headings, lists, quotes, tables as text and the first photo.
 - All service messages are put into words: topics, payments, polls, gifts, video chats. Checklists are shown with their marks.
 - The message about auto-delete names the time itself.
 - “Calls” in the menu on the left: who, when and how long, with missed calls seen at once. You can call back or start a group call from there.
 - “Night mode” in the menu on the left turns the dark theme on and off and brings back the one you had.
 - Telegram Business for those who have Premium: opening hours with breaks, address, quick replies, a greeting, an answer while you are away, links to your chat, the look of an empty chat and a chatbot. Type “/” in a message to put in a quick reply.
+- “Customization” has a new tab, “Colors”: the online dot, the unread counter, your messages and those to you can each have a colour of their own.
+- Posts have the photo of their channel on the left of its name. It can be turned off in “Customization”, under “Messages”.
+- A round video grows while you watch it, as in Telegram, and comes out from under the edge of the screen by itself. If you prefer the small one, turn this off in Customization, section Messages.
+- The mouse wheel scrolls smoothly: a list starts at once and comes to rest softly, and several turns in a row become one movement.
+- Click the button next to a voice or video message to read the transcript below it. Telegram Premium gives you unlimited transcriptions. Otherwise, Telegram sets a limit.
+- Choose “Translate” from the menu of a message in another language. With Premium, use the bar above the chat to translate the whole conversation, including new messages as they arrive. Choose the target language under “Language” in settings.
+- Right-click “Send” to translate or rewrite your text or send it with an effect. With Premium, you can also repeat a scheduled message daily, weekly or monthly and send text with headings, lists and tables as an article.
+- Message effects and Premium sticker animations play over the chat. Click to replay them.
+- With Premium, you can create checklists, tick off tasks and add more items.
+- With Premium, you can choose colours for your name and profile, name tags in “Saved Messages” and search by tag, colour folder names in the chat list and move “All” among your folders. You can also view stories anonymously, restrict copying in private chats and post stories with long captions for 6, 12 or 48 hours.
+- Use the first 10 seconds of a video as your profile photo. Crop it just like a photo. Other people’s videos play when you open their profiles.
+- Under “Privacy”, you can choose who can message you first and which chats to archive automatically.
+- Chats and channels open at the first unread message.
+- A single emoji in a message appears large and animated, just like in Telegram. You can turn this off under “Messages” in “Customization”.
+- Several people can be added to a small group at once, and shown its last 100 messages. If someone’s privacy settings do not allow it, the app says so.
+- The app counts how many people use it: once a day it sends a random installation ID and its version. Messages and Telegram data are never sent, and you can turn this off in “Privacy”.
 
 ### Fixed
 
+- Desktop notifications are easy to read even over a white window.
+- The heart button at the bottom of the chat disappears once you’ve seen the reaction.
+- Replies to photos now show a thumbnail.
+- The chat list stays in place when you leave the archive, and in the “Archived chats” row only the icon changes.
+- The chat list no longer jumps when you switch accounts.
+- Click “To the last message” to scroll smoothly to the bottom from anywhere in the chat without the screen going blank.
+
+- Links open in the browser again: from messages, cards, buttons of bots, profiles, maps and “About”.
+- A photo from a chat, a profile or a channel opens at once and closes without flickering.
+- Groups and channels open at the first unread message and not at a random place. The place stays while older messages are being loaded.
+- The counter on the taskbar icon is drawn properly again.
+- The taskbar icon no longer stays an empty square after an update.
+- The large window of a call folds when you click beside it, and the small one no longer goes away from such a click.
+- Esc in the search of chats clears the search, and the open chat stays where it is.
 - The dark strip at the right edge of the list of chats and next to the call button no longer appears when something changes beside it.
 - A long post comes as a whole and does not break off with an ellipsis. Captions under maps and pictures and the words on its buttons are no longer lost.
 - Sent words no longer come back into the message field from the draft when you send them right after typing or schedule them.
@@ -21,14 +51,28 @@
 - The description of a small group is shown when you manage it.
 - When the last chat leaves the archive, the list of all chats opens by itself.
 - A profile opens at once with its name and photo, without flicker.
-- The views and the time of a round video or a sticker no longer lie on the comments and reactions: they have a line of their own right under it.
+- The views and the time of a round video or a sticker no longer lie on the comments and reactions: on a round video they stand level with its length.
 - The menu on the left has no needless scroll bar, all of it fits into a window of the usual size.
 
 ### Look
 
 - The top of a profile looks as in Telegram: a round glow behind the photo and a pattern around it. While you scroll, the photo gets smaller and melts away and the name moves into the title. All of it follows the wheel or the touchpad, in both directions.
+- Another chat is there at once, in a single frame: the messages, the name and the input field together, with no animation in between.
+- Messages are always seen through the glass of the header, the pinned message and the input line, and stay in place without twitching when you switch chats.
+- All movement was gone through: pages of the settings, the profile, folders, search, the archive, a change of theme and closing a chat go smoothly both ways, without jerks.
+- The row under the pointer is barely seen and melts away to its edges, there is no plate with a sharp border.
+- The online dot is green in every theme, and the unread counter takes the colour of the theme.
+- The text of messages is as large as everything around it. You can make it larger in “Customization”. If you had the usual size, it has changed to the new one once.
+- Stickers, large emoji and video messages in groups no longer have a name above them: only the photo and the time, just like in Telegram Desktop.
+- Profile photos no longer get lighter under the pointer, and a GIF leaves with its chat as it was, without a blur.
+- The explosion after the first login now happens for everyone: it waits until you look at the window and is not lost on a slow computer.
+- Messages glide up from the input field as you send them. A single emoji grows to full size along the way.
+- Click anywhere along the left or right edge of the screen to browse photos and videos. A thin arrow appears near the edge. Click outside the photo or video to close the viewer. Zoom has its own button.
+- The quick reaction button in the corner of a message lines up with the timestamp.
 - A gift that came alive under the pointer plays to its end, even when the pointer is gone. So does a status in the list of chats.
-- Menus and windows close the way they opened: the menu on the left goes back into its button row by row. What is inside no longer fades before the window itself.
+- All menus, windows, the emoji panel and lists of choices open like the menu on the left: out of their place, row by row, and they leave the same way in reverse.
+- The window with all reactions unfolds right out of its row: the row stays under the pointer, the search grows above it and the other rows appear from top to bottom. The icons of categories and packs are ready at once.
+- Reactions are one list, as in Telegram Desktop: first the ones you use most, then the others, each of them once. The tabs of packs stand above the search, and a mood icon leaves only the ones that fit.
 - The words of a menu can be read over a bright photo too.
 - The name at the top of the window turns white or black by itself: the program looks at the wallpaper right under it.
 - The cross and the back arrow of a window have no circle, it appears only under the pointer.

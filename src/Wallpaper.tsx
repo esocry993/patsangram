@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { behind, title } from "./behind"
 import { ChatWall } from "./ChatWall"
 import type { Wall } from "./inbox"
@@ -12,7 +12,15 @@ const named = (own?: Wall) =>
 // What lies under the whole window: the background of this very chat, or the common one.
 // The edge is a strip of the same at the top: the messages melt away under it. It never
 // moves, so it costs nothing while they are scrolled.
-export function Walls({ own, edge }: { own?: Wall; edge?: boolean }) {
+export function Walls({
+  own,
+  chat,
+  edge,
+}: {
+  own?: Wall
+  chat?: number
+  edge?: boolean
+}) {
   const name = named(own)
   const s = useSettings()
   // The glass over it, see behind.ts.
@@ -49,17 +57,31 @@ export function Walls({ own, edge }: { own?: Wall; edge?: boolean }) {
       delete document.documentElement.dataset.top
     }
   }, [edge])
-  // Another chat has another background: it comes over the old one, which then goes.
+  // Another background comes over the old one, which then goes. That of another chat is there
+  // at once, the old one only stays under it while a picture is read from the disk.
   const [shown, setShown] = useState<{
     name: string
+    chat?: number
+    once?: boolean
     own?: Wall
     before?: [Wall?]
   }>({
     name,
+    chat,
     own,
   })
+  // It may be known a moment later than the chat itself.
+  const since = useRef(0)
+  if (shown.chat !== chat) since.current = performance.now()
   if (shown.name !== name)
-    setShown({ name, own, before: still() ? undefined : [shown.own] })
+    setShown({
+      name,
+      chat,
+      own,
+      once: performance.now() - since.current < 700,
+      before: still() ? undefined : [shown.own],
+    })
+  else if (shown.chat !== chat) setShown({ ...shown, chat })
   const all = (
     <>
       {shown.before && (
@@ -69,6 +91,7 @@ export function Walls({ own, edge }: { own?: Wall; edge?: boolean }) {
         key={name}
         own={own}
         coming={!!shown.before}
+        once={shown.once}
         done={() => setShown((s) => ({ ...s, before: undefined }))}
       />
     </>
@@ -83,10 +106,12 @@ export function Walls({ own, edge }: { own?: Wall; edge?: boolean }) {
 function Layer({
   own,
   coming,
+  once,
   done,
 }: {
   own?: Wall
   coming?: boolean
+  once?: boolean
   done?: () => void
 }) {
   const s = useSettings()
@@ -98,7 +123,7 @@ function Layer({
   }, [coming])
   return (
     <div
-      className={coming ? "wall-layer coming" : "wall-layer"}
+      className={coming && !once ? "wall-layer coming" : "wall-layer"}
       onAnimationEnd={(e) => e.target === e.currentTarget && done?.()}
     >
       {own ? (

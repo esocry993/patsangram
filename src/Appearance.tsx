@@ -78,7 +78,9 @@ export function Appearance({
   chat: { id: number; kind: string; title: string }
   report: (text: string) => void
 }) {
-  const channel = chat.kind === "channel"
+  // The own account: all its colours come with the subscription, the rest is set elsewhere.
+  const mine = chat.kind === "me"
+  const channel = mine || chat.kind === "channel"
   const [base, setBase] = useState<Looks>()
   const [draft, setDraft] = useState<Draft>()
   // Without an answer nothing is locked here, Telegram itself decides.
@@ -90,6 +92,7 @@ export function Appearance({
   const [over, setOver] = useState<"boost" | "stickers" | "symbols">()
   const [packs, setPacks] = useState<Record<string, string>>({})
   const count = () =>
+    !mine &&
     void get<{ level: number }>("getChatBoostStatus", { chat_id: chat.id })
       .then((b) => setLevel(b.level))
       .catch(() => {})
@@ -106,9 +109,10 @@ export function Appearance({
       })
       .catch(() => setFailed(true))
     count()
-    get<Needs>("getChatBoostFeatures", { is_channel: channel })
-      .then(setNeeds)
-      .catch(() => {})
+    if (!mine)
+      get<Needs>("getChatBoostFeatures", { is_channel: channel })
+        .then(setNeeds)
+        .catch(() => {})
   }, [])
   const tone = base?.names.find((s) => s.id === draft?.name.id)?.tone ?? 5
   const sign = useSign(channel ? draft?.name.sign : "", tone)
@@ -144,8 +148,8 @@ export function Appearance({
         draft.name.sign ? from("min_background_custom_emoji_boost_level") : 0,
       ),
       run: () =>
-        set("setChatAccentColor", {
-          ...at,
+        set(mine ? "setAccentColor" : "setChatAccentColor", {
+          ...(!mine && at),
           accent_color_id: draft.name.id,
           background_custom_emoji_id: draft.name.sign || "0",
         }),
@@ -160,8 +164,8 @@ export function Appearance({
           : 0,
       ),
       run: () =>
-        set("setChatProfileAccentColor", {
-          ...at,
+        set(mine ? "setProfileAccentColor" : "setChatProfileAccentColor", {
+          ...(!mine && at),
           profile_accent_color_id: draft.profile.id,
           profile_background_custom_emoji_id: draft.profile.sign || "0",
         }),
@@ -311,7 +315,7 @@ export function Appearance({
                 <b>{title}</b>
                 <span>Так выглядят ответы и ссылки</span>
               </span>
-              {channel ? "Новая запись канала" : "Всем привет!"}
+              {channel && !mine ? "Новая запись канала" : "Всем привет!"}
               <span className="meta">
                 <time>20:30</time>
               </span>
@@ -334,7 +338,9 @@ export function Appearance({
       <Group title="Фон профиля">
         {worn && (
           <p className="style-note">
-            Сейчас фон задаёт подарок рядом с названием.
+            {mine
+              ? "Сейчас фон задаёт подарок рядом с именем."
+              : "Сейчас фон задаёт подарок рядом с названием."}
           </p>
         )}
         <div className="shades">
@@ -371,7 +377,13 @@ export function Appearance({
       </Group>
 
       {channel && (
-        <Group title="Цвет названия, ответов и ссылок">
+        <Group
+          title={
+            mine
+              ? "Цвет имени, ответов и ссылок"
+              : "Цвет названия, ответов и ссылок"
+          }
+        >
           <div className="shades">
             {base.names.map((s, i) => (
               <Swatch
@@ -395,105 +407,110 @@ export function Appearance({
         </Group>
       )}
 
-      <div className="part">
-        <SymbolRow
-          label="Смайлик у названия"
-          icon="smile"
-          value={draft.emoji}
-          lock={lock(from("min_emoji_status_boost_level"))}
-          only="status"
-          pick={(emoji) => change({ emoji })}
-        />
-        {!channel && base.sets && (
-          <button className="row" onClick={() => setOver("stickers")}>
-            <Icon name="sticker" size={24} />
-            <span>Стикеры группы</span>
-            <em>{draft.stickers ? (packs[draft.stickers] ?? "…") : "Нет"}</em>
-          </button>
-        )}
-        {!channel && (
-          <button className="row" onClick={() => setOver("symbols")}>
-            <Icon name="heart" size={24} />
-            <span>Эмодзи группы</span>
-            <em>{draft.symbols ? (packs[draft.symbols] ?? "…") : "Нет"}</em>
-            <Lock
-              level={lock(from("min_custom_emoji_sticker_set_boost_level"))}
-            />
-          </button>
-        )}
-      </div>
-
-      <Group title="Обои для всех">
-        <div className="swatches walls-line" onWheel={sideways}>
-          <button
-            type="button"
-            aria-pressed={!draft.wall.own}
-            onClick={() => change({ wall: { theme: "", own: false }, src: "" })}
-          >
-            <i>
-              <Icon name="close" />
-            </i>
-            Без обоев
-          </button>
-          <button
-            type="button"
-            aria-pressed={draft.wall.own && !draft.wall.theme}
-            onClick={() =>
-              void choosePicture().then(
-                (src) => src && change({ wall: { theme: "", own: true }, src }),
-              )
-            }
-          >
-            <i
-              style={
-                draft.src
-                  ? { background: `center / cover url("${draft.src}")` }
-                  : undefined
-              }
-            >
-              {!draft.src && <Icon name="photo" />}
-              <Lock level={lock(from("min_custom_background_boost_level"))} />
-            </i>
-            Своя картинка
-          </button>
-          {base.themes.map((t) => (
+      {!mine && (
+        <div className="part">
+          <SymbolRow
+            label="Смайлик у названия"
+            icon="smile"
+            value={draft.emoji}
+            lock={lock(from("min_emoji_status_boost_level"))}
+            only="status"
+            pick={(emoji) => change({ emoji })}
+          />
+          {!channel && base.sets && (
+            <button className="row" onClick={() => setOver("stickers")}>
+              <Icon name="sticker" size={24} />
+              <span>Стикеры группы</span>
+              <em>{draft.stickers ? (packs[draft.stickers] ?? "…") : "Нет"}</em>
+            </button>
+          )}
+          {!channel && (
+            <button className="row" onClick={() => setOver("symbols")}>
+              <Icon name="heart" size={24} />
+              <span>Эмодзи группы</span>
+              <em>{draft.symbols ? (packs[draft.symbols] ?? "…") : "Нет"}</em>
+              <Lock
+                level={lock(from("min_custom_emoji_sticker_set_boost_level"))}
+              />
+            </button>
+          )}
+        </div>
+      )}
+      {!mine && (
+        <Group title="Обои для всех">
+          <div className="swatches walls-line" onWheel={sideways}>
             <button
               type="button"
-              key={t.name}
-              aria-label={"Тема " + t.name}
-              aria-pressed={draft.wall.theme === t.name}
+              aria-pressed={!draft.wall.own}
               onClick={() =>
-                change({ wall: { theme: t.name, own: true }, src: "" })
+                change({ wall: { theme: "", own: false }, src: "" })
               }
             >
-              <i style={{ background: fill(t) }}>
-                <Lock
-                  level={lock(from("min_chat_theme_background_boost_level"))}
-                />
+              <i>
+                <Icon name="close" />
               </i>
-              {t.name}
+              Без обоев
             </button>
-          ))}
-        </div>
-        {draft.src && (
-          <>
-            <Switch
-              label="Размыть"
-              on={draft.blur}
-              set={(blur) => change({ blur })}
-            />
-            <Slider
-              label="Затемнение"
-              value={draft.dim}
-              min={0}
-              max={80}
-              unit="%"
-              set={(dim) => change({ dim })}
-            />
-          </>
-        )}
-      </Group>
-
+            <button
+              type="button"
+              aria-pressed={draft.wall.own && !draft.wall.theme}
+              onClick={() =>
+                void choosePicture().then(
+                  (src) =>
+                    src && change({ wall: { theme: "", own: true }, src }),
+                )
+              }
+            >
+              <i
+                style={
+                  draft.src
+                    ? { background: `center / cover url("${draft.src}")` }
+                    : undefined
+                }
+              >
+                {!draft.src && <Icon name="photo" />}
+                <Lock level={lock(from("min_custom_background_boost_level"))} />
+              </i>
+              Своя картинка
+            </button>
+            {base.themes.map((t) => (
+              <button
+                type="button"
+                key={t.name}
+                aria-label={"Тема " + t.name}
+                aria-pressed={draft.wall.theme === t.name}
+                onClick={() =>
+                  change({ wall: { theme: t.name, own: true }, src: "" })
+                }
+              >
+                <i style={{ background: fill(t) }}>
+                  <Lock
+                    level={lock(from("min_chat_theme_background_boost_level"))}
+                  />
+                </i>
+                {t.name}
+              </button>
+            ))}
+          </div>
+          {draft.src && (
+            <>
+              <Switch
+                label="Размыть"
+                on={draft.blur}
+                set={(blur) => change({ blur })}
+              />
+              <Slider
+                label="Затемнение"
+                value={draft.dim}
+                min={0}
+                max={80}
+                unit="%"
+                set={(dim) => change({ dim })}
+              />
+            </>
+          )}
+        </Group>
+      )}
       <div className="style-save">
         {error && <p role="alert">{error}</p>}
         <button

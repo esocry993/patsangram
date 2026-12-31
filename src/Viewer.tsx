@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { invoke } from "./ipc"
 import { Forward } from "./Actions"
-import { gallery, type Shot } from "./gallery"
+import { gallery, type Album, type Shot } from "./gallery"
 import { preview, stage } from "./paste"
 import { command, set, useInbox } from "./inbox"
+import { usePerks } from "./perks"
 import { source, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { still } from "./motion"
 import { base64, copyImage, quietly } from "./native"
 import { PhotoEditor } from "./PhotoEditor"
+import { portraits } from "./Profile"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
 import { Ring } from "./player"
@@ -26,9 +28,50 @@ const names: Record<string, string> = {
 }
 export const HANDOVER = "potsangram.attached"
 
-// A separate window. It has all photos and videos of the chat, from the first to the last.
-export function Viewer({ first }: { first: string }) {
+// The window is built beforehand and waits unseen, with nothing in it: see viewer in desktop.rs.
+export function Gallery({ first }: { first: string }) {
+  // A window that was built beforehand has no photo in its address yet.
+  const none = /^0+$/.test(first)
+  const [open, setOpen] = useState(() => ({
+    key: window.album && !none ? first : "",
+    time: 0,
+  }))
+  const over = () => {
+    window.album = undefined
+    setOpen((old) => ({ ...old, key: "" }))
+  }
+  useEffect(() => {
+    const show = (key: string) =>
+      setOpen((old) => (old.key ? old : { key, time: old.time + 1 }))
+    const come = (e: Event) => show((e as CustomEvent<string>).detail)
+    window.addEventListener("view", come)
+    window.addEventListener("viewend", over)
+    // It was asked for a photo while it was still starting.
+    if (!window.album || none)
+      void invoke<{ key: string; album: Album; turn: number } | null>(
+        "viewer_album",
+      )
+        .then((given) => {
+          if (!given || given.turn < (window.turn ?? 0)) return
+          window.album = given.album
+          window.turn = given.turn
+          show(given.key)
+        })
+        .catch(() => {})
+    return () => {
+      window.removeEventListener("view", come)
+      window.removeEventListener("viewend", over)
+    }
+  }, [])
+  return open.key ? (
+    <Viewer key={open.time} first={open.key} over={over} />
+  ) : null
+}
+// It has all photos and videos of the chat, from the first to the last.
+function Viewer({ first, over }: { first: string; over: () => void }) {
   const { data } = useInbox()
+  const { premium, stealth } = usePerks()
+  const unseen = Math.max(0, stealth[0] - Math.floor(Date.now() / 1000))
   const [album, setAlbum] = useState(gallery)
   const [start, setStart] = useState(first)
   const [at, setAt] = useState(() => place(gallery().shots, first))
@@ -95,6 +138,26 @@ export function Viewer({ first }: { first: string }) {
     data.messages.some((m) => m.attachment?.key === key)
   const ready = !!file && (file.ready || !!loaded[key])
   const failed = broken === key || (mine && !ready && !!file?.failed)
+
+  // A person: the window is here with the face alone, the photos themselves come after it.
+  const [asked, ask] = useState(0)
+  const { person } = album
+  useEffect(() => {
+    if (!person) return
+    let live = true
+    const [{ title, face, file }] = album.shots
+    portraits(person, title)
+      .then((shots) => {
+        if (!live) return
+        if (!shots.length) throw Error("empty")
+        shots[0].face = face
+        setAlbum({ shots, chat: 0 })
+      })
+      .catch(() => live && setBroken(file.key))
+    return () => {
+      live = false
+    }
+  }, [album, asked])
 
   // The neighbours: a page around the first photo, and more at the ends.
   const ends = useRef({ old: false, new: false, busy: false })
@@ -175,6 +238,10 @@ export function Viewer({ first }: { first: string }) {
     )
   }
   const load = () => {
+    if (person) {
+      setBroken("")
+      return ask((n) => n + 1)
+    }
     // It was loaded once, but the picture does not open: it may be gone from the disk.
     if (ready)
       return void quietly({ kind: "fetch", key })
@@ -186,7 +253,7 @@ export function Viewer({ first }: { first: string }) {
     ).catch(() => setBroken(key))
   }
   useEffect(() => {
-    if (!file || ready) return
+    if (!file || ready || person) return
     if (!mine || (file.progress === null && !file.failed)) load()
   }, [key, file?.ready, mine])
   useEffect(() => {
@@ -199,9 +266,16 @@ export function Viewer({ first }: { first: string }) {
     const timer = setTimeout(() => setNote(""), 2500)
     return () => clearTimeout(timer)
   }, [note])
+  // The edge that turns the pages is gone at the last one: a hand that presses it quickly
+  // does not close the window with one press too many.
+  const stepped = useRef(-1000)
+  const beside = () =>
+    !pulled.current && performance.now() - stepped.current > 450 && close()
+  const turn = (by: number) => !pulled.current && step(by)
   function step(by: number) {
     const next = items[index + by]
     if (index < 0 || !next) return
+    stepped.current = performance.now()
     setError("")
     setCame(by > 0 ? " from-right" : " from-left")
     setAt(next.id)
@@ -240,7 +314,12 @@ export function Viewer({ first }: { first: string }) {
   useEffect(() => {
     if (!leaving) return
     const timer = setTimeout(
-      () => void invoke("close_viewer").catch(() => setLeaving(false)),
+      () => {
+        const turn = window.turn
+        void invoke("close_viewer", { turn })
+          .then(() => turn === window.turn && over())
+          .catch(() => setLeaving(false))
+      },
       still() ? 0 : 110,
     )
     return () => clearTimeout(timer)
@@ -254,6 +333,7 @@ export function Viewer({ first }: { first: string }) {
       .catch(() => {})
   // A press beside the picture closes the window, a pull moves it.
   const grip = useRef<{ x: number; y: number }>(undefined)
+  const pulled = useRef(false)
   useEffect(() => {
     const show = (e: Event) => {
       const next = (e as CustomEvent<string>).detail
@@ -345,6 +425,7 @@ export function Viewer({ first }: { first: string }) {
     return () => box.removeEventListener("wheel", turn)
   }, [])
   const src = source(key)
+  const face = shot?.face
   // Telegram has to know which stories were seen, their author sees it too.
   const told = shot?.story && `${shot.story.chat}/${shot.story.id}`
   useEffect(() => {
@@ -400,8 +481,9 @@ export function Viewer({ first }: { first: string }) {
       data-told={shot?.caption ? "" : undefined}
       onPointerDown={(e) => {
         const on = (e.target as Element).closest(
-          "button, input, footer, .photo-editor, dialog",
+          "button:not(.side), input, footer, .photo-editor, dialog",
         )
+        pulled.current = false
         grip.current =
           e.button || on ? undefined : { x: e.clientX, y: e.clientY }
       }}
@@ -412,6 +494,7 @@ export function Viewer({ first }: { first: string }) {
         if ((e.target as Element).closest("[data-zoomed]")) return
         if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 6) return
         grip.current = undefined
+        pulled.current = true
         void invoke("drag_viewer").catch(() => {})
       }}
       onContextMenu={(e) => {
@@ -435,8 +518,8 @@ export function Viewer({ first }: { first: string }) {
         />
       ) : (
         <>
-          {!file || !ready || failed ? (
-            <div className="viewer-wait" onClick={close}>
+          {!file || ((!ready || failed) && !face) ? (
+            <div className="viewer-wait" onClick={beside}>
               {file?.mini && (
                 <img src={"data:image/jpeg;base64," + file.mini} alt="" />
               )}
@@ -460,20 +543,23 @@ export function Viewer({ first }: { first: string }) {
                 </div>
               )}
             </div>
-          ) : file.kind === "photo" ? (
+          ) : file.kind === "photo" || !ready || failed ? (
             <Photo
-              key={key}
-              src={src}
+              // The same picture, only sharper: it does not open once more.
+              key={face ? "face" : key}
+              src={ready && !failed ? src : face!}
+              width={face ? file.width : undefined}
               came={came}
               quarter={quarter}
               zoom={zoom}
-              close={close}
+              close={beside}
               lost={() => setBroken(key)}
             />
           ) : (
             <Film
               key={key}
               src={src}
+              face={face}
               came={came}
               quarter={quarter}
               loop={file.kind === "gif"}
@@ -488,18 +574,22 @@ export function Viewer({ first }: { first: string }) {
             <button
               className="side left"
               aria-label="Предыдущее"
-              onClick={() => step(-1)}
+              onClick={() => turn(-1)}
             >
-              <Icon name="left" size={34} />
+              <i>
+                <Icon name="left" size={28} />
+              </i>
             </button>
           )}
           {index >= 0 && index < items.length - 1 && (
             <button
               className="side right"
               aria-label="Следующее"
-              onClick={() => step(1)}
+              onClick={() => turn(1)}
             >
-              <Icon name="right" size={34} />
+              <i>
+                <Icon name="right" size={28} />
+              </i>
             </button>
           )}
           <button
@@ -633,6 +723,25 @@ export function Viewer({ first }: { first: string }) {
               run: save,
             },
             { icon: "close", label: "Закрыть", run: close },
+            !!shot?.story &&
+              !shot.story.erase &&
+              premium && {
+                icon: "ghost",
+                label: unseen
+                  ? `Вас не видно ещё ${plural(Math.ceil(unseen / 60), "минуту", "минуты", "минут")}`
+                  : "Смотреть незаметно",
+                run: () =>
+                  !unseen &&
+                  void set("activateStoryStealthMode", {})
+                    .then(() =>
+                      setNote(
+                        "Просмотры за последние 5 минут и ближайшие 25 не видны",
+                      ),
+                    )
+                    .catch(() =>
+                      setNote("Telegram пока не даёт, попробуйте позже"),
+                    ),
+              },
             shot?.story?.erase && {
               icon: "trash",
               label: "Удалить историю",
@@ -670,6 +779,7 @@ const place = (shots: Shot[], key: string) => {
 
 function Photo({
   src,
+  width,
   came,
   quarter,
   zoom,
@@ -677,6 +787,8 @@ function Photo({
   lost,
 }: {
   src: string
+  // How wide it will be when all of it is here.
+  width?: number
   // From which side it comes.
   came: string
   quarter: number
@@ -711,10 +823,6 @@ function Photo({
         grabbed.current = true
         move((v) => ({ ...v, x: v.x + e.movementX, y: v.y + e.movementY }))
       }}
-      onDoubleClick={(e) => {
-        if (e.target !== e.currentTarget)
-          zoom.current?.(scale > 1 ? 0 : 2.5, { x: e.clientX, y: e.clientY })
-      }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !grabbed.current) close()
       }}
@@ -725,6 +833,7 @@ function Photo({
         draggable={false}
         onError={lost}
         style={{
+          width: width || undefined,
           transform: `translate(${x}px, ${y}px) scale(${scale}) rotate(${-90 * quarter}deg)`,
         }}
       />
@@ -783,6 +892,7 @@ const clock = (t: number) => {
 const speeds = [0.5, 1, 1.25, 1.5, 2]
 function Film({
   src,
+  face,
   came,
   quarter,
   loop,
@@ -793,6 +903,8 @@ function Film({
   close,
 }: {
   src: string
+  // What is seen until it plays.
+  face?: string
   came: string
   quarter: number
   loop: boolean
@@ -893,6 +1005,7 @@ function Film({
       <video
         ref={video}
         src={src}
+        poster={face}
         autoPlay
         loop={loop}
         muted={loop}

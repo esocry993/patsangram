@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   type PointerEvent,
@@ -12,6 +13,27 @@ function within(moved: number, from: number, size: number, all: number) {
   return Math.max(gap - from, Math.min(moved, all - gap - size - from))
 }
 
+// A large call gives the chats back as soon as they are pressed: it folds into the small panel.
+// The small one stays, whatever is pressed around it.
+export function useYield(
+  ref: RefObject<HTMLElement | null>,
+  large: boolean,
+  fold: () => void,
+) {
+  const now = useRef(fold)
+  now.current = fold
+  useEffect(() => {
+    if (!large) return
+    const pressed = (e: Event) => {
+      const at = e.target as Element
+      // Its own windows, and the bar the program is moved by, are not the chats.
+      if (!ref.current?.contains(at) && !at.closest?.("dialog, .frame"))
+        now.current()
+    }
+    document.addEventListener("pointerdown", pressed, true)
+    return () => document.removeEventListener("pointerdown", pressed, true)
+  }, [large])
+}
 // A panel over the chats that is moved by hand. Whatever happens to its size and to the
 // window around it, all of it stays in sight: its buttons end a call.
 export function useMovable(

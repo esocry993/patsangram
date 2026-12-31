@@ -5,6 +5,7 @@ export const languages = [
   { id: "ru", name: "Русский", locale: "ru" },
   { id: "en", name: "English", locale: "en-GB" },
   { id: "de", name: "Deutsch", locale: "de" },
+  { id: "uk", name: "Українська", locale: "uk" },
 ] as const
 export type Language = (typeof languages)[number]["id"]
 

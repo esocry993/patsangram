@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { invoke } from "./ipc"
 import { command, explain, type Call } from "./inbox"
 import { Avatar } from "./Avatar"
@@ -6,7 +6,9 @@ import { Link, listen } from "./call/link"
 import type { Remote, State } from "./call/peer"
 import { ring } from "./call/tones"
 import { Icon } from "./icons"
-import { useMovable } from "./movable"
+import { useFlow } from "./flow"
+import { useFarewell } from "./motion"
+import { useMovable, useYield } from "./movable"
 import { stop } from "./player"
 import { leaveRoom } from "./RoomView"
 import { length } from "./when"
@@ -66,6 +68,9 @@ export function CallView({
   const [small, setSmall] = useState(false)
   const panel = useRef<HTMLElement>(null)
   const drag = useMovable(panel)
+  useYield(panel, !small, () => setSmall(true))
+  useFarewell(panel)
+  useFlow(panel)
   const sound = useRef<HTMLAudioElement>(null)
   const eyes = useRef(camera)
   eyes.current = camera
@@ -237,7 +242,12 @@ export function CallView({
       )}
       <div className="call-text">
         <h2 dir="auto">{call.title}</h2>
-        <p role="status">{status}</p>
+        <div role="status">
+          {/* Every state comes as a line of its own, the seconds only run. */}
+          <p key={talking && state === "connected" ? "time" : status}>
+            {status}
+          </p>
+        </div>
         {remote?.muted && talking && (
           <small>Микрофон собеседника выключен</small>
         )}
@@ -249,7 +259,7 @@ export function CallView({
       {!over && (
         <div className="call-buttons">
           {call.state === "incoming" ? (
-            <>
+            <Fragment key="incoming">
               <button className="decline" onClick={() => end()}>
                 <Icon name="hang" size={28} />
                 Отклонить
@@ -270,9 +280,9 @@ export function CallView({
                 <Icon name={call.video ? "video" : "phone"} size={28} />
                 Ответить
               </button>
-            </>
+            </Fragment>
           ) : (
-            <>
+            <Fragment key="talk">
               <button
                 aria-pressed={!camera}
                 disabled={!talking}
@@ -302,7 +312,7 @@ export function CallView({
                 <Icon name="hang" size={28} />
                 Завершить
               </button>
-            </>
+            </Fragment>
           )}
         </div>
       )}

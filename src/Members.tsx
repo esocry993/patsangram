@@ -94,7 +94,23 @@ export function Members({
         if (done) report(done)
         setTimeout(load, 500)
       })
-      .catch((e) => report(explain(e)))
+      .catch((e) => {
+        report(explain(e))
+        setTimeout(load, 500)
+      })
+  // A small group takes people one by one. Who does not want it does not stop the others.
+  async function bring(ids: number[], past: boolean) {
+    if (big || channel)
+      return set("addChatMembers", { chat_id: chat.id, user_ids: ids })
+    let wrong: unknown
+    for (const id of ids)
+      await set("addChatMember", {
+        chat_id: chat.id,
+        user_id: id,
+        forward_limit: past ? 100 : 0,
+      }).catch((e) => (wrong = e))
+    if (wrong) throw wrong
+  }
   const state_ = (who: Member, to: object) =>
     set("setChatMemberStatus", {
       chat_id: chat.id,
@@ -336,11 +352,11 @@ export function Members({
           title={channel ? "Добавить подписчиков" : "Добавить участников"}
           without={rows?.map((m) => m.id)}
           action={(n) => "Добавить" + (n ? " · " + n : "")}
+          past={!big && !channel}
           close={() => setAdd(false)}
-          done={(ids) => {
+          done={(ids, past) => {
             setAdd(false)
-            if (ids.length)
-              change(set("addChatMembers", { chat_id: chat.id, user_ids: ids }))
+            if (ids.length) change(bring(ids, past))
           }}
         />
       )}

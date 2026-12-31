@@ -24,10 +24,12 @@ import { sameStyles, type Draft } from "./format"
 import { Editor, type EditorHandle } from "./RichText"
 import { EmojiPanel } from "./EmojiPanel"
 import { Icon } from "./icons"
-import type { Attachment } from "./Media"
+import { Glimpse, type Attachment } from "./Media"
 import { Menu } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 import { quietly } from "./native"
+import { usePerks } from "./perks"
+import { Rewrite } from "./Rewrite"
 import { DropArea, MOST } from "./Drop"
 import { prepare, stage, preview, reaches, drop as dropFile } from "./paste"
 import { useQuoted } from "./quoted"
@@ -151,7 +153,9 @@ export function Composer({
   const edited = messages.find((m) => m.id === editing?.id)
   const draft = editing?.draft ?? work.draft
   const text = draft.text
-  const limit = files.length || (edited && !edited.plain) ? 1024 : 4096
+  const { caption: under } = usePerks()
+  const limit = files.length || (edited && !edited.plain) ? under : 4096
+  const [rewriting, setRewriting] = useState(false)
   const original: Draft | undefined = edited && {
     text: edited.caption ?? edited.text,
     entities: edited.entities ?? [],
@@ -547,6 +551,7 @@ export function Composer({
   const context = (editing || work.answer) && (
     <div className="context-line">
       <Icon name={editing ? "edit" : "reply"} />
+      <Glimpse of={editing ? edited : answer} />
       <span>
         <b>
           {editing
@@ -820,7 +825,11 @@ export function Composer({
               onContextMenu={(e) => {
                 e.preventDefault()
                 if (!blocked && !editing)
-                  setMenu({ x: e.clientX, y: e.clientY })
+                  setMenu({
+                    x: e.clientX,
+                    // Above the button, it stays seen.
+                    y: e.currentTarget.getBoundingClientRect().top - 6,
+                  })
               }}
             >
               <Icon
@@ -853,9 +862,14 @@ export function Composer({
         <HowMenu
           at={menu}
           chat={chat}
+          text={visible.length ? "" : text}
           send={(how) => void send(how)}
+          rewrite={text.trim() ? () => setRewriting(true) : undefined}
           close={() => setMenu(undefined)}
         />
+      )}
+      {rewriting && (
+        <Rewrite draft={draft} take={write} close={() => setRewriting(false)} />
       )}
       {waiting && (
         <Waiting chat={chat} report={report} close={() => setWaiting(false)} />

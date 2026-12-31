@@ -3,7 +3,13 @@ use crate::{
     accounts::{Hub, Mine, Service},
     guard, handed,
 };
-use std::{path::PathBuf, sync::OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        OnceLock,
+    },
+};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 // Created here and not from the configuration: pasting from the menu needs the clipboard.
@@ -20,11 +26,73 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
         .data_directory(profile(app)?)
         .initialization_script(crate::words::script())
         .enable_clipboard_access()
+        .on_navigation(stays)
+        .on_new_window(elsewhere)
         .build()?;
     dress(&window);
     handed::listen(&window);
     Ok(())
 }
+
+// A link leaves for the browser of the system. Without an answer of ours the window drops
+// it in silence, so every window that shows the page has both of these.
+pub fn elsewhere(
+    url: tauri::Url,
+    _: tauri::webview::NewWindowFeatures,
+) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    browse(&url);
+    tauri::webview::NewWindowResponse::Deny
+}
+// The page itself never goes anywhere: a link without a window of its own would put a site
+// in the place of the program.
+pub fn stays(url: &tauri::Url) -> bool {
+    let own = !outside(url);
+    if !own {
+        browse(url);
+    }
+    own
+}
+fn outside(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && !url
+            .host_str()
+            .is_some_and(|h| h == "localhost" || h.ends_with(".localhost") || h == "127.0.0.1")
+}
+#[cfg(windows)]
+fn browse(url: &tauri::Url) {
+    // Only addresses of sites: the system would start a program for anything else.
+    if !outside(url) {
+        return;
+    }
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
+    let url = wide(url.as_str());
+    // The browser may take seconds to start, the window does not wait for it.
+    std::thread::spawn(move || {
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let done = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                wide("open").as_ptr(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if done as usize <= 32 {
+            tracing::warn!("Could not open a link in the browser");
+        }
+        if com.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+    });
+}
+#[cfg(not(windows))]
+fn browse(_: &tauri::Url) {}
 
 // Where everything of the user lies, the browser of the window included. A profile from
 // before 0.8.0 stays in its folder: TDLib remembers whole paths of what was downloaded, in
@@ -175,6 +243,114 @@ fn wide(s: &str) -> Vec<u16> {
 pub const CLEAR: &str = "new MutationObserver((_,o)=>{const r=document.documentElement;\
     if(r){r.dataset.view='';o.disconnect()}}).observe(document,{childList:true});\
     if(document.documentElement)document.documentElement.dataset.view='';";
+// The window of a photo takes half a second to start, so it is built beforehand and waits
+// unseen. What it has to show is kept here for a page that is still starting, only in memory.
+#[derive(Clone, serde::Serialize)]
+pub struct Given {
+    key: String,
+    album: serde_json::Value,
+    turn: u32,
+}
+static GIVEN: std::sync::Mutex<Option<Given>> = std::sync::Mutex::new(None);
+static TURN: AtomicU32 = AtomicU32::new(0);
+static OWNER: AtomicU32 = AtomicU32::new(u32::MAX);
+// Showing and hiding do not mix, whichever comes first.
+static SHOWING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+// The page comes and goes by itself: Windows would move an empty frame on top of that.
+fn still(window: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(to) = window.hwnd() {
+        use windows::Win32::{Foundation::HWND, Graphics::Dwm};
+        let on = 1i32;
+        unsafe {
+            let _ = Dwm::DwmSetWindowAttribute(
+                HWND(to.0 as _),
+                Dwm::DWMWA_TRANSITIONS_FORCEDISABLED,
+                &on as *const i32 as _,
+                4,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+async fn viewer_window(app: &AppHandle, slot: u32) -> Result<WebviewWindow, ()> {
+    let _one = BUILDING.lock().await;
+    if let Some(w) = app.get_webview_window("viewer") {
+        // The window asks for more of the same account, whichever is shown in the main one.
+        if OWNER.load(Ordering::Relaxed) == slot {
+            return Ok(w);
+        }
+        let _ = w.destroy();
+    }
+    for _ in 0..50 {
+        if app.get_webview_window("viewer").is_none() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    DOCKED.lock().unwrap().take();
+    let page = format!("index.html#view={}&account={slot}", "0".repeat(32));
+    let window = WebviewWindowBuilder::new(app, "viewer", WebviewUrl::App(page.into()))
+        .data_directory(profile(app).map_err(|_| ())?)
+        // Only the taskbar shows it: the window has no frame, everything is drawn by the page.
+        .title(NAME)
+        .decorations(false)
+        .shadow(false)
+        .transparent(true)
+        .background_color(tauri::window::Color(0, 0, 0, 0))
+        .initialization_script(crate::words::script() + CLEAR)
+        .inner_size(1000.0, 720.0)
+        .min_inner_size(SMALLEST.width, SMALLEST.height)
+        .theme(Some(tauri::Theme::Dark))
+        .on_navigation(stays)
+        .on_new_window(elsewhere)
+        .enable_clipboard_access()
+        .focused(false)
+        .visible(false)
+        .build()
+        .map_err(|_| ())?;
+    dress(&window);
+    still(&window);
+    OWNER.store(slot, Ordering::Relaxed);
+    Ok(window)
+}
+// Large, in the middle of the screen where the program is, or as the last photo was left.
+fn seat(app: &AppHandle, window: &WebviewWindow, full: bool) -> tauri::Result<()> {
+    let was = window.is_fullscreen()?;
+    if was && !full {
+        window.set_fullscreen(false)?;
+    }
+    let screen = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten());
+    if let Some(m) = screen {
+        let (size, at) = (m.size(), m.position());
+        let (w, h) = (size.width * 4 / 5, size.height * 41 / 50);
+        window.set_position(tauri::PhysicalPosition::new(
+            at.x + (size.width - w) as i32 / 2,
+            at.y + (size.height - h) as i32 / 2,
+        ))?;
+        window.set_size(tauri::PhysicalSize::new(w, h))?;
+    }
+    if full && !was {
+        window.set_fullscreen(true)?;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn ready_viewer(app: AppHandle, service: Mine) -> Result<(), ()> {
+    viewer_window(&app, service.slot).await.map(|_| ())
+}
+// What is to be shown, for a page that was not there when it was told.
+#[tauri::command]
+pub fn viewer_album(window: WebviewWindow) -> Option<Given> {
+    (window.label() == "viewer")
+        .then(|| GIVEN.lock().unwrap().clone())
+        .flatten()
+}
 // Shows a photo or a video of the open chat in its own window.
 #[tauri::command]
 pub async fn viewer(
@@ -189,64 +365,56 @@ pub async fn viewer(
     if key.len() != 32 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(());
     }
-    if let Some(w) = app.get_webview_window("viewer") {
-        guard::picture(&w, &key, secret)?;
-        let _ = undock(&w);
-        w.eval(format!(
-            "window.album={album};window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
-        ))
-        .map_err(|_| ())?;
-        let _ = w.unminimize();
-        return w.set_focus().map_err(|_| ());
-    }
-    DOCKED.lock().unwrap().take();
-    let window = WebviewWindowBuilder::new(
-        &app,
-        "viewer",
-        // The window asks for more of the same account, whichever is shown in the main one.
-        WebviewUrl::App(format!("index.html#view={key}&account={}", service.slot).into()),
-    )
-    .data_directory(profile(&app).map_err(|_| ())?)
-    // Only the taskbar shows it: the window has no frame, everything is drawn by the page.
-    .title(NAME)
-    .decorations(false)
-    .shadow(false)
-    .transparent(true)
-    .background_color(tauri::window::Color(0, 0, 0, 0))
-    // The album first: whatever happens after it, the page has what to show.
-    .initialization_script(format!(
-        "{}window.album={album};{CLEAR}",
-        crate::words::script()
-    ))
-    .min_inner_size(SMALLEST.width, SMALLEST.height)
-    .theme(Some(tauri::Theme::Dark))
-    .enable_clipboard_access();
-    // Large, in the middle of the screen where the program is.
-    let screen = app
-        .get_webview_window("main")
-        .and_then(|w| w.current_monitor().ok().flatten());
-    match screen {
-        Some(m) => {
-            let size = m.size().to_logical::<f64>(m.scale_factor());
-            let at = m.position().to_logical::<f64>(m.scale_factor());
-            let (w, h) = (size.width * 0.8, size.height * 0.82);
-            window.inner_size(w, h).position(
-                at.x + (size.width - w) / 2.0,
-                at.y + (size.height - h) / 2.0,
-            )
-        }
-        None => window.inner_size(1000.0, 720.0).center(),
-    }
-    // As the last photo was left, see settings.ts.
-    .fullscreen(full)
+    let w = viewer_window(&app, service.slot).await?;
+    let _one = SHOWING.lock().await;
     // What its author does not let others save is not seen on screenshots either.
-    .content_protected(secret)
-    .build()
-    .map_err(|_| ())
-    .and_then(|w| {
-        dress(&w);
-        guard::picture(&w, &key, secret)
-    })
+    guard::picture(&w, &key, secret)?;
+    let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
+    let text = album.to_string();
+    *GIVEN.lock().unwrap() = Some(Given {
+        key: key.clone(),
+        album,
+        turn,
+    });
+    let _ = undock(&w);
+    w.eval(format!(
+        "window.album={text};window.turn={turn};window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
+    ))
+    .map_err(|_| ())?;
+    if w.is_visible().unwrap_or(false) {
+        let _ = w.unminimize();
+    } else {
+        let _ = seat(&app, &w, full);
+        w.show().map_err(|_| ())?;
+    }
+    w.set_focus().map_err(|_| ())
+}
+fn put_away(window: &WebviewWindow) {
+    let here = window.is_focused().unwrap_or(false);
+    let _ = window.hide();
+    let _ = undock(window);
+    GIVEN.lock().unwrap().take();
+    // Whoever has closed a photo is back in the chat, not in the program behind it.
+    let main = window.app_handle().get_webview_window("main");
+    if let Some(main) = main.filter(|m| here && m.is_visible().unwrap_or(false)) {
+        if !main.is_minimized().unwrap_or(true) {
+            let _ = main.set_focus();
+        }
+    }
+}
+// Alt+F4 and the like: the window stays for the next photo, what it plays does not.
+pub fn viewer_closes(window: &tauri::Window) {
+    let Some(w) = window.app_handle().get_webview_window("viewer") else {
+        return;
+    };
+    let turn = TURN.load(Ordering::Relaxed);
+    tauri::async_runtime::spawn(async move {
+        let _one = SHOWING.lock().await;
+        if turn == TURN.load(Ordering::Relaxed) {
+            let _ = w.eval("window.dispatchEvent(new Event('viewend'))");
+            put_away(&w)
+        }
+    });
 }
 // Returns whether the window takes the whole screen now.
 #[tauri::command]
@@ -346,11 +514,17 @@ pub async fn dock_viewer(window: WebviewWindow, size: Option<(f64, f64)>) -> Res
     .map_err(|_| ())
 }
 #[tauri::command]
-pub async fn close_viewer(window: WebviewWindow) -> Result<(), ()> {
+pub async fn close_viewer(window: WebviewWindow, turn: Option<u32>) -> Result<bool, ()> {
     if window.label() != "viewer" {
         return Err(());
     }
-    window.close().map_err(|_| ())
+    let _one = SHOWING.lock().await;
+    // Another photo was opened while the last one was going away.
+    if turn.is_some_and(|t| t != TURN.load(Ordering::Relaxed)) {
+        return Ok(false);
+    }
+    put_away(&window);
+    Ok(true)
 }
 
 // An incoming call brings the window to the front. So do files that were let go over it:
@@ -454,7 +628,7 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
 // While the window is minimized or hidden the page needs no caches of its own. The browser
 // inside is told so, and told again when the window is back. The program goes on working.
 pub fn thrift(window: &tauri::Window, event: &tauri::WindowEvent) {
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::AtomicBool;
     use tauri::WindowEvent::{CloseRequested, Focused, Resized};
     static LOW: AtomicBool = AtomicBool::new(false);
     static TURN: AtomicU32 = AtomicU32::new(0);
@@ -544,6 +718,47 @@ fn copy_picture(path: &std::path::Path, target: &std::path::Path) -> Result<(), 
     std::fs::copy(path, target).map(|_| ()).map_err(|_| ())
 }
 
+#[test]
+fn links_go_to_the_browser_and_the_page_stays() {
+    let url = |s: &str| tauri::Url::parse(s).unwrap();
+    for own in [
+        "http://tauri.localhost/index.html",
+        "https://tauri.localhost/",
+        "tauri://localhost/",
+        "http://localhost:1420/",
+        "about:blank",
+    ] {
+        assert!(!outside(&url(own)), "{own}");
+    }
+    for site in [
+        "https://example.org/a?b=c",
+        "http://example.org",
+        "https://localhost.example.org",
+    ] {
+        assert!(outside(&url(site)), "{site}");
+    }
+    // Nothing that the system would run instead of showing.
+    for other in [
+        "file:///C:/a.exe",
+        "ms-settings:display",
+        "mailto:a@example.org",
+        "javascript:1",
+    ] {
+        assert!(!outside(&url(other)), "{other}");
+    }
+    // Every window says what happens to its links, a forgotten one loses them in silence.
+    for (name, code) in [
+        ("desktop", include_str!("desktop.rs")),
+        ("alerts", include_str!("alerts.rs")),
+        ("pay", include_str!("pay.rs")),
+    ] {
+        let code = code.split("#[test]").next().unwrap();
+        let made = code.matches("WebviewWindowBuilder::new(").count()
+            + code.matches("WebviewWindowBuilder::from_config(").count();
+        assert!(made > 0, "{name}");
+        assert_eq!(made, code.matches(".on_new_window(").count(), "{name}");
+    }
+}
 #[test]
 fn an_earlier_profile_stays_where_it_is() {
     let dir = tempfile::tempdir().unwrap();

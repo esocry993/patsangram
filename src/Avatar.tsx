@@ -32,6 +32,9 @@ function fetch(id: number) {
   }
   return work
 }
+// The best picture that is here already, to show it at once in another place.
+export const drawn = (...ids: number[]) =>
+  ids.map((id) => cache.get(id)?.src).find(Boolean)
 function hold(id: number) {
   shown.set(id, (shown.get(id) ?? 0) + 1)
   return () => {

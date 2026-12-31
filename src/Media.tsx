@@ -11,14 +11,18 @@ import {
 } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { invoke, onLeave } from "./ipc"
+import { parted } from "./parting.ts"
 import { useGiftHover } from "./giftHover"
 import { Animation } from "./StickerArt"
 import { command, type Message } from "./inbox"
+import type { Quoted } from "./quoted"
 import { showGallery } from "./gallery"
 import { Icon } from "./icons"
 import { inspect } from "./native"
 import { Ring, Track, Voice, type Sound } from "./player"
 import { Round } from "./RoundVideo"
+import { burst } from "./Fx"
+import { Hear, Heard, useSpeech } from "./Speech"
 import { length, moment, size } from "./when"
 
 export interface Attachment {
@@ -42,6 +46,9 @@ export interface Attachment {
   waveform: string
   // False while nobody has listened to a voice message.
   heard?: boolean
+  speech?: import("./Speech").Speech
+  // A sticker of the subscription throws something around itself: the number of that file.
+  burst?: number
   mini: string
   // Only for music.
   song?: { title: string; artist: string; cover: boolean }
@@ -180,7 +187,7 @@ export function Photo({ src, broken }: { src: string; broken?: () => void }) {
   return <img src={src} alt="" onError={broken} />
 }
 // A video that has left the page gives back its decoder and frames at once,
-// not when the browser gets round to it.
+// not when the browser gets round to it. One that fades with its chat does it after that.
 export function Clip({
   box,
   ...rest
@@ -191,9 +198,11 @@ export function Clip({
     const video = ref.current
     return () => {
       if (!video) return
-      video.pause()
-      video.removeAttribute("src")
-      video.load()
+      parted(video, () => {
+        video.pause()
+        video.removeAttribute("src")
+        video.load()
+      })
     }
   }, [])
   return <video ref={ref} playsInline {...rest} />
@@ -226,6 +235,7 @@ export function Media({
   overlay,
   pack,
   once,
+  deleted,
 }: {
   file: Attachment
   chat: number
@@ -236,6 +246,7 @@ export function Media({
   pack?: (key: string) => void
   // A sticker that moves one time, like the picture of a gift.
   once?: boolean
+  deleted?: boolean
 }) {
   const aside = useContext(Aside)
   const [mine, setMine] = useState<"wait" | "ready" | "failed">()
@@ -293,6 +304,13 @@ export function Media({
       load()
   }, [a.key])
   const busy = a.progress ?? undefined
+  const speech = useSpeech({
+    chat: aside ? 0 : chat,
+    id: aside || !["voice", "round"].includes(a.kind) ? 0 : id,
+    duration: a.duration,
+    deleted,
+    speech: a.speech,
+  })
   const sounding = () =>
     soundOf(
       a,
@@ -341,16 +359,20 @@ export function Media({
     )
   if (a.kind === "voice")
     return (
-      <Voice
-        sound={sounding()}
-        waveform={a.waveform}
-        failed={a.failed}
-        heard={a.heard !== false}
-        busy={busy}
-        start={a.ready ? undefined : load}
-        stop={stop}
-        played={played}
-      />
+      <>
+        <Voice
+          sound={sounding()}
+          waveform={a.waveform}
+          failed={a.failed}
+          heard={a.heard !== false}
+          busy={busy}
+          start={a.ready ? undefined : load}
+          stop={stop}
+          played={played}
+          more={<Hear of={speech} />}
+        />
+        <Heard of={speech} />
+      </>
     )
   if (a.kind === "file")
     return (
@@ -388,9 +410,17 @@ export function Media({
     return (
       <button
         className="sticker-open"
-        title="Показать набор"
-        aria-label="Показать набор стикеров"
-        onClick={() => pack(a.key)}
+        title={a.burst ? "Показать эффект" : "Показать набор"}
+        aria-label={a.burst ? "Показать эффект" : "Показать набор стикеров"}
+        onClick={(e) =>
+          a.burst && !aside
+            ? void burst(
+                e.currentTarget,
+                a,
+                !!e.currentTarget.closest(".bubble.out"),
+              )
+            : pack(a.key)
+        }
       >
         {art()}
       </button>
@@ -418,18 +448,22 @@ export function Media({
   }
   if (a.kind === "round")
     return (
-      <Round
-        sound={sounding()}
-        src={src}
-        poster={preview(a)}
-        heard={a.heard !== false}
-        failed={a.failed}
-        busy={busy}
-        start={a.ready ? undefined : load}
-        stop={stop}
-        played={played}
-        overlay={overlay}
-      />
+      <>
+        <Round
+          sound={sounding()}
+          src={src}
+          poster={preview(a)}
+          heard={a.heard !== false}
+          failed={a.failed}
+          busy={busy}
+          start={a.ready ? undefined : load}
+          stop={stop}
+          played={played}
+          overlay={overlay}
+          more={<Hear of={speech} />}
+        />
+        <Heard of={speech} />
+      </>
     )
   // A photo, a video or a GIF: the same frame, opened in its own window.
   const box = fit(a.width || 320, a.height || 240)
@@ -493,6 +527,27 @@ function Badge({ busy, play }: { busy?: number; play?: boolean }) {
         <Icon name={play ? "play" : "down"} size={28} />
       )}
     </span>
+  )
+}
+// What is answered, beside the words of it: a photo itself, or the small picture of a video.
+export function Glimpse({ of }: { of?: Quoted | Message | null }) {
+  if (!of) return null
+  const a = "attachment" in of ? of.attachment : undefined
+  if (a && (a.spoiler || !["photo", "video", "gif", "round"].includes(a.kind)))
+    return null
+  const mini = a ? a.mini : "mini" in of && of.mini
+  const src =
+    a?.kind === "photo" && a.ready
+      ? source(a.key)
+      : mini && `data:image/jpeg;base64,${mini}`
+  if (!src) return null
+  return (
+    <img
+      className={"glimpse" + (a?.kind === "round" ? " round" : "")}
+      src={src}
+      alt=""
+      draggable={false}
+    />
   )
 }
 const preview = (a: Attachment) =>

@@ -17,7 +17,7 @@ LoadLanguageFile "${NSISDIR}\Contrib\Language files\Russian.nlf"
 !define DARK 0x13212F
 ; The size of the pictures: 100, 125, 150 or 200 percent.
 Var Scale
-; ru, en or de, as in words.rs, and what is said in it.
+; ru, en, de or uk, as in words.rs, and what is said in it.
 Var Tongue
 Var Said
 ; The library that talks to Windows. It is taken once: again for every call would leave the
@@ -85,15 +85,19 @@ Var Run
     File "${ART}\${PERCENT}\ru\*.bmp"
   ${ElseIf} $Tongue == de
     File "${ART}\${PERCENT}\de\*.bmp"
+  ${ElseIf} $Tongue == uk
+    File "${ART}\${PERCENT}\uk\*.bmp"
   ${Else}
     File "${ART}\${PERCENT}\en\*.bmp"
   ${EndIf}
 !macroend
-!macro Say RU EN DE
+!macro Say RU EN DE UK
   ${If} $Tongue == ru
     StrCpy $Said "${RU}"
   ${ElseIf} $Tongue == de
     StrCpy $Said "${DE}"
+  ${ElseIf} $Tongue == uk
+    StrCpy $Said "${UK}"
   ${Else}
     StrCpy $Said "${EN}"
   ${EndIf}
@@ -129,12 +133,14 @@ Function ${UN}Open
   InitPluginsDir
   System::Call 'kernel32::LoadLibrary(t "$PLUGINSDIR\System.dll") p.r0'
   StrCpy $Held $0
-  ; The low ten bits are the language of Windows. Russian and its neighbours, German, others.
+  ; The low ten bits are the language of Windows. Russian and its neighbours, Ukrainian, German, others.
   ; The same as in words.rs: a Russian keyboard counts too.
   System::Call 'kernel32::GetUserDefaultUILanguage() i.r0'
   IntOp $0 $0 & 0x3FF
   ${Select} $0
-    ${Case5} 25 34 35 63 64
+    ${Case} 34
+      StrCpy $Tongue uk
+    ${Case4} 25 35 63 64
       StrCpy $Tongue ru
     ${Case3} 40 67 43
       StrCpy $Tongue ru
@@ -152,8 +158,14 @@ Function ${UN}Open
     IntPtrOp $4 $1 + $4
     System::Call '*$4(p .r5)'
     IntOp $5 $5 & 0x3FF
-    ${If} $5 == 25
-      StrCpy $Tongue ru
+    ; Windows in Ukrainian says enough by itself. Else a Russian keyboard goes before that one.
+    ${If} $0 != 34
+      ${If} $5 == 25
+        StrCpy $Tongue ru
+      ${ElseIf} $5 == 34
+      ${AndIf} $Tongue != ru
+        StrCpy $Tongue uk
+      ${EndIf}
     ${EndIf}
     IntOp $3 $3 + 1
   ${Loop}

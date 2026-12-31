@@ -1,12 +1,26 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { all, SearchLine, useAlike, useEmojiSearch } from "./EmojiSearch"
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import {
+  all,
+  SearchLine,
+  useAlike,
+  useEmojiSearch,
+  useMiddle,
+  useSymbols,
+} from "./EmojiSearch"
 import { quietly } from "./native"
 import { counted, often, oftenCustom, parse } from "./often"
 import { change, settings } from "./settings"
 import { Icon } from "./icons"
 import { Gifs } from "./Gifs"
 import type { Attachment } from "./Media"
-import { still, useFarewell } from "./motion"
+import { arrive, useFarewell } from "./motion"
 import { CustomEmoji } from "./StickerArt"
 import {
   Cover,
@@ -17,7 +31,6 @@ import {
   sideways,
   Shelf,
   Stickers,
-  type Pack,
   type Sticker,
 } from "./Stickers"
 
@@ -61,6 +74,7 @@ export function EmojiPanel({
     }
   }, [])
   useFarewell(box)
+  useLayoutEffect(() => arrive(box.current), [])
   useEffect(() => {
     const outside = (e: MouseEvent) => {
       const at = e.target as Element
@@ -150,7 +164,7 @@ export function Emoji({
   const s = useEmojiSearch()
   const { found } = s
   const { alike, done } = useAlike(s)
-  const [mine, setPacks] = useState<Pack[]>([])
+  const mine = useSymbols() ?? []
   const packs = useMemo(
     () =>
       group
@@ -174,15 +188,6 @@ export function Emoji({
       )
       .slice(0, 40)
   })
-  useEffect(() => {
-    let live = true
-    quietly<Pack[]>({ kind: "packs", custom: true })
-      .then((p) => live && setPacks(p))
-      .catch(() => {})
-    return () => {
-      live = false
-    }
-  }, [])
   function pick(emoji: string, id?: string | null) {
     change(counted(settings(), emoji, id))
     insert(emoji, id ?? undefined)
@@ -202,16 +207,7 @@ export function Emoji({
     <div className="glyphs">{items.map(glyph)}</div>
   )
   const { go, here } = s
-  const reel = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const box = reel.current
-    const button = box?.querySelector<HTMLElement>('[aria-current="true"]')
-    if (box && button)
-      box.scrollTo({
-        left: button.offsetLeft - (box.clientWidth - button.offsetWidth) / 2,
-        behavior: still() ? "instant" : "smooth",
-      })
-  }, [here])
+  const reel = useMiddle(here)
   const mark = (group: string, title: string, content: ReactNode) => (
     <button
       key={group}

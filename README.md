@@ -6,13 +6,13 @@
 
 **Неофициальный клиент Telegram, в котором удалённые сообщения остаются на месте**
 
-[Скачать для Windows](../../releases/latest) · [Поставить на iPhone](docs/IPHONE.md) · [Как пользоваться](docs/GUIDE.md) · [Где лежат данные](docs/PRIVACY.md) · [Участие](CONTRIBUTING.md)
+[Скачать для Windows](../../releases/latest) · [Как пользоваться](docs/GUIDE.md) · [Где лежат данные](docs/PRIVACY.md) · [Участие](CONTRIBUTING.md)
 
 ![Удалённые сообщения остаются в чате](docs/images/chat.png)
 
 </div>
 
-Собеседник удалил сообщение, а у вас оно осталось: в пунктирной рамке и с красной корзиной, вместе с фото и голосовыми. Всё хранится только на вашем устройстве. Серверов у программы нет, телеметрии тоже.
+Собеседник удалил сообщение, а у вас оно осталось: в пунктирной рамке и с красной корзиной, вместе с фото и голосовыми. Сохранённые копии остаются на вашем устройстве. Для подсчёта установок программа раз в сутки отправляет случайный номер установки и версию. Статистика включена по умолчанию. Отключить её можно в «Настройках» → «Конфиденциальность».
 
 ## Что умеет
 
@@ -26,9 +26,9 @@
 - **Подарки и звёзды.** Маркет, сведения о каждом подарке, фон профиля.
 - **Боты.** Кнопки быстрого ответа, кнопки под сообщениями и меню команд.
 - **Профили** с музыкой, историями, альбомами и QR-кодом.
-- **Кастомизация.** Прозрачное стекло, четыре темы, цвет акцента, обои для всех чатов или для каждого.
+- **Кастомизация.** Прозрачное стекло, четыре темы, свои цвета акцента, сообщений, счётчика и точки «в сети», обои для всех чатов или для каждого.
 - **Рисование на фото**, поворот и обрезка в просмотре и перед отправкой.
-- **Три языка.** Русский, английский и немецкий, выбираются в настройках или на первом экране.
+- **Четыре языка.** Русский, украинский, английский и немецкий, выбираются в настройках или на первом экране.
 - **Лёгкость.** Rust, TDLib и системный WebView2 вместо встроенного браузера. Свёрнутое окно отдаёт память системе.
 
 <table>
@@ -45,7 +45,7 @@
     <td><img src="docs/images/profile.png" alt="Профиль с музыкой и историями"></td>
   </tr>
   <tr>
-    <td align="center">Стекло, как на айфоне, и кнопки бота</td>
+    <td align="center">Прозрачное стекло и кнопки бота</td>
     <td align="center">Профиль с музыкой и историями</td>
   </tr>
   <tr>
@@ -78,28 +78,17 @@
 
 О новой версии сообщит небольшая кнопка «Обновить» слева внизу. Она покажет, что изменилось, скачает новую версию и заменит программу. Вход, переписка и настройки остаются.
 
-## Установка на iPhone
-
-<img src="docs/images/iphone-chat.png" width="230" align="right" alt="Удалённое сообщение на iPhone">
-
-Та же программа с тем же видом и удобным управлением пальцами. Нужны iOS 18.4 и [AltStore](https://altstore.io): он ставит программы в обход App Store вашим обычным Apple ID.
-
-1. Поставьте AltStore [по его инструкции](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows).
-2. Добавьте в нём источник `altstore.json` из [последнего выпуска](../../releases/latest) или откройте файл `Patsangram-….ipa`.
-
-О новой версии сообщит кнопка внизу списка чатов, установит её AltStore. С бесплатным Apple ID подпись нужно продлевать раз в 7 дней, а уведомлений при закрытой программе нет. Все шаги и ограничения: [docs/IPHONE.md](docs/IPHONE.md).
-
-<br clear="right">
-
 ## Личные данные
 
-Каждый начинает с чистой программы: ни в коде, ни в выпусках нет чужих переписок, сессий и ключей. Ваши данные лежат в `%LOCALAPPDATA%\dev.potsangram.desktop` и никуда, кроме серверов Telegram, не отправляются. Подробно о файлах, шифровании и удалении: [docs/PRIVACY.md](docs/PRIVACY.md).
+Каждый начинает с чистой программы: ни в коде, ни в выпусках нет чужих переписок, сессий и ключей. Ваши данные лежат в `%LOCALAPPDATA%\dev.potsangram.desktop`. Переписка и данные аккаунта Telegram в статистику не попадают. Подробно о файлах, шифровании и удалении: [docs/PRIVACY.md](docs/PRIVACY.md).
 
 Не публикуйте эту папку и не присылайте её в Issues.
 
 ## Чего нет
 
 Секретных чатов, эфиров и видеочатов в группах, мини-приложений и регистрации новых номеров. Режима призрака и отключения рекламы не будет: [правила Telegram API](https://core.telegram.org/api/terms) их запрещают. Одноразовые фото и защищённые чаты не сохраняются.
+
+Версия для iPhone в планах.
 
 ## Сборка
 
@@ -119,4 +108,4 @@ Potsangram не связан с Telegram и не одобрен им. Прогр
 
 ---
 
-**In English.** Potsangram is an unofficial Telegram client for Windows and iPhone built with Tauri, Rust, TDLib and React. It keeps messages that the other side has deleted, only on your own device. The interface is in Russian. On Windows you sign in with a phone number or a QR code; the iPhone version still needs your own API ID from [my.telegram.org](https://my.telegram.org). Not affiliated with Telegram.
+**In English.** Potsangram is an unofficial Telegram client for Windows built with Tauri, Rust, TDLib and React. It keeps messages that the other side has deleted, only on your own device. The interface is in Russian, Ukrainian, English and German. You sign in with a phone number or a QR code. An iPhone version is planned. Not affiliated with Telegram.

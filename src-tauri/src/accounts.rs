@@ -287,7 +287,7 @@ pub async fn roster(hub: tauri::State<'_, Hub>, after: Option<u64>) -> Result<Ro
 // The photo window shows files of the account that is left.
 pub fn close_viewer(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("viewer") {
-        let _ = w.close();
+        let _ = w.destroy();
     }
 }
 #[tauri::command]

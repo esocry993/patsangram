@@ -10,7 +10,8 @@ import {
 import { createPortal } from "react-dom"
 import { overPicture } from "./behind"
 import { Icon } from "./icons"
-import { useFarewell } from "./motion"
+import { useFlow } from "./flow"
+import { arrive, still, useFarewell } from "./motion"
 
 export type Point = { x: number; y: number }
 // Grow away from the nearest edge, so that late rows do not move the menu.
@@ -136,12 +137,27 @@ export function Sheet({
   const behind = useContext(Behind)
   const ref = useRef<HTMLDialogElement>(null)
   useFarewell(ref)
+  useFlow(ref, ":scope > .sheet-body", !!at)
+  // The title of another page in the same window comes together with the page.
+  const named = useRef(title)
+  useLayoutEffect(() => {
+    if (named.current === title) return
+    named.current = title
+    if (!still())
+      ref.current
+        ?.querySelector(":scope > header > strong")
+        ?.animate(
+          { opacity: [0, 1] },
+          { duration: 240, delay: 60, easing: "ease-out", fill: "backwards" },
+        )
+  }, [title])
   useEffect(() => {
     const before = document.activeElement
     turned = performance.now()
     ref.current?.showModal()
     if (at && ref.current)
       ref.current.toggleAttribute("data-bright", overPicture(ref.current))
+    arrive(ref.current)
     return () => {
       turned = performance.now()
       // The keyboard goes on from where the window was opened.
@@ -164,7 +180,7 @@ export function Sheet({
   // window has gone under it.
   function settle(box: HTMLElement) {
     const top = box.scrollTop
-    ref.current?.style.setProperty("--over", String(Math.min(1, top / 56)))
+    ref.current?.style.setProperty("--gone", String(Math.min(1, top / 56)))
     const name = box.querySelector("h2, h3")
     const edge = box.getBoundingClientRect().top + 46
     ref.current?.toggleAttribute(

@@ -5,8 +5,10 @@ import { explain, set } from "./inbox"
 import { invoke } from "./ipc"
 import { get, quietly } from "./native"
 import { Group, Switch } from "./Options"
+import { usePerks } from "./perks"
 import { Sheet } from "./Picker"
 import { base, compose, people, type Rule, type Who } from "./rules"
+import { Tally } from "./Tally"
 import { plural } from "./when"
 
 type Rules = { rules: Rule[] }
@@ -65,6 +67,112 @@ const summary = (rules: Rule[]) => {
   return words[base(rules)] + (tail.length ? ` (${tail.join(", ")})` : "")
 }
 
+type Door = {
+  allow_new_chats_from_unknown_users: boolean
+  incoming_paid_message_star_count: number
+}
+type Shelf = {
+  archive_and_mute_new_chats_from_unknown_users: boolean
+  keep_unmuted_chats_archived: boolean
+  keep_chats_from_folders_archived: boolean
+}
+// Who may write first, and which chats go to the archive or stay there by themselves.
+function Strangers({
+  change,
+}: {
+  change: (name: string, args: object) => Promise<unknown>
+}) {
+  const { door: may, toll, hush } = usePerks()
+  const [door, setDoor] = useState<Door>()
+  const [shelf, setShelf] = useState<Shelf>()
+  useEffect(() => {
+    void get<Door>("getNewChatPrivacySettings")
+      .then(setDoor)
+      .catch(() => {})
+    void get<Shelf>("getArchiveChatListSettings")
+      .then(setShelf)
+      .catch(() => {})
+  }, [])
+  const price = door?.incoming_paid_message_star_count ?? 0
+  const prices = [10, 50, 100, 500, 1000].filter((n) => n <= toll)
+  const now = !door
+    ? "all"
+    : price
+      ? String(price)
+      : door.allow_new_chats_from_unknown_users
+        ? "all"
+        : "own"
+  const keep = (patch: Partial<Shelf>) => {
+    const next = { ...shelf!, ...patch }
+    void change("setArchiveChatListSettings", {
+      settings: { "@type": "archiveChatListSettings", ...next },
+    })
+      .then(() => setShelf(next))
+      .catch(() => {})
+  }
+  return (
+    <Group title="Новые чаты и архив">
+      {(may || price > 0) && (
+        <label className="option">
+          <span>
+            Кто может написать мне первым
+            <small>Контакты и люди с Premium могут всегда</small>
+          </span>
+          <select
+            disabled={!door}
+            value={now}
+            onChange={(e) => {
+              const to = e.target.value
+              const next = {
+                allow_new_chats_from_unknown_users: to !== "own",
+                incoming_paid_message_star_count: Number(to) || 0,
+              }
+              void change("setNewChatPrivacySettings", {
+                settings: { "@type": "newChatPrivacySettings", ...next },
+              })
+                .then(() => setDoor(next))
+                .catch(() => {})
+            }}
+          >
+            <option value="all">Все</option>
+            <option value="own">Только они</option>
+            {(price && !prices.includes(price)
+              ? [price, ...prices]
+              : prices
+            ).map((n) => (
+              <option key={n} value={n}>
+                Остальные за {plural(n, "звезду", "звезды", "звёзд")}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {hush && (
+        <Switch
+          label="Незнакомых сразу в архив"
+          note="Новые чаты не от контактов приходят без звука"
+          on={shelf?.archive_and_mute_new_chats_from_unknown_users ?? false}
+          disabled={!shelf}
+          set={(on) =>
+            keep({ archive_and_mute_new_chats_from_unknown_users: on })
+          }
+        />
+      )}
+      <Switch
+        label="Не доставать из архива чаты со звуком"
+        on={shelf?.keep_unmuted_chats_archived ?? false}
+        disabled={!shelf}
+        set={(on) => keep({ keep_unmuted_chats_archived: on })}
+      />
+      <Switch
+        label="Не доставать из архива чаты из папок"
+        on={shelf?.keep_chats_from_folders_archived ?? false}
+        disabled={!shelf || shelf.keep_unmuted_chats_archived}
+        set={(on) => keep({ keep_chats_from_folders_archived: on })}
+      />
+    </Group>
+  )
+}
 export function Privacy({
   person,
   listed,
@@ -170,6 +278,7 @@ export function Privacy({
           </button>
         ))}
       </Group>
+      <Strangers change={change} />
       <Group title="Ещё">
         <Switch
           label="Показывать время прочтения"
@@ -214,6 +323,7 @@ export function Privacy({
           </select>
         </label>
       </Group>
+      <Tally />
       {open === "blocked" && (
         <Blocked
           person={person}

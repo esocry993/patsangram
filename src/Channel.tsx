@@ -7,6 +7,7 @@ import { Events, Invites, Members, Permissions } from "./Members"
 import { Menu } from "./Menu"
 import { get, inspect, quietly } from "./native"
 import { Group, Slider, Switch } from "./Options"
+import { usePerks } from "./perks"
 import { choosePicture, Crop, storyPicture } from "./PicturePick"
 import { Sheet, type Point } from "./Picker"
 import { Several } from "./Privacy"
@@ -561,6 +562,7 @@ export function StoryMaker({ chat, report, close }: Props) {
   const [shot, setShot] = useState<{ src: string; image: string }>()
   const [caption, setCaption] = useState("")
   const [hours, setHours] = useState(24)
+  const { premium, tale } = usePerks()
   const [keep, setKeep] = useState(false)
   // Own stories can be shown to a part of the people, those of a channel are for all.
   const own = chat.id > 0
@@ -610,25 +612,29 @@ export function StoryMaker({ chat, report, close }: Props) {
       <div className="stack">
         <label>
           Подпись
-          <input
-            maxLength={200}
+          <textarea
+            rows={2}
+            maxLength={tale}
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
           />
         </label>
-        <label>
-          Сколько показывать
-          <select
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
-          >
-            {[6, 12, 24, 48].map((h) => (
-              <option key={h} value={h}>
-                {plural(h, "час", "часа", "часов")}
-              </option>
-            ))}
-          </select>
-        </label>
+        {/* Without the subscription Telegram takes only a day. */}
+        {premium && (
+          <label>
+            Сколько показывать
+            <select
+              value={hours}
+              onChange={(e) => setHours(Number(e.target.value))}
+            >
+              {[6, 12, 24, 48].map((h) => (
+                <option key={h} value={h}>
+                  {plural(h, "час", "часа", "часов")}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {own && (
           <label>
             Кто увидит

@@ -1,3 +1,4 @@
+import { parted } from "./parting.ts"
 import type { News, Order } from "./reel.worker"
 
 // Moving stickers of the window. They are drawn by workers onto canvases of the page, see
@@ -149,9 +150,6 @@ export type Stage = {
   ) => () => void
   close: () => void
 }
-// A window that is closing keeps its pictures until it is not seen, see motion.ts.
-const part = (from: Element, end: () => void) =>
-  from.closest("[data-parting]") ? void setTimeout(end, 500) : end()
 function build(
   box: HTMLElement,
   width: number,
@@ -212,7 +210,7 @@ function build(
       return () => {
         if (!screens.delete(id)) return
         watcher?.unobserve(target)
-        part(target, () => {
+        parted(target, () => {
           target.removeAttribute("data-drawn")
           tell(own, { kind: "close", id })
           settle()
@@ -220,7 +218,7 @@ function build(
       }
     },
     close() {
-      part(box, () => {
+      parted(box, () => {
         own.stages--
         own.load -= count
         tell(own, { kind: "strike", id: stage })

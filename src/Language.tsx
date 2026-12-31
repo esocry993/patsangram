@@ -1,7 +1,11 @@
 import { useState } from "react"
 import { invoke } from "./ipc"
 import { lang, languages, locale, type Language as Id } from "./lang"
+import { Group, Switch } from "./Options"
+import { usePerks } from "./perks"
 import { Sheet } from "./Picker"
+import { change, useSettings } from "./settings"
+import { nameOf, target, tongues } from "./translate"
 
 // What is already on the screen keeps its words, so the program begins anew, see words.rs.
 const speak = (language: Id) => invoke("speak", { language })
@@ -32,8 +36,60 @@ export function Language() {
           </label>
         ))}
       </div>
+      <Tongue />
       {asked && <Anew language={asked} close={() => setAsked(undefined)} />}
     </>
+  )
+}
+
+// Messages in other languages. Telegram translates one message for everybody, a whole chat
+// only with the subscription.
+function Tongue() {
+  const s = useSettings()
+  const { premium } = usePerks()
+  return (
+    <Group title="Перевод сообщений">
+      <label className="option">
+        <span>
+          Переводить на
+          <small>Пункт «Перевести» есть в меню сообщения</small>
+        </span>
+        <select
+          value={target()}
+          onChange={(e) =>
+            change({
+              translateTo: e.target.value === lang ? "" : e.target.value,
+            })
+          }
+        >
+          {tongues.map((code) => (
+            <option key={code} value={code}>
+              {nameOf(code)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {premium && (
+        <Switch
+          label="Предлагать перевод чатов"
+          note="Полоса над чатом на другом языке"
+          on={s.offerTranslation}
+          set={(offerTranslation) => change({ offerTranslation })}
+        />
+      )}
+      {s.understood.map((code) => (
+        <button
+          className="row plain"
+          key={code}
+          onClick={() =>
+            change({ understood: s.understood.filter((c) => c !== code) })
+          }
+        >
+          <span>Не переводится: {nameOf(code)}</span>
+          <em>Вернуть</em>
+        </button>
+      ))}
+    </Group>
   )
 }
 

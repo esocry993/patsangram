@@ -86,8 +86,11 @@ pub fn at_start() -> bool {
     let (Some(home), Some(program)) = (home(), running()) else {
         return false;
     };
-    if !again() && swap(&home, &program) && restart(&home, &program) {
-        return true;
+    if !again() && swap(&home, &program) {
+        crate::icon::renew(&home.join(&program));
+        if restart(&home, &program) {
+            return true;
+        }
     }
     for name in [&program, FILES[1], FILES[2]] {
         let _ = std::fs::remove_file(home.join(name.to_owned() + ".old"));
@@ -109,9 +112,11 @@ pub fn update_ready() -> bool {
 #[tauri::command]
 pub async fn update(app: AppHandle) -> Result<(), ()> {
     let (home, program) = (home().ok_or(())?, running().ok_or(())?);
-    if !swap(&home, &program) || !restart(&home, &program) {
+    if !swap(&home, &program) {
         return Err(());
     }
+    crate::icon::renew(&home.join(&program));
+    restart(&home, &program).then_some(()).ok_or(())?;
     app.exit(0);
     Ok(())
 }

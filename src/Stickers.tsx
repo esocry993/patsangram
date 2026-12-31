@@ -14,7 +14,7 @@ import { change, settings } from "./settings"
 import { PackSheet } from "./PackSheet"
 import type { Point } from "./Picker"
 import { calm, stage, type Stage } from "./reel"
-import { StickerArt } from "./StickerArt"
+import { firstFrame, StickerArt } from "./StickerArt"
 import { useHold } from "./Zoom"
 
 export type Sticker = { file: number; emoji: string; custom?: string | null }
@@ -34,9 +34,12 @@ const art = new Map<number, { src: Promise<string>; size: number }>()
 const KEEP = 24 * 1024 * 1024
 let kept = 0
 // The numbers of files belong to one account.
+let turn = 0
 onLeave(() => {
+  turn++
   art.clear()
   covers.clear()
+  drawn.clear()
   kept = 0
 })
 function lose(file: number) {
@@ -561,17 +564,37 @@ function find(pack: string) {
   }
   return found
 }
+// Covers that were drawn once stand in their places from the first frame.
+const drawn = new Map<string, string>()
+const known = (file: number | null, pack = "") => (file ? file + "" : pack)
+export async function drawCover(file: number | null, pack?: string) {
+  const key = known(file, pack)
+  const mine = turn
+  const ready = drawn.get(key)
+  if (ready || !key) return ready ?? ""
+  const raw = await (file ? load(file) : find(pack!).then(load))
+    // The number of a file is forgotten when too many of them were shown.
+    .catch((e) => {
+      if (!file || !pack) throw e
+      return find(pack).then(load)
+    })
+  // What cannot be drawn ahead is shown the usual way.
+  const side = Math.round(28 * Math.max(1, devicePixelRatio || 1))
+  const image = await firstFrame(raw, side).catch(() => null)
+  // The numbers of files are those of one account.
+  if (!image || mine !== turn) return raw
+  const src = (raw.startsWith("tint:") ? "tint:" : "") + image.toDataURL()
+  if (drawn.size >= 400) drawn.delete(drawn.keys().next().value!)
+  drawn.set(key, src)
+  return src
+}
 export function Cover({ file, pack }: { file: number | null; pack?: string }) {
   const [ref, near] = useNear<HTMLSpanElement>("40px")
-  const [src, setSrc] = useState("")
+  const [src, setSrc] = useState(() => drawn.get(known(file, pack)) ?? "")
   useEffect(() => {
     if (!near || src) return
     let live = true
-    const ready = file ? Promise.resolve(file) : pack ? find(pack) : null
-    ready
-      ?.then(load)
-      // The number of a file is forgotten when too many of them were shown.
-      .catch(() => (file && pack ? find(pack).then(load) : ""))
+    drawCover(file, pack)
       .then((s) => live && setSrc(s))
       .catch(() => {})
     return () => {
@@ -580,7 +603,7 @@ export function Cover({ file, pack }: { file: number | null; pack?: string }) {
   }, [near])
   return (
     <span className="cover" ref={ref}>
-      {near && src && <StickerArt src={src} alt="" still />}
+      {src && <StickerArt src={src} alt="" still />}
     </span>
   )
 }

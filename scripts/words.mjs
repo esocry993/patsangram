@@ -9,7 +9,7 @@ import ts from "typescript"
 
 const russian = /[а-яё]/i
 // Here letters are data, not words.
-const data = /(numbers|lang)\.ts$/
+const data = /(numbers|lang|tongue)\.ts$/
 const quote = JSON.stringify
 
 // What JSX makes of a text with line breaks.

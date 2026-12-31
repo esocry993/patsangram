@@ -8,6 +8,11 @@ export type Settings = {
   night: Settings["theme"]
   theme: "telegram" | "violet" | "black" | "light"
   accent: string
+  // Colours of single things. Empty is the usual one, "accent" goes with the theme.
+  onlineHue: string
+  countHue: string
+  outHue: string
+  inHue: string
   wallpaper: string
   pattern: boolean
   blur: number
@@ -37,6 +42,20 @@ export type Settings = {
   quickOn: boolean
   editedMark: string
   dimDeleted: boolean
+  // The photo of a channel on the left of its posts.
+  channelFace: boolean
+  // A round video grows while it is watched.
+  roundLarge: boolean
+  // A message of a single emoji is shown large and moves.
+  emojiLarge: boolean
+  // Messages in another language: whether a translation of the chat is offered, into which
+  // language (empty is that of the program), and the languages that need none.
+  offerTranslation: boolean
+  translateTo: string
+  understood: string[]
+  // Chats that are read translated, and those where it is not offered.
+  translated: string[]
+  untranslated: string[]
   confirmSticker: boolean
   confirmVoice: boolean
   animations: boolean
@@ -70,11 +89,15 @@ export const defaults: Settings = {
   night: "telegram",
   theme: "telegram",
   accent: "",
+  onlineHue: "",
+  countHue: "",
+  outHue: "",
+  inHue: "",
   wallpaper: "auto",
   pattern: true,
   blur: 0,
   dim: 0,
-  font: 15,
+  font: 13,
   radius: 16,
   tail: true,
   glass: true,
@@ -93,6 +116,14 @@ export const defaults: Settings = {
   quickOn: true,
   editedMark: "изменено",
   dimDeleted: true,
+  channelFace: true,
+  roundLarge: true,
+  emojiLarge: true,
+  offerTranslation: true,
+  translateTo: "",
+  understood: [],
+  translated: [],
+  untranslated: [],
   confirmSticker: false,
   confirmVoice: false,
   animations: true,
@@ -108,7 +139,7 @@ export const defaults: Settings = {
   used: {},
   chatWalls: true,
   round: false,
-  look: 4,
+  look: 5,
   owner: 0,
 }
 // Every account looks and behaves in its own way.
@@ -120,6 +151,9 @@ const bare = (s: Settings): Settings => ({
   recent: [],
   recentCustom: [],
   used: {},
+  understood: [],
+  translated: [],
+  untranslated: [],
   owner: 0,
 })
 const counts = (x: unknown) =>
@@ -150,7 +184,10 @@ export function restore(raw: string | null): Settings {
       // Glass is there for everybody now, the list of chats was left out only at first.
       if (!(saved.look >= 3)) result.glassSide = defaults.glassSide
       // Since then it is one glass everywhere. Who had almost closed it sees it once as it is meant.
-      if (Number(saved.solid) > 90) result.solid = defaults.solid
+      if (!(saved.look >= 4) && Number(saved.solid) > 90)
+        result.solid = defaults.solid
+      // The words were larger than those of the interface around them.
+      if (!(saved.look >= 5) && saved.font === 15) result.font = defaults.font
       result.look = defaults.look
     }
   } catch {}
@@ -183,12 +220,28 @@ const listeners = new Set<() => void>()
 export const settings = () => current
 
 export function change(patch: Partial<Settings>) {
+  const dyed = !!patch.theme && patch.theme !== current.theme
   current = { ...current, ...patch }
   try {
     localStorage.setItem(key, JSON.stringify(current))
   } catch {}
-  apply()
-  listeners.forEach((f) => f())
+  const show = () => {
+    apply()
+    listeners.forEach((f) => f())
+  }
+  const root = document.documentElement
+  if (
+    !dyed ||
+    document.hidden ||
+    root.hasAttribute("data-still") ||
+    !document.startViewTransition
+  )
+    return show()
+  // Another theme is all other colours at once: one picture flows into the other.
+  root.dataset.dyed = ""
+  const turn = document.startViewTransition(show)
+  turn.ready.catch(() => {})
+  turn.finished.catch(() => {}).finally(() => delete root.dataset.dyed)
 }
 onLeave(() => {
   const look = current
@@ -275,7 +328,57 @@ const DYED = [
   "--chosen",
   "--out",
   "--out-dim",
+  "--in",
+  "--online",
+  "--unread",
 ]
+// The words lie on it: dark ones in the light theme, white ones in the others. It goes only as
+// far from the chosen colour as they need.
+export function ground(hue: string, theme: string, need: number) {
+  const own = rgb(hue)
+  const [ink, to] = theme === "light" ? [[13, 17, 22], WHITE] : [WHITE, DEEP]
+  let part = 100
+  while (part > 0 && contrast(ink, blend(own, to, part)) < need) part -= 2
+  return blend(own, to, part).map(Math.round)
+}
+const mixed = (hue: string, part: number, to: string) =>
+  `color-mix(in srgb, ${hue} ${part}%, ${to})`
+function dyes(s: Settings): Record<string, string> {
+  const dye: Record<string, string> = {}
+  const light = s.theme === "light"
+  if (s.accent) {
+    dye["--accent"] = legible(s.accent, s.theme)
+    // What has white words on it has the same colour, only deeper.
+    const deep = (part: number, need: number) =>
+      mixed(s.accent, depth(s.accent, part, need), "#10142a")
+    dye["--button"] = deep(80, 3.6)
+    dye["--count"] = dye["--unread"] = deep(88, 3)
+    dye["--play"] = deep(90, 3)
+    // Own messages and the open chat go along, except on black, which stays black.
+    if (light) dye["--chosen"] = deep(84, 3.2)
+    else if (s.theme !== "black") {
+      dye["--chosen"] = dye["--out"] = deep(62, 4.5)
+      dye["--out-dim"] = mixed(s.accent, 28, "#fff")
+    }
+  }
+  const hue = (c: string) => /^#[0-9a-f]{6}$/i.test(c)
+  if (hue(s.onlineHue)) dye["--online"] = s.onlineHue
+  else if (s.onlineHue === "accent") dye["--online"] = "var(--accent)"
+  if (hue(s.countHue))
+    dye["--unread"] = mixed(s.countHue, depth(s.countHue, 100, 2.6), "#10142a")
+  if (hue(s.outHue)) {
+    dye["--out"] =
+      `rgb(${ground(s.outHue, s.theme, light ? 13 : 4.5).join(" ")})`
+    dye["--out-dim"] = light
+      ? mixed(s.outHue, depth(s.outHue, 92, 3.6), "#10142a")
+      : mixed(s.outHue, 28, "#fff")
+  }
+  // The times on it are grey, so it stays quieter.
+  if (hue(s.inHue))
+    dye["--in"] =
+      `rgb(${ground(s.inHue, s.theme, light ? 14.5 : 10).join(" ")})`
+  return dye
+}
 // Windows is asked for less movement as well.
 const less = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)")
 export function apply() {
@@ -291,27 +394,10 @@ export function apply() {
   root.style.setProperty("--solid", String(s.solid))
   root.style.setProperty("--font", s.font + "px")
   root.style.setProperty("--radius", s.radius + "px")
-  if (s.accent) {
-    root.style.setProperty("--accent", legible(s.accent, s.theme))
-    // What has white words on it has the same colour, only deeper.
-    const deep = (part: number, need: number) =>
-      `color-mix(in srgb, ${s.accent} ${depth(s.accent, part, need)}%, #10142a)`
-    root.style.setProperty("--button", deep(80, 3.6))
-    root.style.setProperty("--count", deep(88, 3))
-    root.style.setProperty("--play", deep(90, 3))
-    // Own messages and the open chat go along, except on black, which stays black.
-    const dark = s.theme === "telegram" || s.theme === "violet"
-    for (const name of ["--chosen", "--out"])
-      if (dark) root.style.setProperty(name, deep(62, 4.5))
-      else root.style.removeProperty(name)
-    if (s.theme === "light") root.style.setProperty("--chosen", deep(84, 3.2))
-    if (dark)
-      root.style.setProperty(
-        "--out-dim",
-        `color-mix(in srgb, ${s.accent} 28%, #fff)`,
-      )
-    else root.style.removeProperty("--out-dim")
-  } else for (const name of DYED) root.style.removeProperty(name)
+  const dye = dyes(s)
+  for (const name of DYED)
+    if (dye[name]) root.style.setProperty(name, dye[name])
+    else root.style.removeProperty(name)
 }
 export function start() {
   apply()

@@ -27,6 +27,7 @@ impl Thread {
         self.ads.clear();
         self.deleted.clear();
         self.anchor = 0;
+        self.mark = 0;
         self.fetching = false;
         self.leading = false;
         self.problem = false;
@@ -668,6 +669,54 @@ mod tests {
         assert!(sent.iter().all(|q| q["@type"] != "viewMessages"));
     }
 
+    #[test]
+    fn a_chat_is_opened_at_its_first_unread_message() {
+        let mut m = left();
+        let unread = |m: &mut Model, seen: i64| {
+            let d = m.dialogs.items.get_mut(&1).unwrap();
+            (d.unread, d.seen) = (5, seen);
+        };
+        // All of it is kept: the end is shown and compared as always.
+        unread(&mut m, 25);
+        let q = history(&open(&mut m, 1));
+        assert_eq!(q["from_message_id"], 0);
+        assert!(m.thread.mark == 25 && !m.thread.newer);
+        open(&mut m, 2);
+        // It begins farther up than what is kept.
+        m.near.threads[0].rows.retain(|id, _| *id > 10);
+        unread(&mut m, 5);
+        let q = history(&open(&mut m, 1));
+        assert_eq!(
+            (&q["from_message_id"], &q["offset"]),
+            (&json!(5), &json!(-37))
+        );
+        assert!(m.thread.mark == 5 && m.thread.newer && m.thread.anchor == 0);
+        // The arrow leads to the very end.
+        let mut sent = vec![];
+        let end = Command::Jump { chat: 1, id: 0 };
+        m.command((end, oneshot::channel().0), |q| sent.push(q));
+        assert_eq!(history(&sent)["from_message_id"], 0);
+        assert!(m.thread.mark == 0 && !m.thread.newer);
+    }
+    #[test]
+    fn the_place_of_reading_is_found_behind_a_hole() {
+        let mut m = left();
+        let d = m.dialogs.items.get_mut(&1).unwrap();
+        (d.unread, d.seen, d.last) = (5, 25, 140);
+        let q = history(&open(&mut m, 1));
+        assert!(m.thread.mark == 25 && !m.thread.newer);
+        // Telegram knows much that came while there was no connection.
+        let sent = answer(&mut m, &q, page(1, 101..=140));
+        let q = history(&sent);
+        assert_eq!(
+            (&q["from_message_id"], &q["offset"]),
+            (&json!(25), &json!(-37))
+        );
+        assert!(m.thread.newer && m.thread.rows.is_empty());
+        answer(&mut m, &q, page(1, 13..=62));
+        assert!(m.thread.newer && m.thread.mark == 25 && !m.thread.fetching);
+        assert!(m.thread.rows.contains_key(&25) && m.thread.rows.contains_key(&26));
+    }
     #[test]
     fn only_so_many_chats_stay() {
         let mut m = model();

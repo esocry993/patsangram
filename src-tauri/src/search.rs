@@ -9,6 +9,15 @@ pub struct Query {
     pub chat: Option<i64>,
     pub text: String,
     pub offset: String,
+    // A mark in the saved messages: with it the words may be missing.
+    #[serde(default)]
+    pub tag: Option<Tag>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tag {
+    emoji: String,
+    custom: Option<String>,
 }
 #[derive(Serialize)]
 pub struct Hit {
@@ -27,7 +36,8 @@ pub type Answer = oneshot::Sender<Result<Results, &'static str>>;
 impl Query {
     pub fn build(&self, serial: u64, dialogs: &Dialogs) -> Option<Value> {
         let query = self.text.trim();
-        if query.is_empty() || query.len() > 1024 || self.offset.len() > 4096 {
+        if query.is_empty() && self.tag.is_none() || query.len() > 1024 || self.offset.len() > 4096
+        {
             return None;
         }
         let mut q = if let Some(chat) = self.chat {
@@ -37,6 +47,17 @@ impl Query {
             } else {
                 self.offset.parse::<i64>().ok()?
             };
+            if let Some(tag) = &self.tag {
+                if chat != dialogs.me() {
+                    return None;
+                }
+                let tag =
+                    crate::messages::actions::reaction_type(&tag.emoji, tag.custom.as_deref())?;
+                return Some(
+                    json!({"@type":"searchSavedMessages","saved_messages_topic_id":0,"tag":tag,"query":query,
+                    "from_message_id":from,"offset":0,"limit":30,"@extra":{"search":serial}}),
+                );
+            }
             json!({"@type":"searchChatMessages","chat_id":chat,"query":query,"from_message_id":from,"offset":0,"limit":30})
         } else {
             json!({"@type":"searchMessages","query":query,"offset":self.offset,"limit":30})
@@ -101,6 +122,7 @@ fn search_cursors_and_visibility() {
         chat: Some(11),
         text: "  hi  ".into(),
         offset: "145".into(),
+        tag: None,
     };
     let req = q.build(1, &d).unwrap();
     assert_eq!(req["from_message_id"], 145);

@@ -5,7 +5,9 @@ import type { State } from "./call/peer"
 import { ring } from "./call/tones"
 import { Icon } from "./icons"
 import { command, explain, type Room } from "./inbox"
-import { useMovable } from "./movable"
+import { useFlow } from "./flow"
+import { useFarewell } from "./motion"
+import { useMovable, useYield } from "./movable"
 import { inspect } from "./native"
 import { Sheet } from "./Picker"
 import { stop } from "./player"
@@ -107,6 +109,9 @@ export function RoomView({
   const [asking, setAsking] = useState(false)
   const panel = useRef<HTMLElement>(null)
   const drag = useMovable(panel, "button, input, .room-people")
+  useYield(panel, !small, () => setSmall(true))
+  useFarewell(panel)
+  useFlow(panel)
   const silent = useRef(muted)
   silent.current = muted
   const inside = !!state
@@ -308,11 +313,13 @@ export function RoomView({
       </header>
       <div className="call-text">
         <h2>Групповой звонок</h2>
-        <p role="status">{status}</p>
+        <div role="status">
+          <p key={state === "connected" ? "many" : status}>{status}</p>
+        </div>
         {note && <small role="alert">{note}</small>}
       </div>
       {inside ? (
-        <div className="room-people" ref={faces}>
+        <div key="people" className="room-people" ref={faces}>
           {people.map((p) => (
             <div
               key={p.id}
@@ -329,7 +336,7 @@ export function RoomView({
           ))}
         </div>
       ) : (
-        <div className="room-link">
+        <div key="link" className="room-link">
           <input readOnly value={link} aria-label="Ссылка на звонок" />
           {to && (
             <button

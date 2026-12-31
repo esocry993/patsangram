@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { still } from "./motion"
+import { settings } from "./settings"
 
 // The program opens with a bang, like the video montages of 2015: a flash, fire, sparks, a
 // ring and a window that shakes. Once per start: from its place near the clock the window
-// comes back without it. There is no sound, and nothing is left behind.
+// comes back without it. There is no sound, and nothing is left behind. The very first one, after
+// the first entrance, waits until somebody is there to see it.
 const LONG = 1200
+// No picture of it is left out: a window that stood still goes on from where it was.
+const STEP = 100
 // Lives as long as the program: a page that is loaded again is no new start.
 const DONE = "potsangram.bang"
 const first = () => {
@@ -15,6 +19,35 @@ const first = () => {
     return false
   }
 }
+
+// A new installation owes it: the first entrance ends with it, and that is written down only
+// after it has been seen whole.
+const SEEN = "potsangram.blast"
+const owed = () => {
+  try {
+    return !localStorage.getItem(SEEN)
+  } catch {
+    return false
+  }
+}
+function keep(store: () => Storage, name: string) {
+  try {
+    store().setItem(name, "1")
+  } catch {}
+}
+// The page is told that it is seen and has the focus also when its window is behind others, and
+// whoever enters by the QR code looks at the phone. Only the mouse and the keys tell for sure.
+const SIGNS = ["pointermove", "pointerdown", "keydown"]
+const FRESH = 5000
+let sign = -Infinity
+if (owed())
+  for (const kind of SIGNS)
+    window.addEventListener(kind, () => (sign = performance.now()), {
+      capture: true,
+      passive: true,
+    })
+const watched = () =>
+  !document.hidden && document.hasFocus() && performance.now() - sign < FRESH
 
 const between = (a: number, b: number) => a + Math.random() * (b - a)
 const out = (t: number) => 1 - (1 - t) ** 3
@@ -30,12 +63,23 @@ function ball(stops: [number, string][]) {
   return c
 }
 
-function explode(canvas: HTMLCanvasElement, end: () => void) {
+// Quiet: Windows is asked for less movement. Then there is only a fire, half as bright, without
+// the flash.
+function explode(
+  canvas: HTMLCanvasElement,
+  quiet: boolean,
+  begin: () => void,
+  end: (seen: boolean) => void,
+) {
   // Fire is soft anyway: a large window does not need all of its points.
   const small = Math.min(1, 1280 / canvas.offsetWidth)
   const w = (canvas.width = canvas.offsetWidth * small)
   const h = (canvas.height = canvas.offsetHeight * small)
-  const g = canvas.getContext("2d")!
+  const g = canvas.getContext("2d")
+  if (!g) {
+    const none = setTimeout(end, 0, false)
+    return () => clearTimeout(none)
+  }
   const reach = Math.hypot(w, h) / 2
   const white = ball([
     [0, "#fff"],
@@ -80,11 +124,7 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
     wide: between(1, 3.4),
     life: between(0.35, 0.95),
   }))
-  const start = performance.now()
-  let frame = 0
-  const draw = (now: number) => {
-    // The time of the first frame can lie before the start.
-    const t = Math.min(1, Math.max(0, now - start) / LONG)
+  const draw = (t: number) => {
     g.globalCompositeOperation = "source-over"
     g.clearRect(0, 0, w, h)
     g.save()
@@ -106,7 +146,7 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
         const far = p.far * out(Math.min(1, age * 1.5))
         const angle = p.angle + p.turn * age
         g.globalAlpha = burning
-          ? Math.max(0, 1 - age * 1.35)
+          ? Math.max(0, 1 - age * 1.35) * (quiet ? 0.4 : 1)
           : Math.min(1, age * 4) * (1 - age)
         g.drawImage(
           image,
@@ -119,9 +159,11 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
     }
     g.globalCompositeOperation = "lighter"
     // The heart of it is white for the first moments.
-    const heart = reach * 1.1 * out(Math.min(1, t * 6))
-    g.globalAlpha = Math.max(0, 1 - t * 4.6)
-    g.drawImage(white, -heart, -heart, heart * 2, heart * 2)
+    if (!quiet) {
+      const heart = reach * 1.1 * out(Math.min(1, t * 6))
+      g.globalAlpha = Math.max(0, 1 - t * 4.6)
+      g.drawImage(white, -heart, -heart, heart * 2, heart * 2)
+    }
     g.lineCap = "round"
     for (const s of sparks) {
       const age = t / s.life
@@ -139,7 +181,7 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
     }
     // The wave that runs away, and the long glare of a lens.
     const wave = Math.min(1, t * 2.1)
-    if (wave < 1) {
+    if (wave < 1 && !quiet) {
       g.globalAlpha = (1 - wave) * 0.8
       g.strokeStyle = "#ffe9c4"
       g.lineWidth = 22 * (1 - wave) ** 2 + 1
@@ -148,22 +190,51 @@ function explode(canvas: HTMLCanvasElement, end: () => void) {
       g.stroke()
     }
     const glare = Math.max(0, 1 - t * 2.4)
-    g.globalAlpha = glare
-    g.drawImage(white, -w * 0.75, -14 * glare - 2, w * 1.5, 28 * glare + 4)
+    if (!quiet) {
+      g.globalAlpha = glare
+      g.drawImage(white, -w * 0.75, -14 * glare - 2, w * 1.5, 28 * glare + 4)
+    }
     g.restore()
     // The very first flash covers everything.
-    g.globalCompositeOperation = "source-over"
-    g.globalAlpha = Math.max(0, 1 - t * 7)
-    g.fillStyle = "#fff"
-    g.fillRect(0, 0, w, h)
+    if (!quiet) {
+      g.globalCompositeOperation = "source-over"
+      g.globalAlpha = Math.max(0, 1 - t * 7)
+      g.fillStyle = "#fff"
+      g.fillRect(0, 0, w, h)
+    }
     g.globalAlpha = 1
-    if (t < 1) frame = requestAnimationFrame(draw)
-    else end()
   }
-  draw(start)
-  frame = requestAnimationFrame(draw)
-  // A computer that is too slow for the frames is not made to wait for them.
-  const late = setTimeout(end, LONG + 300)
+  const born = performance.now()
+  let frame = 0
+  let drawn = 0
+  let time = -1
+  let last = 0
+  let even = 0
+  const step = (now: number) => {
+    const gap = last ? now - last : Infinity
+    last = now
+    if (time < 0) {
+      // The chats are drawn for the first time, and the window can stand still for a second.
+      even = gap < 50 ? even + 1 : 0
+      if (even < 2 && now - born < 1000) {
+        frame = requestAnimationFrame(step)
+        return
+      }
+      time = 0
+      clearTimeout(late)
+      late = setTimeout(give, LONG * 2)
+      begin()
+    } else time += Math.min(gap, STEP)
+    draw(Math.min(1, time / LONG))
+    drawn++
+    if (time < LONG) frame = requestAnimationFrame(step)
+    else end(true)
+  }
+  // A computer that is too slow for the frames is not made to wait for them, and a window that
+  // is hidden gets none.
+  const give = () => end(drawn > 6 && !document.hidden)
+  let late = setTimeout(give, LONG * 3)
+  frame = requestAnimationFrame(step)
   return () => {
     clearTimeout(late)
     cancelAnimationFrame(frame)
@@ -208,21 +279,47 @@ function shake(window_: HTMLElement) {
 
 export function Blast() {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [on, turn] = useState(() => first() && !still())
+  const tries = useRef(0)
+  const [way, turn] = useState<"off" | "waits" | "on">(() => {
+    if (!first() || !settings().animations) return "off"
+    if (owed()) return watched() ? "on" : "waits"
+    return still() ? "off" : "on"
+  })
   useEffect(() => {
-    sessionStorage.setItem(DONE, "1")
-    if (!on) return
-    const main = document.querySelector<HTMLElement>(".messenger")
-    const calm = main?.animate ? shake(main) : undefined
-    const stop = explode(canvas.current!, () => turn(false))
+    if (way === "off") keep(() => sessionStorage, DONE)
+    if (way !== "waits") return
+    const look = () => watched() && settings().animations && turn("on")
+    for (const kind of SIGNS) window.addEventListener(kind, look)
+    return () => {
+      for (const kind of SIGNS) window.removeEventListener(kind, look)
+    }
+  }, [way])
+  useLayoutEffect(() => {
+    if (way !== "on") return
+    if (!owed()) keep(() => sessionStorage, DONE)
+    const quiet = still()
+    let calm: (() => void) | undefined
+    const stop = explode(
+      canvas.current!,
+      quiet,
+      () => {
+        const main = document.querySelector<HTMLElement>(".messenger")
+        if (main && !quiet) calm = shake(main)
+      },
+      (seen) => {
+        if (seen) keep(() => localStorage, SEEN)
+        // What could not be drawn twice will not be drawn the third time either.
+        turn(!seen && owed() && ++tries.current < 2 ? "waits" : "off")
+      },
+    )
     return () => {
       stop()
       calm?.()
     }
-  }, [on])
+  }, [way])
   // Outside of the shaken window: inside it the fire would be cut by its edges, and the
   // edges would jump together with it.
-  return on
+  return way === "on"
     ? createPortal(
         <canvas ref={canvas} className="blast" aria-hidden />,
         document.body,

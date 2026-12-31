@@ -25,6 +25,9 @@ pub struct Song {
     #[serde(skip)]
     art: i64,
 }
+fn none(id: &i64) -> bool {
+    *id == 0
+}
 #[derive(Clone, Serialize)]
 pub struct Attachment {
     pub key: String,
@@ -38,6 +41,12 @@ pub struct Attachment {
     waveform: String,
     // A voice or a round video that somebody has listened to has no dot any more.
     pub heard: bool,
+    // What is said in it, once Telegram was asked to listen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speech: Option<Value>,
+    // The file that a sticker of the subscription throws around itself.
+    #[serde(skip_serializing_if = "none")]
+    pub burst: i64,
     // A tiny blurred preview from the message itself.
     mini: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -210,7 +219,9 @@ impl Attachment {
         a.ready = path.as_ref().is_some_and(|p| p.is_file());
         a.lost = !a.ready;
         a.path = path.unwrap_or_default();
-        // File numbers live only as long as the session, so the cover cannot be asked for.
+        // File numbers live only as long as the session, so neither the effect nor the cover
+        // can be asked for.
+        a.burst = 0;
         if let Some(song) = &mut a.song {
             song.art = 0;
             song.cover = a.ready;
@@ -318,6 +329,8 @@ impl Attachment {
             height: num(&media["height"]),
             waveform: string(&media["waveform"]).into(),
             heard: true,
+            speech: crate::messages::perks::words(media),
+            burst: num(&media["full_type"]["premium_animation"]["id"]),
             mini: string(&media["minithumbnail"]["data"]).into(),
             song: None,
             pack: String::new(),
@@ -330,6 +343,23 @@ impl Attachment {
             path: PathBuf::new(),
             selected: None,
         })
+    }
+    // The same file in a message that has changed: what is loaded stays, and the page goes on
+    // showing and playing it.
+    pub fn keep(&mut self, old: Self) {
+        if old.file == self.file && old.kind == self.kind {
+            *self = Self {
+                name: std::mem::take(&mut self.name),
+                size: self.size,
+                heard: self.heard,
+                speech: self.speech.take(),
+                mini: std::mem::take(&mut self.mini),
+                song: self.song.take(),
+                spoiler: self.spoiler,
+                locked: self.locked,
+                ..old
+            }
+        }
     }
     pub fn update(&mut self, f: &Value, done: bool) {
         if done {

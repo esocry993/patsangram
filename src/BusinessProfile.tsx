@@ -11,6 +11,7 @@ import {
   type Day,
 } from "./hours"
 import { Icon } from "./icons"
+import { ClockField } from "./Moment"
 import { get } from "./native"
 import { Group, Switch } from "./Options"
 import { Sheet } from "./Picker"
@@ -28,6 +29,8 @@ function MapLink({ point }: { point: Point }) {
     <a
       className="wide business-map"
       href={`https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=17/${latitude}/${longitude}`}
+      target="_blank"
+      rel="noopener noreferrer"
     >
       Открыть на карте
     </a>
@@ -130,11 +133,10 @@ function DayEditor({
                   {(["from", "to"] as const).map((key) => (
                     <label key={key}>
                       {key === "from" ? "С" : "До"}
-                      <input
-                        type="time"
+                      <ClockField
+                        label={key === "from" ? "С" : "До"}
                         value={clock(d[key])}
-                        onChange={(e) => {
-                          const v = e.target.value
+                        change={(v) => {
                           if (v)
                             update(
                               day.map((r, k) =>

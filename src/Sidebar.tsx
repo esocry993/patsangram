@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -10,12 +11,16 @@ import {
 import { Virtuoso } from "react-virtuoso"
 import { useAccounts } from "./roster"
 import { account, onLeave } from "./ipc"
-import { command, set, type Dialog, type View } from "./inbox"
+import { command, set, type Dialog, type Folder, type View } from "./inbox"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
-import { more as moreOf, Tabs } from "./Folders"
+import { remains } from "./flow"
+import { Labels, more as moreOf, ranged, Tabs } from "./Folders"
+import { perks, usePerks } from "./perks"
 import type { Point } from "./Picker"
 import { Icon } from "./icons"
+import { hold, still } from "./motion"
+import { Page } from "./Page"
 import { Shape } from "./Shapes"
 import { known, profile } from "./Profile"
 import { openOwn, Ring } from "./Stories"
@@ -112,6 +117,7 @@ const DialogRow = memo(function DialogRow({
   pinned,
   slim,
   calls,
+  labels,
 }: {
   chat: Dialog
   selected: boolean
@@ -120,6 +126,8 @@ const DialogRow = memo(function DialogRow({
   calls: Calls
   // Changes at midnight, the times are written anew then.
   today: string
+  // The folders in which the chat is, when their names are shown.
+  labels?: Folder[]
 }) {
   // The status moves only when the pointer comes to rest here: a long list stays quiet, and
   // the rows that fly past the pointer start nothing. Once started, it plays to its end.
@@ -142,6 +150,7 @@ const DialogRow = memo(function DialogRow({
   return (
     <button
       className="dialog-row"
+      data-of={chat.id}
       title={slim ? clean(chat.title) : undefined}
       data-held={held || undefined}
       aria-current={selected}
@@ -217,7 +226,10 @@ const DialogRow = memo(function DialogRow({
             <time>{stamp(chat.date)}</time>
           </span>
         </span>
-        <span className="row-line last-words">
+        <span
+          className="row-line last-words"
+          data-labels={!!labels || undefined}
+        >
           {chat.draft && !selected ? (
             <span dir="auto">
               <i className="draft">Черновик</i>
@@ -236,6 +248,7 @@ const DialogRow = memo(function DialogRow({
               )}
             </span>
           )}
+          {labels && <Labels of={labels} />}
           {!!chat.hearts && (
             <em className="sign" title="Новая реакция">
               <Icon name="heart" size={13} />
@@ -280,14 +293,31 @@ const DialogRow = memo(function DialogRow({
     </button>
   )
 })
-// The way to the archived chats looks the same as the way back.
-function ArchiveRow({ chats, open }: { chats: Dialog[]; open: () => void }) {
+// The way to the archived chats and the way back are one row for the eyes: its words stand in
+// their place, only the sign before them changes.
+function ArchiveRow({
+  chats,
+  open,
+  inside,
+}: {
+  chats: Dialog[]
+  open: () => void
+  inside?: boolean
+}) {
   const unread = chats.reduce((n, d) => n + d.unread, 0)
   return (
-    <button className="archive-head" title="Архив чатов" onClick={open}>
-      <Icon name="box" />
+    <button
+      className="archive-head"
+      title={inside ? undefined : "Архив чатов"}
+      data-in={inside || undefined}
+      onClick={open}
+    >
+      <span className="archive-sign">
+        <Icon name="box" />
+        <Icon name="back" />
+      </span>
       <b>Архив чатов</b>
-      {unread > 0 && <em>{unread}</em>}
+      {unread > 0 && <em aria-hidden={inside}>{unread}</em>}
     </button>
   )
 }
@@ -427,6 +457,16 @@ export function Sidebar({
   const folder = data?.folders?.find((f) => f.id === tab)
   const chats = folder?.chats
   const pinned = useMemo(() => new Set(folder?.pinned), [folder?.pinned])
+  const { labels: shown } = usePerks()
+  // The folder that is open is not named once more.
+  const labels = useMemo(() => {
+    const all = new Map<number, Folder[]>()
+    if (shown)
+      for (const f of data?.folders ?? [])
+        if (f.id !== folder?.id)
+          for (const id of f.chats) all.set(id, [...(all.get(id) ?? []), f])
+    return all
+  }, [shown, data?.folders, folder?.id])
   const put = useMemo(() => all?.filter((d) => d.archived) ?? [], [all])
   // A search looks through the archive as well.
   const list = useMemo(
@@ -459,10 +499,54 @@ export function Sidebar({
     }),
     [],
   )
+  // The way back stays where it is until the list with the way in has come under it. When there
+  // is no such row in the next list, it goes away with the archive.
+  const [parting, setParting] = useState<"stays" | "goes">()
+  const part = (next: number) =>
+    setParting(
+      !inside || still()
+        ? undefined
+        : !next && (put.length || data?.stowed)
+          ? "stays"
+          : "goes",
+    )
+  const way = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!parting) return
+    let live = true
+    const end = () => live && setParting(undefined)
+    // The next list has to stand, or its own row would be seen on its way.
+    const moves =
+      parting === "stays"
+        ? box.current!.getAnimations()
+        : way.current!.getAnimations({ subtree: true })
+    void Promise.allSettled(moves.map((a) => a.finished)).then(end)
+    const timer = setTimeout(end, 1500)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [parting])
+  // The list may have been scrolled a little: the row comes from where it was pressed.
+  const slip = useRef(0)
+  const scrolled = () =>
+    box.current?.querySelector("[data-virtuoso-scroller]")?.scrollTop ?? 0
   const turn = (to: boolean) => {
+    hold(box.current)
+    part(0)
+    if (to) slip.current = scrolled()
     setArchive(to)
     setCame(to ? " page-in" : " page-back")
   }
+  useLayoutEffect(() => {
+    const from = slip.current
+    slip.current = 0
+    if (!inside || !from || still()) return
+    way.current?.firstElementChild?.animate(
+      { transform: [`translateY(${-from}px)`, "none"] },
+      { duration: 240, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
+    )
+  }, [inside])
   // The last chat has left the archive: there is nothing to look at any more.
   const stocked = useRef(false)
   useEffect(() => {
@@ -474,15 +558,32 @@ export function Sidebar({
       return void box.current
         ?.querySelector("[data-virtuoso-scroller]")
         ?.scrollTo({ top: 0, behavior: "smooth" })
-    const place = (i: number) =>
-      data?.folders.findIndex((f) => f.id === i) ?? -1
+    const row = ranged(data?.folders.map((f) => f.id) ?? [], perks().home)
+    const place = (i: number) => row.indexOf(i)
     setCame(place(id) > place(tab) ? " page-in" : " page-back")
+    hold(box.current)
+    part(id)
     setArchive(false)
     setTab(id)
   }
   const today = new Date().toDateString()
   const side = useRef<HTMLElement>(null)
   const box = useRef<HTMLDivElement>(null)
+  // The chats give their place to what was found softly, and come back the same way.
+  const seeking = useRef(!!text)
+  const sift = (next: string) => {
+    if (!!next.trim() !== !!text) remains(box.current)
+    setQuery(next)
+  }
+  useLayoutEffect(() => {
+    if (seeking.current === !!text) return
+    seeking.current = !!text
+    if (still()) return
+    box.current?.animate(
+      { opacity: [0, 1] },
+      { duration: 200, delay: 90, easing: "ease-out", fill: "backwards" },
+    )
+  }, [text])
   const { side: width, slim: folded } = useSettings()
   // At this breakpoint the list occupies the entire window. Keep its desktop
   // preference untouched so widening the window brings the avatars back.
@@ -596,10 +697,14 @@ export function Sidebar({
             placeholder="Поиск"
             aria-label="Поиск по чатам"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => sift(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && text) find(text)
-              if (e.key === "Escape") setQuery("")
+              // The first press only ends the search, the open chat stays.
+              if (e.key === "Escape" && query) {
+                e.preventDefault()
+                sift("")
+              }
             }}
           />
           <Icon name="search" size={17} />
@@ -647,11 +752,14 @@ export function Sidebar({
           report={report}
         />
       )}
-      {inside && !folder && (
-        <button className="archive-head" onClick={() => turn(false)}>
-          <Icon name="back" />
-          <b>Архив чатов</b>
-        </button>
+      {(inside || parting) && !text && (
+        <div className="archive-way" data-parting-way={parting} ref={way}>
+          <ArchiveRow
+            chats={put}
+            inside={inside || parting === "goes"}
+            open={() => turn(!inside)}
+          />
+        </div>
       )}
       {text && (
         <button className="find-more" onClick={() => find(text)}>
@@ -659,10 +767,11 @@ export function Sidebar({
           Искать «{text}» в сообщениях
         </button>
       )}
-      <div
-        className={"dialog-list" + came}
+      <Page
+        name="dialog-list"
+        came={came}
         key={inside + "/" + (folder ? tab : 0)}
-        ref={box}
+        box={box}
       >
         <Virtuoso
           data={list}
@@ -680,9 +789,11 @@ export function Sidebar({
           // New rows come in groups of ten and before they are seen.
           increaseViewportBy={ROW * 4}
           overscan={{ main: ROW * 10, reverse: ROW * 2 }}
-          isScrolling={(moving) =>
-            void box.current?.toggleAttribute("data-moving", moving)
-          }
+          isScrolling={(moving) => {
+            box.current?.toggleAttribute("data-moving", moving)
+            // The row of the list goes with the list.
+            if (parting && moving && scrolled()) setParting(undefined)
+          }}
           endReached={() => {
             if (text || !data) return
             if (folder) return void (folder.more && moreOf(folder.id))
@@ -697,10 +808,11 @@ export function Sidebar({
               slim={slim}
               calls={calls}
               today={today}
+              labels={labels.get(d.id)}
             />
           )}
         />
-      </div>
+      </Page>
       {((!list.length && !(text && found.length)) || data?.failed) && (
         <small className="hint" data-empty={!list.length || undefined}>
           {data?.failed && !inside ? (

@@ -34,10 +34,11 @@ module.exports = {
         await p.waitForTimeout(200)
         const clip = await p.evaluate(() => {
           const [a, b] = [".person", ".head-side:last-child"].map((s) => document.querySelector(".chat-head > " + s).getBoundingClientRect())
-          return { x: Math.ceil(a.right) + 1, y: a.top + 2, width: Math.floor(b.left - a.right) - 2, height: a.height - 18 }
+          return { x: Math.ceil(a.right) + 1, y: a.top + 2, width: Math.floor(b.left - a.right) - 2, height: a.height - 3 }
         })
         assert.ok(clip.width >= 4, JSON.stringify(clip))
-        const show = (on) => p.evaluate(({ s, on }) => (document.querySelector(s).style.visibility = on ? "" : "hidden"), { s: scroller, on })
+        // The list keeps itself visible whatever is said around it.
+        const show = (on) => p.evaluate(({ s, on }) => document.querySelector(s).style.setProperty("opacity", on ? "" : "0", "important"), { s: scroller, on })
         await p.mouse.move(500, 500)
         for (let i = 0; i < 4; i++) {
           await p.mouse.wheel(0, -137)
@@ -51,11 +52,71 @@ module.exports = {
       }
     }
   },
-  async "head: the gap is found again when the buttons change"(p) {
+  async "head: through the plates the messages are always seen, and they stand still while a chat changes"(p) {
+    await p.setViewportSize({ width: 1080, height: 740 })
+    await p.evaluate((rows) => {
+      document.documentElement.removeAttribute("data-still")
+      document.documentElement.dataset.glass = ""
+      chats[1] = rows
+      chats[2] = rows.map((m) => ({ ...m, id: m.id + 500 }))
+      bump()
+    }, rows)
+    await p.locator('[data-mid^="20"]').first().waitFor()
+    await p.waitForTimeout(400)
+    // In rest: a bright message under the plate is seen in it from edge to edge.
+    await p.addStyleTag({ content: ".bubble { background: #ffe14d !important }" })
+    const clip = await p.evaluate(() => {
+      const r = document.querySelector(".chat-head > .head-side:last-child").getBoundingClientRect()
+      return { x: r.x + 6, y: r.y + 1, width: r.width - 12, height: 6 }
+    })
+    await p.mouse.move(500, 500)
+    let most = 0
+    for (let i = 0; i < 4; i++) {
+      await p.mouse.wheel(0, -60)
+      await p.waitForTimeout(250)
+      const seen = await p.screenshot({ clip })
+      await p.evaluate((s) => document.querySelector(s).style.setProperty("opacity", "0", "important"), scroller)
+      most = Math.max(most, await apart(p, seen, await p.screenshot({ clip })))
+      await p.evaluate((s) => document.querySelector(s).style.removeProperty("opacity"), scroller)
+    }
+    assert.ok(most > 10, "the upper edge of the plate shows " + most)
+    await p.waitForTimeout(700)
+    // The head goes before the messages do, and they went up by its height: first in the middle
+    // of the chat, then at its end, where a taller list is scrolled by itself.
+    for (const end of [false, true]) {
+      if (end) {
+        await p.evaluate(() => document.querySelectorAll(".dialog-row")[0].click())
+        await p.waitForTimeout(900)
+        await p.locator(scroller).evaluate((e) => (e.scrollTop = e.scrollHeight))
+        await p.waitForTimeout(500)
+        assert.ok(await p.locator(scroller).evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop < 2))
+      }
+      const seen = await p.evaluate(async () => {
+        const at = (h) => [...h.querySelectorAll(".bubble")].map((e) => Math.round(e.getBoundingClientRect().top)).filter((y) => y > 100).slice(0, 3).join()
+        const picture = (h) => getComputedStyle(h.querySelector(".scroll-area")).maskImage
+        const old = document.querySelector("#timeline"), was = [at(old), picture(old)], during = []
+        document.querySelectorAll(".dialog-row")[1].click()
+        for (let i = 0; i < 40; i++) {
+          await new Promise(requestAnimationFrame)
+          const past = document.querySelector(".past:not([data-go])")
+          if (past) during.push([at(past), picture(past)])
+        }
+        return { was, during }
+      })
+      assert.ok(seen.during.length, "the chat before is kept")
+      for (const now of seen.during) assert.deepEqual(now, seen.was, end ? "at the end" : "in the middle")
+    }
+  },
+  async "head: the plates are found again when the buttons change"(p) {
     const off = () => p.evaluate(() => {
-      const chat = document.querySelector(".conversation"), left = chat.getBoundingClientRect().left
-      const [a, b] = [".person", ".head-side:last-child"].map((s) => document.querySelector(".chat-head > " + s).getBoundingClientRect())
-      return [Math.abs(parseFloat(chat.style.getPropertyValue("--gap-x")) - (a.right - left)), Math.abs(parseFloat(chat.style.getPropertyValue("--gap-w")) - (b.left - a.right))]
+      const chat = document.querySelector(".conversation"), { left, top } = chat.getBoundingClientRect()
+      const svg = decodeURIComponent(chat.style.getPropertyValue("--plates"))
+      const all = [...svg.matchAll(/x='([\d.]+)' y='([\d.]+)' width='([\d.]+)' height='([\d.]+)'/g)].map((m) => m.slice(1).map(Number))
+      return [".chat-head > .person", ".chat-head > .head-side:last-child"].map((s) => {
+        const r = document.querySelector(s).getBoundingClientRect()
+        const own = [r.left - left, r.top - top, r.width, r.height]
+        return all.some((a) => a.every((v, i) => Math.abs(v - own[i]) <= 1)) ? 0 : 1
+      })
     })
     // Sizes are told together with a frame, and on a busy computer it may come late.
     const drawn = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
@@ -85,11 +146,12 @@ module.exports = {
       const time = row.querySelector("time").getBoundingClientRect(), words = row.querySelector(".last-words span span").getBoundingClientRect()
       return { text: e.textContent, width: Math.round(r.width), height: r.height, color: s.backgroundColor, font: s.fontSize + " " + s.fontWeight, right: Math.round(time.right - r.right), line: Math.round(r.top - words.top) }
     }))
+    // The colours belong to the theme, a muted one is grey.
     const like = { height: 19, font: "12px 600", right: 0, line: 0 }
     assert.deepEqual(seen, [
-      { text: "1", width: 19, color: "rgb(64, 130, 188)", ...like },
-      { text: "11", width: 24, color: "rgb(64, 130, 188)", ...like },
-      { text: "14567", width: 45, color: "rgb(62, 84, 106)", ...like },
+      { text: "1", width: 19, color: "rgb(58, 134, 214)", ...like },
+      { text: "11", width: 24, color: "rgb(58, 134, 214)", ...like },
+      { text: "14567", width: 45, color: "color(srgb 0.284549 0.284549 0.302745)", ...like },
       { text: "", width: 19, color: "rgba(0, 0, 0, 0)", ...like },
     ].map((x) => ({ text: x.text, width: x.width, height: x.height, color: x.color, font: x.font, right: x.right, line: x.line })))
     assert.ok(await p.evaluate(() => document.fonts.check('600 12px "Digits"', "0123456789+")))

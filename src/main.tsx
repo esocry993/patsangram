@@ -8,18 +8,22 @@ import "./gifts.css"
 import "./glass.css"
 import "./login.css"
 import "./count.css"
+import "./perks.css"
+import "./flow.css"
 import { App } from "./App"
 import { Frame } from "./Frame"
 import { Popups } from "./Popups"
-import { Viewer } from "./Viewer"
+import { Gallery } from "./Viewer"
 import { locale } from "./lang"
 import { native } from "./native"
 import { start } from "./settings"
 import { dressTray } from "./tray"
+import { smoothWheel } from "./wheel"
 
 document.documentElement.lang = locale
 start()
 native()
+smoothWheel()
 const view = location.hash.match(/^#view=([0-9a-f]{32})&account=\d+$/)
 // The window of the notifications, see alerts.rs.
 const popups = location.hash === "#popups"
@@ -32,7 +36,7 @@ else {
 }
 createRoot(document.getElementById("root")!).render(
   view ? (
-    <Viewer first={view[1]} />
+    <Gallery first={view[1]} />
   ) : popups ? (
     <Popups />
   ) : (

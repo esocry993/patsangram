@@ -14,6 +14,8 @@ import { Members } from "./Members"
 import { Menu, type Item } from "./Menu"
 import { Sheet, type Point } from "./Picker"
 import { PollMaker } from "./Polls"
+import { TodoMaker } from "./Todo"
+import { usePerks } from "./perks"
 import { ChannelStats } from "./Stats"
 
 type Mode =
@@ -27,6 +29,8 @@ type Mode =
   | "boost"
   | "poll"
   | "export"
+  | "todo"
+  | "guard"
   | Ask
 const FOREVER = 2147483647
 // Everything about the open chat, behind the dots at its head.
@@ -71,6 +75,7 @@ export function HeadMenu({
     }
   }, [chat.id])
   const may = rights ?? {}
+  const { premium } = usePerks()
   const props = { chat, report, close }
   switch (mode) {
     case "manage":
@@ -98,6 +103,10 @@ export function HeadMenu({
       return <Boost {...props} />
     case "poll":
       return <PollMaker chat={chat} close={close} />
+    case "todo":
+      return <TodoMaker chat={chat.id} close={close} />
+    case "guard":
+      return <Guard {...props} />
     case "export":
       return <Export chat={chat} close={close} />
     case "menu":
@@ -165,6 +174,13 @@ export function HeadMenu({
       ...step("boost"),
     },
     may.poll && { icon: "poll", label: "Создать опрос", ...step("poll") },
+    premium &&
+      !channel &&
+      chat.write && {
+        icon: "checkbox",
+        label: "Новый список дел",
+        ...step("todo"),
+      },
     user && { icon: "photo", label: "Обои чата", run: wall },
     !!may.discussion && {
       icon: "talk",
@@ -194,6 +210,14 @@ export function HeadMenu({
       label: "Автоудаление…",
       ...step("timer"),
     },
+    person &&
+      premium && {
+        icon: "lock",
+        label: chat.protected
+          ? "Разрешить копирование"
+          : "Запретить копирование",
+        ...step("guard"),
+      },
     may.stats && {
       icon: "stats",
       label: "Статистика",
@@ -286,5 +310,47 @@ function Timer({
             .catch((e) => report(explain(e))),
       }))}
     />
+  )
+}
+
+// With the subscription a private chat can be closed for copying, for both sides at once.
+function Guard({
+  chat,
+  report,
+  close,
+}: {
+  chat: Dialog
+  report: (text: string) => void
+  close: () => void
+}) {
+  const on = !chat.protected
+  return (
+    <Sheet
+      title={on ? "Запретить копирование?" : "Разрешить копирование?"}
+      busy={false}
+      close={close}
+      kind="light"
+    >
+      <p>
+        {on
+          ? "Сообщения этого чата нельзя будет пересылать, копировать и сохранять ни вам, ни собеседнику. Telegram напишет об этом в чат."
+          : "Сообщения снова можно будет пересылать, копировать и сохранять. Telegram напишет об этом в чат."}
+      </p>
+      <div className="buttons">
+        <button onClick={close}>Отмена</button>
+        <button
+          className="primary"
+          onClick={() => {
+            close()
+            set("toggleChatHasProtectedContent", {
+              chat_id: chat.id,
+              has_protected_content: on,
+            }).catch((e) => report(explain(e)))
+          }}
+        >
+          {on ? "Запретить" : "Разрешить"}
+        </button>
+      </div>
+    </Sheet>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Channel, invoke } from "@tauri-apps/api/core"
+import { Notice, useNotice } from "./Tally"
 import { NAME } from "./brand"
 import { Icon } from "./icons"
 import { lang } from "./lang"
@@ -39,12 +40,18 @@ const SHOWN = 5000
 
 // Below, for five seconds after the first start of a new version.
 export function Fresh() {
+  const notice = useNotice()
   const [points, setPoints] = useState<string[]>()
+  const [dismissed, dismiss] = useState(false)
   const [going, setGoing] = useState(false)
   const [all, setAll] = useState(false)
   const held = useRef(false)
   useEffect(() => {
-    if (isRenewed())
+    if (notice) {
+      dismiss(false)
+      setGoing(false)
+    }
+    if (isRenewed() || notice)
       void log()
         .then((list) =>
           setPoints(
@@ -55,9 +62,9 @@ export function Fresh() {
           ),
         )
         .catch(() => {})
-  }, [])
+  }, [notice])
   useEffect(() => {
-    if (!points) return
+    if (dismissed || (!points && !notice)) return
     // The time goes only while it can be read: from the first move of the mouse or a key.
     // The page is told that it is seen and has the focus even when the window was started
     // behind others or minimized.
@@ -76,17 +83,19 @@ export function Fresh() {
       clearInterval(timer)
       signs.forEach((s) => window.removeEventListener(s, come))
     }
-  }, [points])
+  }, [points, notice, dismissed])
   useEffect(() => {
     if (!going) return
     const timer = setTimeout(() => {
       renewed = false
+      dismiss(true)
       setPoints(undefined)
     }, 260)
     return () => clearTimeout(timer)
   }, [going])
   if (all) return <Changes close={() => setAll(false)} />
-  if (!points?.length) return null
+  if (dismissed || (!points?.length && !notice)) return null
+  const items = points ?? []
   return (
     <section
       className="fresh-news"
@@ -111,8 +120,9 @@ export function Fresh() {
           <Icon name="close" size={16} />
         </button>
       </header>
+      {notice && <Notice />}
       <ul>
-        {points.slice(0, 3).map((p) => (
+        {items.slice(0, notice ? 2 : 3).map((p) => (
           <li key={p}>{p}</li>
         ))}
       </ul>
@@ -121,16 +131,20 @@ export function Fresh() {
         onClick={() => {
           renewed = false
           setPoints(undefined)
+          dismiss(true)
           setAll(true)
         }}
       >
-        Показать всё{points.length > 3 && ` (${points.length})`}
+        Показать всё{items.length > (notice ? 2 : 3) && ` (${items.length})`}
       </button>
     </section>
   )
 }
 
 // What has changed: in this version, or in all that were before it, with their days.
+function UpdateNotice() {
+  return useNotice() ? <Notice /> : null
+}
 export function Changes({ all, close }: { all?: boolean; close: () => void }) {
   const [list, setList] = useState<ReturnType<typeof chapters>>([])
   useEffect(
@@ -150,6 +164,7 @@ export function Changes({ all, close }: { all?: boolean; close: () => void }) {
       busy={false}
     >
       <div className="news-list all">
+        {!all && <UpdateNotice />}
         {list.map((c) => (
           // A small update is told a step lower than the large one it belongs to.
           <section key={c.version} data-small={c.small || undefined}>

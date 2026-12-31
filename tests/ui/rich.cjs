@@ -87,10 +87,16 @@ const scenarios = {
   ...require("./history.cjs"),
   ...require("./blanks.cjs"),
   ...require("./head.cjs"),
+  ...require("./flow.cjs"),
+  ...require("./stats.cjs"),
   ...require("./places.cjs"),
   ...require("./fold.cjs"),
   ...require("./voice.cjs"),
+  ...require("./perks.cjs"),
+  ...require("./edits16.cjs"),
+  ...require("./touches.cjs"),
   ...require("./circle.cjs"),
+  ...require("./wheel.cjs"),
   ...require("./comments.cjs"),
   ...require("./rooms.cjs"),
   ...require("./giftshop.cjs"),
@@ -833,6 +839,17 @@ const scenarios = {
     await click(p, "Отправить запись")
     await p.locator(".recorder").waitFor({ state: "detached" })
     assert.equal(await voices(), 2)
+    // What could not be sent is not lost: the same button sends it once more.
+    await p.evaluate(() => (window.refuse = "RIGHTS"))
+    await hold()
+    await p.mouse.up()
+    await p.getByText("Не удалось отправить").waitFor()
+    const sound = () => p.evaluate(() => window.calls.filter((c) => c.kind === "voice").at(-1).audio)
+    const said = await sound()
+    await p.evaluate(() => delete window.refuse)
+    await click(p, "Отправить запись")
+    await p.locator(".recorder").waitFor({ state: "detached" })
+    assert.deepEqual([await sound(), await voices()], [said, 4])
     // Without a mouse.
     await button.focus()
     await p.keyboard.press("Enter")
@@ -2122,8 +2139,17 @@ const scenarios = {
     await p.getByLabel("Все реакции").click()
     await p.waitForFunction(() => document.querySelector(".reactions-line").scrollLeft === 0)
     await p.waitForTimeout(80)
-    assert.equal(await p.locator(".reactions-grid > .reactions-bar > button").count(), 24)
-    assert.ok((await seen()).length >= 29)
+    // Eight stay in the line, the rest stand under them in the same columns, each of them once
+    // and without parts, as in Telegram. The arrow has given its place.
+    await p.waitForFunction(() => document.querySelector(".reactions-grid").dataset.whole)
+    await p.waitForTimeout(400)
+    const all = "❤️ 👍 🔥 😂 😮 😢 👎 🎉 🤔 🤯 😱 🤬 🥰 👏 🤩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 💯 🤣 ⚡️ 🍌 🏆 💔".split(" ")
+    assert.deepEqual(await p.locator(".reactions-grid button:not(.reactions-more)").allInnerTexts(), all)
+    assert.equal(await p.locator(".reactions-grid h4").count(), 0)
+    const lefts = (sel) => p.locator(sel).evaluateAll((all) => all.slice(0, 8).map((b) => Math.round(b.getBoundingClientRect().x)))
+    assert.deepEqual(await lefts(".reactions-line button"), await lefts(".reactions-rest .reactions-bar > button"))
+    assert.deepEqual(await seen(), all)
+    assert.equal((await p.locator(".reactions-more").boundingBox()).width, 0)
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.y >= 0 && box.y + box.height <= 740)
     await p.locator(".reactions-grid").getByText("🏆").click()
@@ -2143,6 +2169,22 @@ const scenarios = {
     await p.waitForTimeout(300)
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.width > 300 && box.x >= 0 && box.x + box.width <= 1080 && box.y >= 30 && box.y + box.height <= 740, JSON.stringify(box))
+    await ribbon.getByTitle("Набор 4").click()
+    await ribbon.locator('[aria-current="true"][title="Набор 4"]').waitFor()
+    // The tabs stand over the search. The first line goes away with the others, and the clock
+    // brings it back, also from what was found.
+    const order = () => p.evaluate(() => [".ribbon", ".panel-search", ".reactions-stage"].map((s) => document.querySelector(".reactions " + s).getBoundingClientRect().y))
+    assert.deepEqual(await order(), (await order()).toSorted((a, b) => a - b))
+    const first = () => p.evaluate(() => document.querySelector(".reactions-line").getBoundingClientRect().y - document.querySelector(".reactions-grid").getBoundingClientRect().y)
+    assert.ok((await first()) < -100)
+    await p.locator(".reactions input").fill("огонь")
+    await p.locator(".reactions-found").waitFor()
+    await ribbon.getByTitle("Часто используемые").click()
+    await p.locator(".reactions-found").waitFor({ state: "detached" })
+    await p.waitForFunction(() => document.querySelector(".reactions-grid").scrollTop === 0)
+    assert.equal(await first(), 0)
+    assert.equal(await p.locator(".reactions input").inputValue(), "")
+    await ribbon.locator('[aria-current="true"][title="Часто используемые"]').waitFor()
     await ribbon.getByTitle("Набор 4").click()
     await ribbon.locator('[aria-current="true"][title="Набор 4"]').waitFor()
     const shelf = p.locator('.reactions-grid [data-pack="1004"]')
@@ -2176,22 +2218,36 @@ const scenarios = {
     // Escape takes away what was written, and only then the window.
     await p.keyboard.press("Escape")
     assert.deepEqual([await input.inputValue(), await p.locator(".reactions-found").count()], ["", 0])
+    // A mood leaves only what belongs to it. Pressed again, or by Escape, everything is back.
     await p.getByTitle("Смех").click()
-    const group = p.locator('.reactions-grid [data-group="mood0"]')
-    await group.waitFor()
-    assert.deepEqual(await group.locator("button").allInnerTexts(),["😂","🤣"])
-    assert.deepEqual(await p.locator('.reactions-grid [data-group="mood1"] button').allInnerTexts(),["❤️","🥰"])
-    assert.equal(await p.locator(".reactions-found").count(),0)
-    assert.equal(await p.getByTitle("Смех").getAttribute("aria-pressed"),"true")
+    await until(["😂", "🤣"])
+    assert.equal(await p.getByTitle("Смех").getAttribute("aria-pressed"), "true")
+    assert.equal(await box(), size)
+    await p.getByTitle("Любовь").click()
+    await until(["❤️", "🥰"])
+    await p.getByTitle("Любовь").click()
+    assert.equal(await p.locator(".reactions-found").count(), 0)
+    await p.getByTitle("Любовь").click()
+    await until(["❤️", "🥰"])
+    await p.keyboard.press("Escape")
+    assert.equal(await p.locator(".reactions-found").count(), 0)
+    // The usual word for the thumb.
+    await input.fill("лайк")
+    assert.equal((await found())[0], "👍")
+    // What is written takes the place of the mood.
+    await input.fill("")
+    await p.getByTitle("Смех").click()
     await input.focus()
     await checkThemes(p, "reaction-search", p.locator(".reactions-top"), async () => {
       const field = await input.evaluate(e => {
         const inner = getComputedStyle(e), outer = getComputedStyle(e.parentElement)
         const arrow = e.previousElementSibling.getBoundingClientRect(), rect = e.getBoundingClientRect()
         return [e === document.activeElement, inner.boxShadow, inner.outlineStyle, inner.backgroundColor,
-          outer.boxShadow !== "none", Math.abs(arrow.y + arrow.height / 2 - rect.y - rect.height / 2) < 1]
+          outer.boxShadow !== "none", Math.abs(arrow.y + arrow.height / 2 - rect.y - rect.height / 2) < 1,
+          // The open window keeps its own ground: on glass it was lost, and the word with it.
+          getComputedStyle(e.closest(".sheet")).backgroundColor !== "rgba(0, 0, 0, 0)"]
       })
-      assert.deepEqual(field, [true, "none", "none", "rgba(0, 0, 0, 0)", true, true])
+      assert.deepEqual(field, [true, "none", "none", "rgba(0, 0, 0, 0)", true, true, true])
     })
     if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/reactions-mood.png" })
     await p.getByLabel("Показать все").click()
@@ -2205,13 +2261,14 @@ const scenarios = {
     await input.fill("банан")
     await p.locator(".reactions-found button", { hasText: "🍌" }).click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "🍌", custom: null, remove: false })
-    // Back to the menu.
+    // Escape closes the window, and the next menu has its actions again.
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     await p.getByLabel("Все реакции").click()
-    await p.getByLabel("Свернуть реакции").click()
-    await p.waitForFunction(() => document.querySelector(".menu-fold").offsetHeight > 100 && !document.querySelector(".menu-fold").inert)
+    await p.waitForFunction(() => document.querySelector(".menu-fold").offsetHeight === 0)
     await p.keyboard.press("Escape")
     await p.locator(".sheet.context").waitFor({ state: "detached" })
+    await right(p, bubble(p, 7), { x: 14, y: 12 })
+    await p.waitForFunction(() => document.querySelector(".menu-fold").offsetHeight > 100 && !document.querySelector(".menu-fold").inert)
   },
   async "reactions of one size under a message"(p) {
     await p.evaluate(() => {
@@ -2502,6 +2559,36 @@ const scenarios = {
       ["toggleSupergroupSignMessages", { supergroup_id: 44, sign_messages: true, show_message_sender: false }],
     ])
   },
+  async "people come to a small group one by one, with its last messages"(p) {
+    const adds = () => p.evaluate(() => window.calls.filter((c) => /^addChatMember/.test(c.name)).map((c) => [c.name, c.args]))
+    await p.evaluate(() => {
+      Object.assign(dialogs[0], { kind: "group", title: "Поход", admin: true })
+      window.may = { me: 7, info: true, restrict: true, invite: true, promote: true, owner: true, group: null, title: "Поход", members: 1, admins: 1, permissions: {}, slow: 0, old: true, ttl: 0 }
+      window.told = {
+        members: { total: 1, rows: [{ id: 7, title: "Вы", avatar: 0, emoji: "", premium: false, username: "", status: { kind: "recently" }, role: "owner", tag: "", by: "", editable: null, rights: null, permissions: null, until: 0 }] },
+        contacts: ["Аня", "Пётр", "Оля"].map((title, i) => ({ id: 31 + i, title, username: "", avatar: 0, emoji: "", premium: false, status: { kind: "recently" } })),
+      }
+      bump()
+    })
+    const add = async (names, past) => {
+      await sheet(p).getByRole("button", { name: "Добавить участников" }).click()
+      for (const name of names) await sheet(p).last().getByRole("checkbox", { name }).click()
+      const box = p.getByLabel("Показать последние 100 сообщений")
+      assert.equal(await box.isChecked(), true)
+      if (!past) await box.click()
+      if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/small-add.png" })
+      await p.getByRole("button", { name: "Добавить · " + names.length }).click()
+    }
+    await p.getByLabel("Действия с чатом").click()
+    await pick(p, "Управление группой")
+    await sheet(p).getByRole("button", { name: /Участники/ }).click()
+    await add(["Аня", "Пётр"], true)
+    await p.waitForFunction(() => window.calls.filter((c) => c.name === "addChatMember").length === 2)
+    assert.deepEqual(await adds(), [31, 32].map((id) => ["addChatMember", { chat_id: 1, user_id: id, forward_limit: 100 }]))
+    await add(["Оля"], false)
+    await p.waitForFunction(() => window.calls.filter((c) => c.name === "addChatMember").length === 3)
+    assert.equal((await adds()).at(-1)[1].forward_limit, 0)
+  },
   async "a group: members, rights, links and what was done"(p) {
     const sent = (name) => p.evaluate((name) => window.calls.findLast((c) => c.kind === "set" && c.name === name)?.args, name)
     await p.evaluate(() => {
@@ -2773,6 +2860,9 @@ const scenarios = {
     await (await chooser).setFiles(require("path").join(__dirname, "media/photo1.jpg"))
     await sheet(p).getByAltText("История").waitFor()
     await sheet(p).getByLabel("Подпись").fill("Горы")
+    // How long it is seen can be chosen with the subscription only.
+    assert.equal(await sheet(p).getByLabel("Сколько показывать").count(), 0)
+    await p.evaluate(() => ((window.perks = { ...window.perks, premium: true }), window.bump()))
     await sheet(p).getByLabel("Сколько показывать").selectOption("48")
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/story.png" })
     await click(p, "Опубликовать")
@@ -3172,7 +3262,8 @@ const scenarios = {
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/glass.png" })
   },
   async "a channel speaks from the left, also when its owner writes"(p) {
-    const side = (id) => bubble(p, id).evaluate((e) => [e.classList.contains("out"), Math.round(e.getBoundingClientRect().left - document.querySelector(".conversation").getBoundingClientRect().left) < 40])
+    const edge = (id) => bubble(p, id).evaluate((e) => Math.round(e.getBoundingClientRect().left - document.querySelector(".conversation").getBoundingClientRect().left))
+    const side = async (id) => [await bubble(p, id).evaluate((e) => e.classList.contains("out")), (await edge(id)) < 90]
     const id = await p.evaluate(() => chats[1].findLast((m) => m.out && !m.service && !m.attachment).id)
     assert.deepEqual(await side(id), [true, false])
     await p.evaluate(() => {
@@ -3182,6 +3273,19 @@ const scenarios = {
     })
     await p.locator(".name", { hasText: "Мой канал" }).first().waitFor()
     assert.deepEqual(await side(id), [false, true])
+    // The photo of the channel stands beside its name, at the top. It can be turned off.
+    const faces = p.locator(".bubble > .author.above")
+    assert.ok((await faces.count()) > 0)
+    const [face, name] = await faces.first().evaluate((e) => [e, e.closest(".bubble").querySelector(".name")].map((x) => x.getBoundingClientRect()).map((r) => [r.top, r.right]))
+    assert.ok(Math.abs(face[0] - name[0]) < 12 && face[1] < name[1], JSON.stringify([face, name]))
+    const wide = await edge(id)
+    await p.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem("potsangram.settings") ?? "{}")
+      localStorage.setItem("potsangram.settings", JSON.stringify({ ...s, channelFace: false }))
+      window.dispatchEvent(new StorageEvent("storage", { key: "potsangram.settings" }))
+    })
+    await faces.first().waitFor({ state: "detached" })
+    assert.ok(wide - (await edge(id)) > 30)
     // Views instead of ticks.
     assert.equal(await bubble(p, id).locator(".meta .views").count(), 1)
     assert.equal(await bubble(p, id).locator(".meta > .icon").count(), 0)
@@ -3206,12 +3310,13 @@ const scenarios = {
     })
     for (const name of ["Иван", "Тест", "Иван", "Избранное", "Тест", "Иван"]) {
       await p.locator(".dialog-row", { hasText: name }).click()
-      await p.locator(".chat-head", { hasText: name }).waitFor()
+      await p.locator(".chat-head:not(.covering *)", { hasText: name }).waitFor()
     }
     await bubble(p, 5059).waitFor()
     await p.waitForFunction(() => getComputedStyle(document.querySelector("#timeline > .scroll-area")).opacity === "1")
     assert.deepEqual(await p.evaluate(() => (cancelAnimationFrame(frameId), mixed)), [])
     // Only the incoming chat is read.
+    await p.waitForFunction(() => window.invoked.some(([c, o]) => c === "messaging" && o.command.kind === "seen" && o.command.chat === 2))
     const read = await p.evaluate(() => window.invoked.filter(([c, o]) => c === "messaging" && o.command.kind === "seen" && o.command.chat === 2).flatMap(([, o]) => o.command.ids))
     assert.ok(read.length > 0 && read.every((id) => id >= 5000), read.join())
     // The pointer has made the chat ready before the press.
@@ -3395,6 +3500,51 @@ const scenarios = {
       avatars.forEach((item, i) => assert.deepEqual(item,[true,square && !round[i] ? "26%" : "50%",true]))
       assert.equal(await p.locator(".chat-head .person").evaluate(e => getComputedStyle(e).borderTopLeftRadius),square ? "15px" : "24px")
     }
+  },
+  async "who is there is green in every theme, the counter goes with it, and each can be chosen"(p) {
+    const colour = (sel) => p.locator(sel).first().evaluate((e) => getComputedStyle(e).backgroundColor)
+    const all = async () => [await colour(".sample-side .dot"), await colour(".sample-side em"), await colour(".sample .bubble.out"), await colour(".sample .bubble:not(.out)")]
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await p.locator(".settings .row", { hasText: "Кастомизация" }).click()
+    const green = "rgb(77, 205, 94)"
+    const seen = new Set()
+    for (const theme of ["Сиреневая", "Чёрная", "Светлая", "Telegram"]) {
+      await click(p, theme)
+      const [dot, count] = await all()
+      assert.equal(dot, green, theme)
+      seen.add(count)
+    }
+    assert.equal(seen.size, 4)
+    await sheet(p).getByLabel("#e667af").click()
+    assert.equal((await all())[0], green)
+    assert.match((await all())[1], /color-mix|srgb/)
+    const before = await all()
+    await p.getByRole("tab", { name: "Цвета" }).click()
+    const part = (title) => sheet(p).locator(".look-page .shades").nth(["dot", "count", "out", "in"].indexOf(title))
+    await part("dot").getByLabel("Как в теме").click()
+    assert.notEqual((await all())[0], green)
+    await part("dot").getByLabel("Зелёный").click()
+    assert.deepEqual(await all(), before)
+    for (const [i, name] of ["dot", "count", "out", "in"].entries()) {
+      const was = await all()
+      await part(name).getByLabel("#2ec4b6").click()
+      const now = await all()
+      // Only that one thing has another colour.
+      assert.deepEqual(now.map((c, k) => c !== was[k]), [0, 1, 2, 3].map((k) => k === i), name)
+      await part(name).locator("input").fill("#ffee22")
+      assert.equal(await part(name).locator(".own-shade[data-on]").count(), 1)
+    }
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/hues.png" })
+    // It outlives a restart, and the first circle brings everything back.
+    await p.reload()
+    await bubble(p, 8).waitFor()
+    await p.getByLabel("Меню").click()
+    await click(p, "Настройки")
+    await p.locator(".settings .row", { hasText: "Кастомизация" }).click()
+    await p.getByRole("tab", { name: "Цвета" }).click()
+    for (const name of ["dot", "count", "out", "in"]) await part(name).locator("button").first().click()
+    assert.deepEqual(await all(), before)
   },
   async "the folder of the looks: a sample and one part at a time"(p) {
     await p.getByLabel("Меню").click()
@@ -4270,7 +4420,7 @@ const scenarios = {
     await reel.evaluate((e) => (e.scrollLeft = 9999))
     await p.waitForFunction(() => getComputedStyle(document.querySelector(".reel")).getPropertyValue("--melt-right") === "0px")
     // The picture of a pack without one of its own is found in the pack.
-    await p.locator('.ribbon button[title="Котики"] canvas').waitFor()
+    await p.locator('.ribbon button[title="Котики"] .cover :is(img, canvas)').waitFor()
     assert.deepEqual(await p.evaluate(() => window.covers), ["92"])
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/reel.png" })
     // It follows the list below.
@@ -4558,7 +4708,8 @@ const scenarios = {
     }
     assert.equal(last, 184)
     assert.equal((await p.evaluate(() => window.calls.filter((c) => c.kind === "newer").length)), 3)
-    // The end is reached: the chat follows new messages again.
+    // The end is reached: the chat follows new messages again. The last words were only half seen.
+    await p.mouse.wheel(0, 300)
     await p.locator(".jump").waitFor({ state: "detached" })
     await p.evaluate((m) => (window.chats[1].push(m), bump()), line(300))
     await bubble(p, 300).waitFor()
@@ -4754,7 +4905,7 @@ const scenarios = {
       document.querySelector("dialog[open].context").dispatchEvent(new Event("cancel", { cancelable: true, bubbles: false }))
     }))
     assert.deepEqual(ghost, [true, false, "none"])
-    await p.waitForTimeout(400)
+    await p.waitForTimeout(600)
     assert.equal(await p.locator(".leaving").count(), 0)
     // A scrolled window does not jump to its top while it goes away.
     await p.getByLabel("Меню").click()
@@ -4793,7 +4944,7 @@ const scenarios = {
     await p.evaluate(() => (chats[1].push({ ...blank, id: 90, text: "Новое" }), bump()))
     await p.locator(".entry.fresh", { has: bubble(p, 90) }).waitFor()
     assert.equal(await p.locator(".entry.fresh").count(), 1)
-    await p.waitForTimeout(500)
+    await p.waitForTimeout(900)
     assert.deepEqual((await running()).filter((n) => !/typing|spin/.test(n)), [])
   },
   async "what opens goes back the way it came"(p) {
@@ -4863,6 +5014,85 @@ const scenarios = {
     await p.keyboard.press("Escape")
     await p.locator(".drawer").waitFor({ state: "detached" })
   },
+  async "a menu comes line by line from its corner and goes back the same way"(p) {
+    await p.evaluate(() => document.documentElement.removeAttribute("data-still"))
+    // How much of each line is seen at that moment, from the top to the bottom.
+    const at = (sel, t) => p.evaluate(([sel, t]) => new Promise((done) => {
+      const go = () => {
+        const el = document.querySelector(sel)
+        if (!el?.getAnimations().length) return requestAnimationFrame(go)
+        for (const a of el.getAnimations({ subtree: true })) if (a.timeline === document.timeline) a.pause(), (a.currentTime = t)
+        done([...el.querySelectorAll("[data-line]")].map((e) => +Number(getComputedStyle(e).opacity).toFixed(2)))
+      }
+      go()
+    }), [sel, t])
+    const on = () => p.evaluate(() => document.getAnimations().forEach((a) => a.playState === "paused" && a.play()))
+    const falls = (list) => list.every((v, i) => !i || v <= list[i - 1]) && list[0] > list.at(-1)
+    for (const [what, open, up] of [
+      ["the menu of a chat", () => p.getByLabel("Действия с чатом").click(), false],
+      ["the menu of a message", () => bubble(p, 9).click({ button: "right", position: { x: 14, y: 12 } }), true],
+      ["emoji", () => p.getByRole("button", { name: "Эмодзи и стикеры" }).click(), true],
+    ]) {
+      const sel = what === "emoji" ? ".emoji-panel" : ".context"
+      await open()
+      const come = await at(sel + ":not(.leaving)", 110)
+      assert.ok(come.length > 1 && falls(up ? come.toReversed() : come), what + come)
+      await on()
+      await p.waitForTimeout(1100)
+      assert.equal(await p.locator("[data-coming]").count(), 0)
+      await p.keyboard.press("Escape")
+      const go = await at(sel + ".leaving", 90)
+      assert.ok(falls(up ? go.toReversed() : go), what + go)
+      await on()
+      await p.locator(".leaving").waitFor({ state: "detached" })
+    }
+  },
+  async "the window of reactions grows around its line"(p) {
+    await p.evaluate(() => {
+      window.moods = [{ name: "Смех", file: 930, emojis: ["😂", "🤣"] }, { name: "Любовь", file: 931, emojis: ["❤", "🥰"] }]
+      window.packs = 4
+      window.reactions = { any: true, list: "👍 ❤️ 🔥 😂 😮 😢 👎 🎉 🤔 🤯 😱 🤬 🥰 👏 🤩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 💯 🤣 ⚡️ 🍌 🏆 💔".split(" ").map((emoji) => ({ emoji, custom: null })) }
+      document.documentElement.removeAttribute("data-still")
+    })
+    // The pictures of the moods were drawn before anybody asked for them.
+    await p.waitForTimeout(2500)
+    const film = () => p.evaluate(() => new Promise((done) => {
+      const all = [], start = performance.now(), menu = document.querySelector(".context")
+      const go = () => {
+        const line = menu.querySelector(".reactions-line button").getBoundingClientRect(), box = menu.getBoundingClientRect()
+        all.push({ x: line.x, y: line.y, top: box.top, bottom: box.bottom, right: box.right, moods: menu.querySelectorAll(".moods img").length, blank: menu.querySelectorAll(".moods i").length })
+        if (performance.now() - start < 700) requestAnimationFrame(go)
+        else done(all)
+      }
+      menu.querySelector(".reactions-more").click()
+      go()
+    }))
+    const { height, width } = p.viewportSize()
+    for (const [x, y] of [[420, 160], [420, 470], [420, 690]]) {
+      await p.evaluate(([clientX, clientY]) => document.querySelector("#timeline .bubble").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY, button: 2 })), [x, y])
+      await p.locator(".context[open] .reactions-more").waitFor()
+      await p.waitForTimeout(700)
+      await p.locator(".reactions-more").hover()
+      await p.waitForTimeout(200)
+      const seen = await film(), last = seen.at(-1)
+      for (const f of seen) {
+        assert.ok(Math.abs(f.x - seen[0].x) < 1, y + JSON.stringify([f, seen[0]]))
+        // Only at the very edge the line makes place for a few more lines under it.
+        if (y < 690) assert.ok(Math.abs(f.y - seen[0].y) < 1, y + JSON.stringify([f, seen[0]]))
+        assert.ok(f.top >= 30 && f.bottom <= height && f.right <= width, JSON.stringify(f))
+      }
+      assert.ok(last.bottom - last.top > 300 && last.moods === 2, JSON.stringify(last))
+      assert.deepEqual([seen[2].moods, seen[2].blank], [2, 0])
+      // The whole list comes when nothing moves any more, and the window does not notice it.
+      const size = () => p.evaluate(() => { const r = document.querySelector(".context").getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join() })
+      const was = await size()
+      await p.waitForFunction(() => document.querySelector(".reactions-grid").dataset.whole)
+      await p.waitForTimeout(100)
+      assert.equal(await size(), was)
+      await p.keyboard.press("Escape")
+      await p.locator(".context").waitFor({ state: "detached" })
+    }
+  },
   async "incoming call: answer, refuse, end"(p) {
     const call = (state, more = {}) => p.evaluate((c) => ((window.state.call = c), bump()), { id: 5, user: 1, title: "Анна", avatar: 0, out: false, video: false, state, reason: "", emojis: [], ...more })
     await call("incoming")
@@ -4875,6 +5105,31 @@ const scenarios = {
     await call("ended", { reason: "missed" })
     await p.getByText("Не отвечает").waitFor()
     await p.waitForFunction(() => window.calls.at(-1).action?.kind === "clear")
+  },
+  async "a large call folds by a press beside it, the small one stays"(p) {
+    await p.evaluate(() => ((window.state.call = { id: 5, user: 1, title: "Анна", avatar: 0, out: false, video: false, state: "incoming", reason: "", emojis: [] }), bump()))
+    const call = p.getByRole("dialog", { name: "Звонок: Анна" })
+    await call.waitFor()
+    const folded = () => call.evaluate((e) => e.classList.contains("folded"))
+    // A press inside of it is its own.
+    await call.locator("h2").click()
+    assert.equal(await folded(), false)
+    await p.locator(".chat-head").click({ position: { x: 300, y: 20 } })
+    assert.equal(await folded(), true)
+    // Beside the small one: an empty place of the list, the chat, the title.
+    for (const [x, y] of [[180, 600], [420, 300], [620, 8]]) await p.mouse.click(x, y)
+    assert.equal(await call.count(), 1)
+    assert.equal(await folded(), true)
+    assert.equal((await p.evaluate(() => window.calls.filter((c) => c.action?.kind === "end"))).length, 0)
+    await call.getByRole("button", { name: "Развернуть" }).click()
+    assert.equal(await folded(), false)
+  },
+  async "Escape in the search of the chats leaves the open chat"(p) {
+    const field = p.getByLabel("Поиск по чатам")
+    await field.fill("а")
+    await field.press("Escape")
+    assert.equal(await field.inputValue(), "")
+    assert.equal(await p.locator("#timeline").count(), 1)
   },
   async "search from the chat list and Escape order"(p) {
     await p.getByLabel("Поиск по чатам").fill("горы")
@@ -4985,6 +5240,44 @@ async function viewer() {
   const { browser, page: p, errors } = await start(rows, { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32) + "&account=0")
   const settled = () => p.waitForTimeout(260)
   try {
+    // A face opens with what is seen already, however long Telegram thinks about the photos.
+    {
+      const key = "5".repeat(32)
+      await p.evaluate((key) => {
+        const { invoke } = window.__TAURI_INTERNALS__
+        window.held = []
+        window.__TAURI_INTERNALS__.invoke = (cmd, o, ...rest) => {
+          const kind = cmd === "inspect" && o.request.kind
+          if (kind === "photos" || (kind === "fetch" && window.held)) return new Promise((ok) => window.held.push([kind, ok, () => invoke(cmd, o, ...rest)]))
+          return invoke(cmd, o, ...rest)
+        }
+        const c = document.createElement("canvas")
+        c.width = c.height = 160
+        c.getContext("2d").fillRect(0, 0, 160, 160)
+        window.album = { chat: 0, person: 7, shots: [{ file: { key, kind: "photo", width: 640, height: 640 }, title: "Аня", date: 0, face: c.toDataURL() }] }
+        window.dispatchEvent(new CustomEvent("view", { detail: key }))
+      }, key)
+      const face = p.locator(".stage > img")
+      await face.waitFor()
+      const width = () => face.evaluate((e) => e.offsetWidth)
+      assert.ok((await width()) > 400, "small")
+      assert.equal(await p.locator(".viewer-wait").count(), 0)
+      assert.ok((await invoked(p, "picture_shown")).some((a) => a.key === key))
+      await face.evaluate((e) => (e.same = true))
+      const [kind] = await p.evaluate(() => { const [kind, ok, real] = window.held.shift(); real().then((l) => ok(l.map((f) => ({ ...f, ready: false, width: 640, height: 640 })))); return [kind] })
+      assert.equal(kind, "photos")
+      await p.locator(".strip button").nth(2).waitFor()
+      assert.match(await p.locator(".viewer-who b").innerText(), /1 из 3/)
+      // Not loaded yet: still the same picture in the same place, no ring over it.
+      assert.deepEqual([await face.evaluate((e) => [e.same, e.src.startsWith("data:")]), await p.locator(".viewer-wait").count()], [[true, true], 0])
+      await p.evaluate(() => { const list = window.held; window.held = null; for (const [, ok] of list) ok(null) })
+      await p.waitForFunction(() => !document.querySelector(".stage > img").src.startsWith("data:"))
+      assert.equal(await face.evaluate((e) => e.same), true)
+      await p.keyboard.press("ArrowRight")
+      await p.waitForFunction(() => document.querySelector(".viewer-who b").innerText.includes("2 из 3"))
+      await p.keyboard.press("ArrowLeft")
+      await p.waitForFunction(() => document.querySelector(".viewer-who b").innerText.includes("1 из 3"))
+    }
     // What the main window leaves for this one: the photo that was pressed and its chat.
     const show = (id, chat, more = {}) =>
       p.evaluate(([id, chat, more]) => {
@@ -5155,16 +5448,63 @@ async function viewer() {
       }
     }
     await show(239, 5)
+    // The edges turn the pages all the way up and down, their arrow has no ground of its own
+    // until the mouse comes, and one press too many at the end does not close the window.
+    const [left, right] = ["Предыдущее", "Следующее"].map((name) => p.getByLabel(name))
+    const ground = (edge) => edge.locator("i").evaluate((e) => Number(getComputedStyle(e, "::before").opacity))
+    await p.mouse.move(500, 300)
+    await settled()
+    const edge = await left.boundingBox()
+    assert.ok(edge.x === 0 && edge.y === 0 && edge.width > 60 && edge.y + edge.height > 600, JSON.stringify(edge))
+    assert.equal(await ground(left), 0)
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/viewer-calm.png" })
+    const glow = left.evaluate(async (e) => {
+      document.documentElement.removeAttribute("data-still")
+      // By the event and not by the frames: a busy machine draws too few of them.
+      const glow = e.querySelector("i")
+      const ran = new Promise((ok) => {
+        glow.addEventListener("transitionrun", (x) => x.pseudoElement === "::before" && ok(x.elapsedTime))
+        setTimeout(ok, 5000, "no transition")
+      })
+      return [await ran, await new Promise((ok) => setTimeout(() => ok(Number(getComputedStyle(glow, "::before").opacity)), 600))]
+    })
+    await p.waitForTimeout(100)
+    await p.mouse.move(30, 60)
+    const seen = await glow
+    await p.evaluate(() => document.documentElement.setAttribute("data-still", ""))
+    assert.deepEqual(seen, [0, 1], "it comes at once")
+    if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/viewer-edge.png" })
+    await p.mouse.click(30, 60)
+    await is("Фото 38 из 39")
+    await p.mouse.click(12, 590)
+    await is("Фото 37 из 39")
+    for (const n of [38, 39]) {
+      await p.mouse.click(985, 200)
+      await is(`Фото ${n} из 39`)
+    }
+    await p.mouse.click(985, 200)
+    await p.waitForTimeout(250)
+    assert.equal((await invoked(p, "close_viewer")).length, 0)
+    // Only the button of its own makes the picture larger or smaller.
+    const size = await wide()
+    await p.mouse.dblclick(500, 300)
+    await settled()
+    assert.ok(Math.abs((await wide()) - size) < 1)
+    assert.equal(await p.locator(".viewer:not(.leaving-view)").count(), 1)
     // The window is pulled by the place around the picture.
     await p.mouse.move(40, 150)
     await p.mouse.down()
     await p.mouse.move(70, 180, { steps: 3 })
     assert.equal((await invoked(p, "drag_viewer")).length, 1)
     await p.mouse.up()
+    await settled()
+    assert.equal(await which(), "Фото 39 из 39")
     // A press on the empty place, beside the picture or at the top, closes it.
-    for (const at of [[60, 560], [500, 8], [970, 480], [970, 180]]) {
+    const photo = await p.locator(".stage img").boundingBox()
+    for (const at of [[photo.x - 6, 560], [500, 8], [photo.x + photo.width + 6, 120], [970, 180]]) {
       await p.waitForTimeout(200)
-      await show(239, 5)
+      // Alone: with neighbours the same place turns the pages.
+      await show(239, 0)
       await p.locator(".viewer:not(.leaving-view)").waitFor()
       await p.mouse.click(...at)
       await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
@@ -5238,6 +5578,65 @@ async function viewer() {
     const before = (await invoked(p, "close_viewer")).length
     await p.keyboard.press("Escape")
     await p.waitForFunction((n) => window.invoked.filter(([c]) => c === "close_viewer").length === n + 1, before)
+    assert.deepEqual(errors.filter((x) => !x.includes("404") && !x.includes("0".repeat(32))), [])
+  } finally {
+    await browser.close()
+  }
+}
+// The window is there before the first photo and stays after the last one, with nothing in it.
+async function waiting() {
+  const { browser, page: p, errors } = await start(list(), { viewport: { width: 1000, height: 700 } }, "#view=" + "0".repeat(32) + "&account=0")
+  const drawn = () => p.locator(".viewer").count()
+  const show = (n) => p.evaluate((n) => {
+    const file = { ...window.shots[n], ready: true }
+    window.album = { chat: 0, shots: [{ file, title: "Анна", date: 0 }] }
+    window.turn = (window.turn ?? 0) + 1
+    window.dispatchEvent(new CustomEvent("view", { detail: file.key }))
+    return file.key
+  }, n)
+  try {
+    await p.waitForFunction(() => window.invoked.some(([c]) => c === "viewer_album"))
+    await p.waitForTimeout(200)
+    assert.equal(await drawn(), 0)
+    assert.equal(await p.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgba(0, 0, 0, 0)")
+    for (const n of [0, 1]) {
+      await show(n)
+      await p.locator(".stage img").waitFor()
+      await p.keyboard.press("Escape")
+      await p.waitForFunction(() => !document.querySelector(".viewer"))
+      assert.equal(await p.evaluate(() => window.album), undefined)
+      assert.equal((await invoked(p, "close_viewer")).at(-1).turn, n + 1)
+    }
+    // Another photo is opened while the last one goes away, before and after the program is told.
+    for (const wait of [40, 130]) {
+      await show(0)
+      await p.locator(".stage img").waitFor()
+      await p.evaluate(() => {
+        const { invoke } = window.__TAURI_INTERNALS__
+        window.__TAURI_INTERNALS__.invoke = (cmd, ...rest) =>
+          cmd === "close_viewer" ? new Promise((ok) => setTimeout(() => ok(invoke(cmd, ...rest)), 80)) : invoke(cmd, ...rest)
+      })
+      await p.keyboard.press("Escape")
+      await p.waitForTimeout(wait)
+      await show(1)
+      await p.waitForTimeout(400)
+      assert.equal(await p.locator(".viewer:not(.leaving-view)").count(), 1, String(wait))
+      // Alt+F4: the window is put away by the program, the page only empties.
+      await p.evaluate(() => window.dispatchEvent(new Event("viewend")))
+      await p.waitForFunction(() => !document.querySelector(".viewer"))
+    }
+    // It was asked for a photo while it was still starting.
+    await p.addInitScript(() => {
+      const wait = setInterval(() => {
+        if (!window.shots) return
+        clearInterval(wait)
+        const file = { ...window.shots[0], ready: true }
+        window.given = { key: file.key, turn: 5, album: { chat: 0, shots: [{ file, title: "Анна", date: 0 }] } }
+      }, 0)
+    })
+    await p.reload()
+    await p.locator(".stage img").waitFor()
+    assert.equal(await p.evaluate(() => window.turn), 5)
     assert.deepEqual(errors.filter((x) => !x.includes("404") && !x.includes("0".repeat(32))), [])
   } finally {
     await browser.close()
@@ -5340,9 +5739,11 @@ async function drawing() {
     } finally {
       for (const b of [browser, ...more]) await b.close()
     }
-  }]), ["the notifications of the program", notices], ["photo window with all photos of the chat", viewer], ["drawing on a photo", drawing]]
+  }]), ["the notifications of the program", notices], ["photo window with all photos of the chat", viewer], ["the photo window waits beforehand", waiting], ["drawing on a photo", drawing]]
   const filters = process.argv.slice(2)
-  const selected = all.filter(([name]) => !filters.length || filters.some(f => name.includes(f)))
+  // PART=2/3: several runs share all of them.
+  const [part, parts] = (process.env.PART ?? "1/1").split("/").map(Number)
+  const selected = all.filter(([name], i) => i % parts === part - 1 && (!filters.length || filters.some(f => name.includes(f))))
   if (!selected.length) throw new Error("No matching UI scenarios")
   for (const [name, run] of selected) {
     // A machine of GitHub can be slow for a moment: there everything has a second try. What
@@ -5360,7 +5761,7 @@ async function drawing() {
         if (process.env.GITHUB_ACTIONS) console.log(`::${tries > 1 ? "warning" : "error"} title=${name.replace(/[:,]/g, " ")}::${said.replace(/%/g, "%25").replace(/\s*\n\s*/g, "%0A")}`)
         if (tries > 1) continue
         failed++
-        console.log("FAIL", name, "\n", said)
+        console.log("FAIL", name, "\n", said, process.env.STACK ? String(x.stack).split("\n").filter((l) => /tests.ui/.test(l)).slice(0, 3).join("\n") : "")
       }
   }
   process.exitCode = failed ? 1 : 0

@@ -12,6 +12,7 @@ const name =
   (local("name.txt") && readFileSync(local("name.txt"), "utf8").replace(/^\ufeff/, "").trim()) ||
   "Potsangram"
 
+
 export default defineConfig({
   // lottie-web 5.13.0's Canvas build never calls the luma loader factory and
   // skips opacity stops unless they coincide with colour stops. It also draws
@@ -65,6 +66,10 @@ export default defineConfig({
     { name: "app-name", transformIndexHtml: (html) => html.replace("%APP_NAME%", name) },
   ],
   define: { __APP_NAME__: JSON.stringify(name), __OWN_EMOJI__: !!local("emoji.ttf") },
-  resolve: { alias: { "@emoji": local("emoji.ttf") || at("src/assets/emoji.ttf") } },
+  resolve: {
+    alias: {
+      "@emoji": local("emoji.ttf") || at("src/assets/emoji.ttf"),
+    },
+  },
   publicDir: "src-tauri/icons",
 })

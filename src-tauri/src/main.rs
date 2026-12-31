@@ -22,6 +22,7 @@ mod releases;
 mod rich;
 mod search;
 mod session;
+mod tally;
 mod telegram;
 #[cfg(windows)]
 mod traymenu;
@@ -119,6 +120,7 @@ fn main() {
         .setup(|app| {
             let dir = desktop::profile(app.handle())?;
             words::start(&dir);
+            tally::start(app.handle(), &dir);
             desktop::main_window(app.handle())?;
             desktop::listen_for_exit(app.handle().clone());
             let listener = alerts::setup(app.handle());
@@ -176,6 +178,8 @@ fn main() {
             releases::fetch_release,
             desktop::summon,
             desktop::viewer,
+            desktop::ready_viewer,
+            desktop::viewer_album,
             desktop::close_viewer,
             desktop::expand_viewer,
             desktop::drag_viewer,
@@ -185,6 +189,7 @@ fn main() {
             #[cfg(windows)]
             traymenu::tray_look,
             ghost::ghost,
+            tally::tally,
             export::export_start,
             export::export_text,
             export::export_file
@@ -200,7 +205,15 @@ fn main() {
                     // would think that there is nothing to hide.
                     let _ = window.show();
                     let _ = window.hide();
+                    #[cfg(windows)]
+                    icon::hidden();
                 }
+            }
+            if let ("viewer", tauri::WindowEvent::CloseRequested { api, .. }) =
+                (window.label(), event)
+            {
+                api.prevent_close();
+                desktop::viewer_closes(window)
             }
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 guard::forget(window.label())

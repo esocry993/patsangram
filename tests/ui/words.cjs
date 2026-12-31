@@ -19,10 +19,14 @@ const saved = (words) => ({
   ],
 })
 // What Telegram and people say in the mock.
-const own = /^(Русский|Л|Лёша|Люблю горы.*|Подписка до [\s\S]*|alt: 🔥)$/
+const own = /^(Русский|Українська|Л|Лёша|Люблю горы.*|Подписка до [\s\S]*|alt: 🔥)$/
 // What is still in Russian on the screen, and words that do not fit into their place.
-const look = (p) =>
-  p.evaluate(() => {
+// Ukrainian has the same letters: there a phrase is known by itself, or by a letter it has not.
+const same = Object.entries(require("../../words/uk.json")).filter(([ru, uk]) => ru !== uk && ru.length > 1).map(([ru]) => ru)
+const look = (p, lang) =>
+  p.evaluate(({ lang, same }) => {
+    const known = new Set(same)
+    const russian = (text) => (lang === "uk" ? /[ыэёъ]/i.test(text) || known.has(text) : /[а-яё]/i.test(text))
     const seen = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
     const left = new Set(), cut = new Set()
     // The name of the program may be one's own, see local/name.txt.
@@ -31,7 +35,7 @@ const look = (p) =>
     while (walk.nextNode()) {
       const el = walk.currentNode.parentElement, text = walk.currentNode.data.trim()
       if (!text || !seen(el) || el.closest("script,style,svg")) continue
-      if (/[а-яё]/i.test(text) && text !== name) left.add(text)
+      if (russian(text) && text !== name) left.add(text)
       const css = getComputedStyle(el)
       if (el.scrollWidth > el.clientWidth + 1 && css.overflowX !== "visible" && css.overflowX !== "auto" && !el.closest(".dialog-row, .bubble")) cut.add(text)
     }
@@ -40,16 +44,16 @@ const look = (p) =>
       if (el.scrollWidth > el.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(el).overflowX)) cut.add("sideways " + el.scrollWidth + " > " + el.clientWidth)
     for (const el of document.querySelectorAll("[aria-label],[title],[placeholder],[alt]"))
       for (const name of ["aria-label", "title", "placeholder", "alt"])
-        if (/[а-яё]/i.test(el.getAttribute(name) ?? "")) left.add(name + ": " + el.getAttribute(name))
+        if (russian(el.getAttribute(name) ?? "")) left.add(name + ": " + el.getAttribute(name))
     return { left: [...left], cut: [...cut] }
-  }).then(({ left, cut }) => ({ left: left.filter((t) => !own.test(t)), cut }))
+  }, { lang, same: lang === "uk" ? same : [] }).then(({ left, cut }) => ({ left: left.filter((t) => !own.test(t)), cut }))
 
 const walk = (lang, words) => async (p, open) => {
   const { page, errors } = await open(talk(), saved(lang))
   const left = {}, cut = {}
   const check = async (name) => {
     await page.waitForTimeout(120)
-    const found = await look(page)
+    const found = await look(page, lang)
     if (found.left.length) left[name] = found.left
     if (found.cut.length) cut[name] = found.cut
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${lang}-${name}.png` })
@@ -73,9 +77,9 @@ const walk = (lang, words) => async (p, open) => {
   const count = await page.locator(".settings .row").count()
   for (let i = 0; i < count; i++) {
     const row = page.locator(".settings .row").nth(i)
-    const name = (await row.locator("span").first().innerText()).replace(/\W+/g, "-").toLowerCase()
+    const name = (await row.locator("span").first().innerText()).replace(/[^\p{L}\d]+/gu, "-").toLowerCase()
     // Stars have a window of their own.
-    if (await row.locator("em").count() && /stars|sterne/.test(name)) continue
+    if (await row.locator("em").count() && /stars|sterne|зірки/.test(name)) continue
     await row.click()
     await page.locator(".settings.inner").waitFor()
     await check("settings-" + name)
@@ -92,6 +96,7 @@ const walk = (lang, words) => async (p, open) => {
 module.exports = {
   "the program in English, nothing is left in Russian": walk("en", { menu: "Menu", settings: "Settings" }),
   "the program in German, nothing is left in Russian": walk("de", { menu: "Menü", settings: "Einstellungen" }),
+  "the program in Ukrainian, nothing is left in Russian": walk("uk", { menu: "Меню", settings: "Налаштування" }),
   async "the language is chosen in the settings and the program begins anew"(p) {
     const list = async (menu, settings, language) => {
       await p.getByLabel(menu, { exact: true }).click()

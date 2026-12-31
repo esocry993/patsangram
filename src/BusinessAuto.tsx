@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Group, Switch } from "./Options"
 import { ChatPick } from "./Folders"
+import { ClockField, DayField } from "./Moment"
 import { set } from "./inbox"
 import { get } from "./native"
 import { Form, changed, useData, type PageProps } from "./BusinessForm"
@@ -85,6 +86,12 @@ function Audience({
 const always = "businessAwayMessageScheduleAlways",
   outside = "businessAwayMessageScheduleOutsideOfOpeningHours",
   custom = "businessAwayMessageScheduleCustom"
+// The two fields together, whichever was filled first.
+function moment(day: string, clock: string) {
+  if (!day && !clock) return 0
+  const today = date(Date.now() / 1000).slice(0, 10)
+  return Date.parse((day || today) + "T" + (clock || "00:00")) / 1000 || 0
+}
 function date(seconds: number) {
   if (!seconds) return ""
   const d = new Date(seconds * 1000)
@@ -228,13 +235,24 @@ function AutoEditor({ page, old }: { page: PageProps; old?: Reply }) {
                 (["from", "to"] as const).map((k) => (
                   <label key={k}>
                     {k === "from" ? "С" : "По"}
-                    <input
-                      type="datetime-local"
-                      value={date(v[k])}
-                      onChange={(e) =>
-                        patch({ [k]: Date.parse(e.target.value) / 1000 || 0 })
-                      }
-                    />
+                    <span className="moment">
+                      <DayField
+                        value={date(v[k]).slice(0, 10)}
+                        change={(day) =>
+                          patch({
+                            [k]: moment(day, date(v[k]).slice(11, 16)),
+                          })
+                        }
+                      />
+                      <ClockField
+                        value={date(v[k]).slice(11, 16)}
+                        change={(clock) =>
+                          patch({
+                            [k]: moment(date(v[k]).slice(0, 10), clock),
+                          })
+                        }
+                      />
+                    </span>
                   </label>
                 ))}
               <Switch

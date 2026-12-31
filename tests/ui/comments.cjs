@@ -69,7 +69,7 @@ module.exports = {
     await p.evaluate(() => { chats[1].at(-1).comments.count = 21; bump() })
     await p.getByText("21 комментарий", { exact: true }).waitFor()
   },
-  async "comments: the time stands under a round video, never on the comments"(p) {
+  async "comments: the time of a round video is level with its length, never on the comments"(p) {
     const round = () => file("round", "video.webm", { width: 384, height: 384, duration: 10 })
     const face = [{ emoji: "👍", count: 4, chosen: false }]
     // What is above the screen is not on the page yet.
@@ -95,8 +95,9 @@ module.exports = {
         const box = (e) => e?.getBoundingClientRect()
         const meta = box(b.querySelector(".meta")), rows = [...b.querySelectorAll(":scope > :is(.reaction-row, .comment-link)")]
         const clear = rows.filter((r) => !r.contains(b.querySelector(".meta"))).every((r) => meta.bottom <= box(r).top + 0.5)
-        const round = box(b.querySelector(".round-video"))
-        return [clear, rows.length, !round || meta.top >= round.bottom, Math.abs(box(b).right - meta.right) < 12]
+        const round = box(b.querySelector(".round-video")), length = box(b.querySelector(".round-video .length"))
+        const level = !round || (Math.abs(meta.bottom - length.bottom) <= 1 && Math.abs(meta.top - length.top) <= 1.5 && meta.left > length.right && meta.bottom <= round.bottom)
+        return [clear, rows.length, level, Math.abs(box(b.querySelector(".held") ?? b).right - meta.right) < 12]
       })
       assert.deepEqual(found, [true, id === 12 ? 1 : 2, true, true], String(id))
     }

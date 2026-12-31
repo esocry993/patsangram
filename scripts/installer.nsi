@@ -84,7 +84,7 @@ Function Ask
 FunctionEnd
 Function Choose
   Pop $0
-  !insertmacro Say "Куда поставить ${NAME}" "Where to install ${NAME}" "Wohin soll ${NAME} installiert werden"
+  !insertmacro Say "Куда поставить ${NAME}" "Where to install ${NAME}" "Wohin soll ${NAME} installiert werden" "Куди встановити ${NAME}"
   nsDialogs::SelectFolderDialog "$Said" "$INSTDIR"
   Pop $0
   ${If} $0 == error
@@ -206,6 +206,11 @@ Section
   Delete "$DESKTOP\Поцанграмм.lnk"
   CreateShortcut "$SMPROGRAMS\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
   CreateShortcut "$DESKTOP\${NAME}.lnk" "$INSTDIR\${PROGRAM}"
+  ; Explorer keeps the picture it has read of a file. When it looks while the file is being
+  ; replaced, that is an empty sheet, so it is told to look again: SHCNE_UPDATEITEM with a path
+  ; and SHCNE_ASSOCCHANGED, both waited for.
+  System::Call 'shell32::SHChangeNotify(i 0x2000, i 0x1005, w "$INSTDIR\${PROGRAM}", p 0)'
+  System::Call 'shell32::SHChangeNotify(i 0x8000000, i 0x1000, p 0, p 0)'
   WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "${NAME}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${CALLED}"
   WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\${PROGRAM}"
@@ -224,7 +229,7 @@ Section
   ${EndIf}
   ${If} $0 == ""
   ${AndIfNot} ${Silent}
-    !insertmacro Say "Для работы нужен компонент Windows WebView2, на этом компьютере его нет. Скачать его с сайта Microsoft?" "${NAME} needs WebView2, a part of Windows that this computer does not have. Download it from Microsoft?" "${NAME} braucht WebView2, einen Teil von Windows, der auf diesem Computer fehlt. Von Microsoft herunterladen?"
+    !insertmacro Say "Для работы нужен компонент Windows WebView2, на этом компьютере его нет. Скачать его с сайта Microsoft?" "${NAME} needs WebView2, a part of Windows that this computer does not have. Download it from Microsoft?" "${NAME} braucht WebView2, einen Teil von Windows, der auf diesem Computer fehlt. Von Microsoft herunterladen?" "Для роботи потрібен компонент Windows WebView2, на цьому комп’ютері його немає. Завантажити його із сайту Microsoft?"
     MessageBox MB_YESNO|MB_ICONINFORMATION "$Said" IDNO +2
     ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
   ${EndIf}
@@ -234,7 +239,7 @@ Section
   !insertmacro Runtime $0
   ${If} $0 < 1440
   ${AndIfNot} ${Silent}
-    !insertmacro Say "Для работы нужен компонент Microsoft Visual C++ (x64), на этом компьютере его нет или он старый. Скачать его с сайта Microsoft? Установите его и запустите ${NAME}." "${NAME} needs Microsoft Visual C++ (x64), this computer has none or an old one. Download it from Microsoft? Install it and start ${NAME}." "${NAME} braucht Microsoft Visual C++ (x64), auf diesem Computer fehlt es oder ist veraltet. Von Microsoft herunterladen? Installiere es und starte ${NAME}."
+    !insertmacro Say "Для работы нужен компонент Microsoft Visual C++ (x64), на этом компьютере его нет или он старый. Скачать его с сайта Microsoft? Установите его и запустите ${NAME}." "${NAME} needs Microsoft Visual C++ (x64), this computer has none or an old one. Download it from Microsoft? Install it and start ${NAME}." "${NAME} braucht Microsoft Visual C++ (x64), auf diesem Computer fehlt es oder ist veraltet. Von Microsoft herunterladen? Installiere es und starte ${NAME}." "Для роботи потрібен компонент Microsoft Visual C++ (x64), на цьому комп’ютері його немає або він старий. Завантажити його із сайту Microsoft? Установіть його та запустіть ${NAME}."
     MessageBox MB_YESNO|MB_ICONINFORMATION "$Said" IDNO +2
     ExecShell "open" "https://aka.ms/vs/17/release/vc_redist.x64.exe"
   ${EndIf}

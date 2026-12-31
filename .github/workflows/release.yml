@@ -6,12 +6,6 @@ on:
     tags: ["v*"]
   # Without a tag the programs are only built, they stay in the run as artifacts.
   workflow_dispatch:
-    inputs:
-      mac:
-        description: Mac, на котором собирается версия для iPhone
-        type: choice
-        default: macos-26-intel
-        options: [macos-26-intel, macos-26, macos-15-intel, macos-15]
 permissions:
   contents: read
 
@@ -45,57 +39,12 @@ jobs:
           UPDATE_REPO: ${{ github.repository }}
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          # The address of the counter of installations. While there is none, nothing is counted.
+          STATS_HOST: ${{ vars.STATS_HOST }}
       - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: release/*
-          if-no-files-found: error
-
-  # The version for the iPhone lives in its own branch. It is not signed: AltStore does this
-  # on the computer of the user, with their own Apple ID.
-  iphone:
-    name: iPhone
-    needs: check
-    # The machines with Apple processors are often all taken, then a job waits for nothing.
-    runs-on: ${{ inputs.mac || 'macos-26-intel' }}
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ios
-      - name: Та же версия, что и у выпуска
-        if: github.ref_type == 'tag'
-        run: '[ "v$(node -p "require(\"./package.json\").version")" = "$GITHUB_REF_NAME" ]'
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - name: Готовая TDLib
-        id: tdlib
-        uses: actions/cache/restore@v6
-        with:
-          path: release/tdlib
-          key: tdlib-${{ hashFiles('scripts/ios-tdlib.sh') }}
-      - name: TDLib из исходников
-        if: steps.tdlib.outputs.cache-hit != 'true'
-        run: scripts/ios-tdlib.sh release/tdlib
-      # It takes an hour, so it is kept even when something fails later.
-      - if: steps.tdlib.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: release/tdlib
-          key: ${{ steps.tdlib.outputs.cache-primary-key }}
-      - run: scripts/ios.sh
-        env:
-          TDLIB_IOS: ${{ github.workspace }}/release/tdlib
-          UPDATE_REPO: ${{ github.repository }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: iphone
-          path: |
-            release/*.ipa
-            release/altstore.json
           if-no-files-found: error
 
   # A computer that has never seen the program: it is installed there as anybody would do it.
@@ -127,9 +76,8 @@ jobs:
 
   publish:
     name: Публикация
-    needs: [windows, fresh, iphone]
-    # The Windows version does not wait for a repair of the other one.
-    if: always() && github.ref_type == 'tag' && needs.windows.result == 'success' && needs.fresh.result == 'success'
+    needs: [windows, fresh]
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -147,8 +95,8 @@ jobs:
           rm -f built/SHA256SUMS.txt built/*.png
           node scripts/privacy.mjs --files built
           (cd built && sha256sum *) | tee sums && mv sums built/SHA256SUMS.txt
-      # The release may be there already: made by hand together with its tag, or an earlier try
-      # had no free Mac for the iPhone. Then the files are added to it.
+      # The release may be there already, made by hand together with its tag. Then the files are
+      # added to it.
       - run: |
           node scripts/notes.mjs "$GITHUB_REF_NAME" > notes.md
           title="Potsangram $(node scripts/version.mjs "$GITHUB_REF_NAME")"

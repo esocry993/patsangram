@@ -218,6 +218,8 @@ impl Model {
                     .collect();
                 ready(self.names(&ids))
             }
+            // No answer is not the same as no messages: then the number would be taken away.
+            Step::Unseen if kind(v) != "foundChatMessages" => None,
             Step::Unseen => ready(json!(list(&v["messages"])
                 .last()
                 .map_or(0, |m| num(&m["id"])))),
@@ -244,6 +246,16 @@ fn answer(m: &mut Model, request: Value, answers: &[Value]) -> (Vec<Value>, Opti
     }
     m.published();
     (sent, result.try_recv().ok().flatten())
+}
+#[test]
+fn a_refusal_is_not_an_empty_list_of_what_is_unseen() {
+    let mut m = Model::default();
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":1,"title":"Аня","type":{"@type":"chatTypePrivate","user_id":1}}}));
+    let ask = json!({"kind":"unseen","chat":1,"hearts":true});
+    let (sent, result) = answer(&mut m, ask.clone(), &[json!({"@type":"error","code":500})]);
+    assert_eq!((sent.len(), result), (1, None));
+    let none = json!({"@type":"foundChatMessages","messages":[]});
+    assert_eq!(answer(&mut m, ask, &[none]).1, Some(json!(0)));
 }
 #[test]
 fn business_link_resolves_the_chat_and_the_draft() {

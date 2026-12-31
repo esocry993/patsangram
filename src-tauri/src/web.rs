@@ -15,6 +15,26 @@ pub struct Ask<'a> {
 // answered with false ends everything.
 #[cfg(windows)]
 pub fn send(ask: &Ask, part: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
+    timed(ask, [15_000, 15_000, 30_000, 60_000], &|| true, part)
+}
+// For what may as well fail: every step of the connection has only so long.
+#[cfg(windows)]
+pub fn send_within(
+    ask: &Ask,
+    step: std::time::Duration,
+    current: &dyn Fn() -> bool,
+    part: &mut dyn FnMut(&[u8]) -> bool,
+) -> Option<u32> {
+    timed(ask, [step.as_millis() as i32; 4], current, part)
+}
+// To find the address, to connect, to send and to hear an answer, in milliseconds.
+#[cfg(windows)]
+fn timed(
+    ask: &Ask,
+    times: [i32; 4],
+    current: &dyn Fn() -> bool,
+    part: &mut dyn FnMut(&[u8]) -> bool,
+) -> Option<u32> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Networking::WinHttp::*;
     struct Handle(*mut core::ffi::c_void);
@@ -34,7 +54,10 @@ pub fn send(ask: &Ask, part: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
             null(),
             0,
         ))?;
-        WinHttpSetTimeouts(session.0, 15_000, 15_000, 30_000, 60_000);
+        let [resolve, connect, send, receive] = times;
+        if WinHttpSetTimeouts(session.0, resolve, connect, send, receive) == 0 {
+            return None;
+        }
         let connection = open(WinHttpConnect(session.0, wide(ask.host).as_ptr(), 443, 0))?;
         let request = open(WinHttpOpenRequest(
             connection.0,
@@ -58,6 +81,7 @@ pub fn send(ask: &Ask, part: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
         );
         let headers = wide(ask.headers);
         if set == 0
+            || !current()
             || WinHttpSendRequest(
                 request.0,
                 headers.as_ptr(),
@@ -106,5 +130,14 @@ pub fn send(ask: &Ask, part: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
 }
 #[cfg(not(windows))]
 pub fn send(_: &Ask, _: &mut dyn FnMut(&[u8]) -> bool) -> Option<u32> {
+    None
+}
+#[cfg(not(windows))]
+pub fn send_within(
+    _: &Ask,
+    _: std::time::Duration,
+    _: &dyn Fn() -> bool,
+    _: &mut dyn FnMut(&[u8]) -> bool,
+) -> Option<u32> {
     None
 }

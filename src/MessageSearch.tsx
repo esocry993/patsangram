@@ -1,8 +1,13 @@
 import { invoke } from "./ipc"
 import { useEffect, useRef, useState } from "react"
-import { command, type Dialog } from "./inbox"
+import { command, explain, set, type Dialog, type Emote } from "./inbox"
+import { get } from "./native"
+import { usePerks } from "./perks"
+import { same, SmallFace } from "./Reactions"
 import { Icon } from "./icons"
-import { beside } from "./Picker"
+import { useFlow } from "./flow"
+import { arrive, useFarewell } from "./motion"
+import { beside, Sheet } from "./Picker"
 interface Hit {
   chat: number
   id: number
@@ -26,6 +31,55 @@ function Snippet({ text, query }: { text: string; query: string }) {
     </>
   )
 }
+// What a mark means, in a few letters. Telegram keeps it for all devices.
+function Name({
+  tag,
+  close,
+}: {
+  tag: Emote & { label: string }
+  close: () => void
+}) {
+  const [label, setLabel] = useState(tag.label)
+  const [error, setError] = useState("")
+  return (
+    <Sheet title="Название метки" busy={false} close={close}>
+      <div className="stack">
+        <input
+          autoFocus
+          maxLength={12}
+          aria-label="Название метки"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+        {error && <p role="alert">{error}</p>}
+        <div className="buttons">
+          <button type="button" onClick={close}>
+            Отмена
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={() =>
+              void set("setSavedMessagesTagLabel", {
+                tag: tag.custom
+                  ? {
+                      "@type": "reactionTypeCustomEmoji",
+                      custom_emoji_id: tag.custom,
+                    }
+                  : { "@type": "reactionTypeEmoji", emoji: tag.emoji },
+                label: label.trim(),
+              })
+                .then(close)
+                .catch((e) => setError(explain(e)))
+            }
+          >
+            Сохранить
+          </button>
+        </div>
+      </div>
+    </Sheet>
+  )
+}
 export function MessageSearch({
   current,
   close,
@@ -38,6 +92,8 @@ export function MessageSearch({
   text?: string
 }) {
   const modal = useRef<HTMLDialogElement>(null)
+  useFarewell(modal)
+  useFlow(modal)
   const [chat, setChat] = useState<number | null>(
     local && current ? current.id : null,
   )
@@ -49,6 +105,7 @@ export function MessageSearch({
   useEffect(() => {
     const dlg = modal.current!
     dlg.showModal()
+    arrive(dlg)
     dlg.querySelector("input")?.focus()
     if (initial) void search()
     return () => {
@@ -62,15 +119,40 @@ export function MessageSearch({
     setError("")
     setBusy(false)
   }
-  async function search(offset = "") {
+  const { tags, premium } = usePerks()
+  const marked = premium && !!current?.saved && chat !== null
+  const [marks, setMarks] = useState(tags)
+  // Telegram tells about the tags only after they were asked for, and then of every change.
+  useEffect(() => {
+    if (!marked) return
+    let live = true
+    get<typeof tags>("getSavedMessagesTags", { saved_messages_topic_id: 0 })
+      .then((t) => live && setMarks(t))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [marked, tags])
+  const [tag, setTag] = useState<Emote>()
+  const [naming, setNaming] = useState<(typeof tags)[number]>()
+  async function search(offset = "", mark: Emote | null = tag ?? null) {
     const text = input.trim()
-    if (!text || busy) return
+    if (!text && !mark) return
+    if (busy && offset) return
     const request = ++serial.current
     setBusy(true)
     setError("")
     try {
       const page = await invoke<Results>("find_messages", {
-        query: { chat, text, offset },
+        query: {
+          chat,
+          text,
+          offset,
+          tag:
+            mark && chat !== null
+              ? { emoji: mark.emoji, custom: mark.custom }
+              : null,
+        },
       })
       if (request !== serial.current) return
       const merged = new Map<string, Hit>()
@@ -105,7 +187,11 @@ export function MessageSearch({
   return (
     <dialog
       ref={modal}
-      onCancel={close}
+      onCancel={(e) => {
+        // The browser would close it itself, at once.
+        e.preventDefault()
+        close()
+      }}
       onMouseDown={(e) => beside(e) && close()}
       className="sheet box find"
       aria-label="Поиск сообщений"
@@ -129,6 +215,7 @@ export function MessageSearch({
               aria-pressed={chat === null}
               onClick={() => {
                 clear()
+                setTag(undefined)
                 setChat(null)
               }}
             >
@@ -158,10 +245,40 @@ export function MessageSearch({
               setInput(e.target.value)
             }}
           />
-          <button className="primary" disabled={busy || !input.trim()}>
+          <button className="primary" disabled={busy || !(input.trim() || tag)}>
             Найти
           </button>
         </div>
+        {marked && marks.length > 0 && (
+          <div className="find-tags" role="group" aria-label="Метки">
+            {marks.map((t) => {
+              const on = !!tag && same(tag, t)
+              return (
+                <button
+                  type="button"
+                  key={t.emoji + t.custom}
+                  aria-pressed={on}
+                  title="Нажмите правой кнопкой, чтобы назвать метку"
+                  onClick={() => {
+                    clear()
+                    const next = on ? undefined : t
+                    setTag(next)
+                    if (next || input.trim()) void search("", next ?? null)
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setNaming(t)
+                  }}
+                >
+                  <SmallFace of={t} />
+                  {t.label && <span>{t.label}</span>}
+                  <small>{t.count}</small>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {naming && <Name tag={naming} close={() => setNaming(undefined)} />}
       </form>
       <div className="records">
         {error && <p role="alert">{error}</p>}

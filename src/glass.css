@@ -49,8 +49,6 @@
     .suggest,
     .sheet,
     .emoji-panel,
-    .popup,
-    .popups-all,
     .gift-alert,
     .graph-tip,
     .notice,
@@ -90,8 +88,6 @@
     .suggest,
     .sheet,
     .emoji-panel,
-    .popup,
-    .popups-all,
     .gift-alert,
     .graph-tip,
     .notice,
@@ -139,12 +135,12 @@
 [data-glass] .composer .round:not(.line-pill *, .send):hover:enabled,
 [data-glass] .keys button:not(.primary, .danger, .success):hover:enabled,
 :root[data-glass] .read-only:is(button):hover {
-  background: color-mix(in srgb, var(--text) 14%, var(--glass));
+  background: color-mix(in srgb, var(--text) 7%, var(--glass));
 }
 :root[data-glass] .chat-head > .person:hover,
 :root[data-glass] .head-side:last-child:hover,
 :root[data-glass] .pinned:hover {
-  background: color-mix(in srgb, var(--text) 9%, var(--glass));
+  background: color-mix(in srgb, var(--text) 5%, var(--glass));
 }
 [data-glass] :is(.chat-head, .pinned, .player-bar, .composer, .read-only) {
   color: #fff;
@@ -193,8 +189,6 @@
     .context.sheet,
     .sheet.drawer,
     .emoji-panel,
-    .popup,
-    .popups-all,
     .gift-alert,
     .graph-tip,
     .notice,
@@ -274,7 +268,7 @@
   }
   & > .sheet-body {
     mask: linear-gradient(
-      rgb(0 0 0 / calc(1 - var(--over, 0))) 34px,
+      rgb(0 0 0 / calc(1 - var(--gone, 0))) 34px,
       #000 64px
     );
   }

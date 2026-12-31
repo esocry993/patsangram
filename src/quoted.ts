@@ -4,7 +4,12 @@ import { endOf, nameOf } from "./format"
 import type { Message, Quote } from "./inbox"
 import { quietly } from "./native"
 
-export type Quoted = { text: string; sender: string; out: boolean }
+export type Quoted = {
+  text: string
+  sender: string
+  out: boolean
+  mini?: string
+}
 type Post = Quoted & { id: number }
 // Answered messages that are not loaded. They are asked for together, a screen at a time.
 const found = new Map<string, Quoted | null>()
@@ -46,7 +51,7 @@ export function useQuoted(
   chat: number,
   id: number,
   here?: Message[] | Message,
-): Quoted | null | undefined {
+): Quoted | Message | null | undefined {
   const loaded = Array.isArray(here) ? here.find((m) => m.id === id) : here
   const key = chat + "/" + id
   const [, again] = useState(0)

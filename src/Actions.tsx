@@ -19,6 +19,7 @@ import { Share } from "./Select"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { Shape } from "./Shapes"
+import { back, foreign, isTranslated, translate, translated } from "./translate"
 import { full, moment, plural } from "./when"
 
 const inspect = <T,>(request: object) => invoke<T>("inspect", { request })
@@ -186,7 +187,8 @@ export function Actions({
     return <History chat={chat.id} id={id} close={close} />
   // Other messages have only a generated label such as "Стикер".
   const own = m.plain ? m.text : m.caption
-  const copied = spot.picked || own
+  const read = isTranslated(chat.id, m)
+  const copied = spot.picked || (read ? translated(chat.id, m) : own)
   const allowed = !locked && (rights?.copy || m.deleted > 0)
   const file = m.attachment
   const saved = file && !file.lost && !isSticker(file) && allowed
@@ -282,6 +284,27 @@ export function Actions({
                     report("Не удалось сохранить файл. Выберите другое место."),
                   ),
               },
+              read && {
+                icon: "translate",
+                label: "Показать оригинал",
+                run: () => back(chat.id, m.id),
+              },
+              !read &&
+                m.state === "sent" &&
+                foreign(m) && {
+                  icon: "translate",
+                  label: "Перевести",
+                  run: () =>
+                    void translate(chat.id, m).then(
+                      (why) =>
+                        why &&
+                        report(
+                          why === "wait"
+                            ? "Telegram просит подождать с переводом. Попробуйте чуть позже."
+                            : "Не удалось перевести сообщение.",
+                        ),
+                    ),
+                },
               allowed &&
                 !!copied && {
                   icon: "copy",

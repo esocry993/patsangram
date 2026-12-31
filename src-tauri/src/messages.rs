@@ -1,6 +1,7 @@
 use crate::dialogs::*;
 use crate::words::say;
 pub mod actions;
+mod blocks;
 mod bots;
 mod comments;
 use comments::{Comments, Discussion};
@@ -12,6 +13,7 @@ mod links;
 mod manage;
 mod near;
 mod people;
+pub mod perks;
 mod pins;
 pub mod rooms;
 mod sending;
@@ -220,6 +222,22 @@ pub enum Command {
         hours: i64,
         keep: bool,
     },
+    // A list of things to do.
+    Checklist {
+        chat: i64,
+        list: perks::Todo,
+    },
+    // Its ticks and new lines.
+    Tick {
+        chat: i64,
+        id: i64,
+        #[serde(default)]
+        done: Vec<i64>,
+        #[serde(default)]
+        undone: Vec<i64>,
+        #[serde(default)]
+        add: Vec<String>,
+    },
     Poll {
         chat: i64,
         poll: manage::NewPoll,
@@ -382,6 +400,11 @@ pub struct Message {
     gift: Option<stars::Present>,
     poll: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    todo: Option<Value>,
+    // The number of the effect that it came with.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    effect: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<links::Link>,
     // The part of the other message that is answered.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -426,6 +449,8 @@ pub struct Inbox {
     typing: Option<Typing>,
     alerts_ready: Option<bool>,
     anchor: i64,
+    mark: i64,
+    perks: perks::Perks,
     current: Option<Dialog>,
     pub revision: u64,
     dialogs: Vec<Dialog>,
@@ -482,6 +507,9 @@ struct Thread {
     discussion: Option<Discussion>,
     waiting_since: Option<std::time::Instant>,
     anchor: i64,
+    // What had been read last when the chat was opened: the unread begins after it. The chat is
+    // shown from there, as in Telegram.
+    mark: i64,
     external: bool,
     chat: i64,
     rows: BTreeMap<i64, Message>,
@@ -510,6 +538,7 @@ struct Thread {
 #[derive(Default)]
 pub struct Model {
     alerts_ready: Option<bool>,
+    perks: perks::Perks,
     call: Option<Call>,
     room: Option<rooms::Room>,
     stars: Option<i64>,
@@ -547,6 +576,8 @@ pub struct Model {
     // The exact channel window, including pages loaded above a jump.
     channel: Option<Thread>,
     opening: Option<(u64, i64, Reply)>,
+    // For the chat that is being opened, see Thread::mark.
+    mark: i64,
     // Chats that are not open but are ready to be shown at once.
     near: near::Near,
     generation: u64,
@@ -613,6 +644,8 @@ impl Model {
             typing: t.typing.values().next().cloned(),
             alerts_ready: self.alerts_ready,
             anchor: t.anchor,
+            mark: t.mark,
+            perks: self.allowed(),
             current: self.current_dialog(),
             discussion: t.discussion.clone(),
             revision,
@@ -696,11 +729,17 @@ impl Model {
         t.waiting_since = t.discussion.as_ref().map(|_| std::time::Instant::now());
         t.problem = false;
         self.dirty = true;
-        let focus = cursor == 0 && t.anchor != 0;
+        let focus = cursor == 0 && (t.anchor != 0 || t.newer && t.mark != 0);
+        // Of the unread more is wanted than of what stands above it.
+        let (from, back) = if t.anchor != 0 {
+            (t.anchor, -12)
+        } else {
+            (t.mark, -37)
+        };
         // The first answer has to be quick, the pages after it as large as Telegram gives them.
         let limit = if cursor == 0 && !t.stale { 50 } else { 100 };
-        t.history(json!({"@type":"getChatHistory","chat_id":t.chat,"from_message_id":if focus{t.anchor}else{cursor},
-            "offset":if focus{-12}else{0},"limit":limit,"only_local":false,
+        t.history(json!({"@type":"getChatHistory","chat_id":t.chat,"from_message_id":if focus{from}else{cursor},
+            "offset":if focus{back}else{0},"limit":limit,"only_local":false,
             "@extra":{"page":self.generation,"cursor":cursor}}))
     }
     pub fn command(&mut self, (cmd, reply): Task, mut send: impl FnMut(Value)) {
@@ -792,6 +831,16 @@ impl Model {
             }
             Command::Poll { chat, poll } if chat != 0 && chat == current && self.writable(chat) => {
                 let Some(content) = poll.content() else {
+                    let _ = reply.send(Err("invalid"));
+                    return;
+                };
+                self.send_content(chat, None, content, reply, send);
+                return;
+            }
+            Command::Checklist { chat, list }
+                if chat != 0 && chat == current && self.premium() && self.writable(chat) =>
+            {
+                let Some(content) = list.content() else {
                     let _ = reply.send(Err("invalid"));
                     return;
                 };
@@ -921,6 +970,7 @@ impl Model {
                 self.locate_comment(id, &mut send);
             }
             Command::Jump { chat, id } if id >= 0 && self.dialogs.items.contains_key(&chat) => {
+                let mark = std::mem::take(&mut self.mark);
                 self.cancel_comments();
                 self.channel = None;
                 if current != 0 {
@@ -939,15 +989,24 @@ impl Model {
                 self.near.keep(last);
                 // A chat that was open lately is shown at once and then compared with Telegram.
                 let ready = if id == 0 { self.near.take(chat) } else { None };
+                // Only its end is kept. The first unread may be farther up than that.
+                let ready = ready.filter(|t| {
+                    mark == 0 || t.end || t.rows.values().any(|m| m.deleted == 0 && m.id <= mark)
+                });
                 let external = !self.dialogs.available(chat);
                 self.thread = match ready {
-                    Some(t) => Thread { external, ..t },
+                    Some(t) => Thread {
+                        external,
+                        mark,
+                        ..t
+                    },
                     None => Thread {
                         chat,
                         pins,
                         keyboard,
                         anchor: id,
-                        newer: id != 0,
+                        mark,
+                        newer: id != 0 || mark != 0,
                         external,
                         ..Default::default()
                     },
@@ -1057,7 +1116,9 @@ impl Model {
                 }
             }
             Command::Open { chat } if self.dialogs.available(chat) => {
-                return self.command((Command::Jump { chat, id: 0 }, reply), send)
+                let d = &self.dialogs.items[&chat];
+                self.mark = if d.unread > 0 { d.seen } else { 0 };
+                return self.command((Command::Jump { chat, id: 0 }, reply), send);
             }
             Command::Back if self.opening.is_some() => self.cancel_comments(),
             Command::Back if self.channel.is_some() => self.leave_comments(&mut send),
@@ -1163,7 +1224,11 @@ impl Model {
                 && (!attachments.is_empty() || !text.trim().is_empty())
                 && attachments.len() <= 50
                 && text.encode_utf16().count()
-                    <= if attachments.is_empty() { 4096 } else { 1024 }
+                    <= if attachments.is_empty() {
+                        4096
+                    } else {
+                        self.allowed().caption as usize
+                    }
                 && self.answerable(answer)
                 && !text.contains('\0') =>
             {
@@ -1171,7 +1236,13 @@ impl Model {
                     let _ = reply.send(Err("invalid"));
                     return;
                 };
-                let groups = if attachments.is_empty() {
+                let rich = (how.rich && attachments.is_empty() && self.premium())
+                    .then(|| blocks::rich(&text, list(&formatted["entities"])))
+                    .flatten();
+                let groups = if let Some(mut rich) = rich {
+                    rich["clear_draft"] = how.now().into();
+                    vec![vec![rich]]
+                } else if attachments.is_empty() {
                     vec![vec![
                         json!({"@type":"inputMessageText","text":formatted,"clear_draft":how.now(),
                             "link_preview_options":plain.then(|| json!({"@type":"linkPreviewOptions","is_disabled":true}))}),
@@ -1231,6 +1302,13 @@ impl Model {
             Command::Room { action } => return self.room_command(action, reply, send),
             cmd => {
                 let q = match cmd {
+                    Command::Tick {
+                        chat,
+                        id,
+                        done,
+                        undone,
+                        add,
+                    } => self.list_change(chat, id, &done, &undone, &add),
                     Command::Planned { chat, id, action } => self.planned(chat, id, action),
                     cmd @ (Command::Set { .. }
                     | Command::SellGift { .. }
@@ -1347,6 +1425,14 @@ impl Model {
             _ => Access::Hidden,
         }
     }
+    // The small picture of a message, unless it is one that goes away by itself.
+    fn seen(&self, m: &Value) -> Value {
+        if self.access(num(&m["chat_id"]), m) == Access::Hidden {
+            Value::Null
+        } else {
+            json!(mini(m))
+        }
+    }
     fn build(&self, m: &Value, chat: i64, failed: bool, access: Access) -> Message {
         let id = num(&m["id"]);
         let from = &m["sender_id"];
@@ -1388,6 +1474,8 @@ impl Model {
             call: calls::Past::parse(&m["content"]),
             gift,
             poll: manage::poll(&m["content"]),
+            todo: perks::todo(&m["content"], &self.dialogs),
+            effect: string(&m["effect_id"]).trim_start_matches('0').into(),
             link: None,
             quote: string(&m["reply_to"]["quote"]["text"]["text"]).into(),
             buttons: bots::buttons(&m["reply_markup"]),
@@ -1466,6 +1554,7 @@ impl Model {
             return;
         }
         self.dirty |= self.dialogs.update(v);
+        self.dirty |= self.perks.update(v);
         // A retained key can outlive the open thread and its pending downloads.
         if matches!(
             kind(v),
@@ -1564,6 +1653,11 @@ impl Model {
                     Err(people::reason(v))
                 } else if kind(v) == "chatJoinResultRequestSent" {
                     Err("requested")
+                } else if v["failed_to_add_members"]
+                    .as_array()
+                    .is_some_and(|x| kind(v) == "failedToAddMembers" && !x.is_empty())
+                {
+                    Err("refused")
                 } else if kind(v) == "giftResaleResultPriceIncreased" {
                     // Nothing was bought, the user has not agreed to the new price.
                     Err("price")
@@ -1700,6 +1794,16 @@ impl Model {
                     send(self.page());
                     return;
                 }
+                // What was kept ended before a hole, and the place where the reading
+                // has stopped went with it: the chat is asked for from there.
+                let t = &mut self.thread;
+                let has = |m: &Message| m.deleted == 0 && m.id <= t.mark;
+                if t.mark != 0 && !t.end && !t.rows.values().any(has) {
+                    t.rows.clear();
+                    t.newer = true;
+                    send(self.page());
+                    return;
+                }
             } else {
                 rows.iter().for_each(|m| self.insert(m, false));
             }
@@ -1776,7 +1880,8 @@ impl Model {
                 if extra["from"] == 0 {
                     self.thread.pins.clear();
                 }
-                self.thread.pins.extend(pins::parse(v));
+                let more = self.pins(v);
+                self.thread.pins.extend(more);
                 self.dirty = true;
                 let next = num(&v["next_from_message_id"]);
                 if next != 0 && !list(&v["messages"]).is_empty() && self.thread.pins.len() < 1000 {
@@ -1967,12 +2072,17 @@ impl Model {
                         m.gift =
                             stars::Present::parse(&v["new_content"], m.out, m.date, &self.dialogs);
                         m.poll = manage::poll(&v["new_content"]);
+                        m.todo = perks::todo(&v["new_content"], &self.dialogs);
                         m.link = self.shelf.link(&v["new_content"]);
+                        let old = m.attachment.take();
                         m.attachment = if m.gift.is_some() {
                             Attachment::parse(&v["new_content"])
                         } else {
                             Attachment::shown(&v["new_content"], m.access)
                         };
+                        if let (Some(new), Some(old)) = (&mut m.attachment, old) {
+                            new.keep(old)
+                        }
                     } else {
                         m.edited = num(&v["edit_date"]) > 0;
                         m.buttons = bots::buttons(&v["reply_markup"]);
@@ -2068,6 +2178,7 @@ mod tests {
                 chat: scope,
                 text: "Potsangram".into(),
                 offset: String::new(),
+                tag: None,
             };
             let _ = service
                 .commands
@@ -2734,12 +2845,18 @@ mod tests {
         // All that the chat allows, without what needs Premium or costs stars.
         let shown = |v: Value| m.inspect_result(&v).unwrap();
         let list = shown(
-            json!({"@type":"availableReactions","allow_custom_emoji":true,"top_reactions":[{"type":own},{"type":star}],
-            "recent_reactions":[{"type":own}],"popular_reactions":[{"type":heart},{"type":{"@type":"reactionTypeEmoji","emoji":"🐳"},"needs_premium":true}]}),
+            json!({"@type":"availableReactions","allow_custom_emoji":true,"top_reactions":[{"type":{"@type":"reactionTypeEmoji","emoji":"👍"}},{"type":star}],
+            "recent_reactions":[{"type":own},{"type":{"@type":"reactionTypeEmoji","emoji":"👍"}}],"popular_reactions":[{"type":heart},{"type":{"@type":"reactionTypeEmoji","emoji":"🐳"},"needs_premium":true}]}),
         );
         assert_eq!(
             list,
-            json!({"any":true,"list":[{"emoji":"","custom":"5368324170671202286"},{"emoji":"❤","custom":null}]})
+            json!({"any":false,"list":[{"emoji":"👍","custom":null},{"emoji":"","custom":"5368324170671202286"},{"emoji":"❤","custom":null}]})
+        );
+        assert_eq!(
+            shown(
+                json!({"@type":"savedMessagesTags","tags":[{"tag":own,"label":"дела","count":2}]})
+            ),
+            json!([{"emoji":"","custom":"5368324170671202286","label":"дела","count":2}])
         );
         let react = |emoji: &str, custom: Option<&str>| {
             let action = Action::React {

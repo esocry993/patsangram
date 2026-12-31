@@ -3,12 +3,13 @@ import { useEffect, useState, type ReactNode } from "react"
 import { command, explain, type Account as Edit } from "./inbox"
 import { LeaveRow } from "./AccountList"
 import { Avatar } from "./Avatar"
+import { Appearance } from "./Appearance"
 import { Backdrop } from "./Backdrop"
 import { Badge } from "./Badge"
 import { Icon } from "./icons"
 import { quietly } from "./native"
 import { Sheet, type Point } from "./Picker"
-import { choosePicture, Crop } from "./PicturePick"
+import { chooseFace, Crop } from "./PicturePick"
 import { born, photos, profile, type Card } from "./Profile"
 import { Stickers } from "./Stickers"
 import { Shape } from "./Shapes"
@@ -24,27 +25,39 @@ const answers: Record<string, string> = {
 // Telegram tells about a change a moment later.
 const later = (reload: () => void) => setTimeout(reload, 500)
 
+type Face = { src: string; film: boolean }
 function Photo({
-  src,
+  src: { src, film },
   close,
   done,
 }: {
-  src: string
+  src: Face
   close: () => void
   done: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  useEffect(() => () => URL.revokeObjectURL(src), [src])
   return (
-    <Sheet title="Фото профиля" busy={busy} close={close}>
+    <Sheet
+      title={film ? "Видео профиля" : "Фото профиля"}
+      busy={busy}
+      close={close}
+    >
       {error && <p role="alert">{error}</p>}
       <Crop
         src={src}
+        film={film}
         busy={busy}
         cancel={close}
         save={(image) => {
           setBusy(true)
-          command({ kind: "account", edit: { kind: "photo", image } })
+          command({
+            kind: "account",
+            edit: film
+              ? { kind: "film", video: image }
+              : { kind: "photo", image },
+          })
             .then(() => {
               done()
               close()
@@ -143,12 +156,12 @@ export function OwnActions({
   // Makes a new own story.
   story: () => void
 }) {
-  const [source, setSource] = useState("")
+  const [source, setSource] = useState<Face>()
   return (
     <div className="card-actions">
       <button
         onClick={() =>
-          void choosePicture().then((src) => src && setSource(src))
+          void chooseFace().then((face) => face && setSource(face))
         }
       >
         <Shape name="camera" size={22} />
@@ -165,7 +178,7 @@ export function OwnActions({
       {source && (
         <Photo
           src={source}
-          close={() => setSource("")}
+          close={() => setSource(undefined)}
           done={() => later(reload)}
         />
       )}
@@ -397,11 +410,12 @@ function BirthdayBox({ card, ...rest }: Props) {
 export function Account({ me }: { me: number }) {
   const [card, setCard] = useState<Card>()
   const [failed, setFailed] = useState(false)
-  const [source, setSource] = useState("")
+  const [source, setSource] = useState<Face>()
   const [error, setError] = useState("")
   const [box, setBox] = useState<
-    "name" | "handle" | "bio" | "birthday" | "channel"
+    "name" | "handle" | "bio" | "birthday" | "channel" | "colours"
   >()
+  const [told, setTold] = useState("")
   const load = () =>
     void profile(me)
       .then(setCard)
@@ -432,6 +446,8 @@ export function Account({ me }: { me: number }) {
       () => setBox("channel"),
     ],
   ]
+  if (card.premium)
+    rows.push(["palette", "Цвета имени и профиля", "", () => setBox("colours")])
   const picture = (card.big || card.avatar) > 0
   const props = {
     card,
@@ -448,7 +464,7 @@ export function Account({ me }: { me: number }) {
           aria-label="Новое фото"
           title="Новое фото"
           onClick={() =>
-            void choosePicture().then((src) => src && setSource(src))
+            void chooseFace().then((face) => face && setSource(face))
           }
         >
           <Avatar
@@ -504,9 +520,27 @@ export function Account({ me }: { me: number }) {
       {source && (
         <Photo
           src={source}
-          close={() => setSource("")}
+          close={() => setSource(undefined)}
           done={() => later(load)}
         />
+      )}
+      {box === "colours" && (
+        <Sheet
+          title="Мои цвета"
+          busy={false}
+          close={() => setBox(undefined)}
+          kind="manage"
+        >
+          <Appearance
+            chat={{ id: me, kind: "me", title: card.title }}
+            report={(text) => {
+              setTold(text)
+              setTimeout(() => setTold(""), 2500)
+              later(load)
+            }}
+          />
+          {told && <p role="status">{told}</p>}
+        </Sheet>
       )}
       {box === "name" && <NameBox {...props} />}
       {box === "handle" && <HandleBox {...props} />}

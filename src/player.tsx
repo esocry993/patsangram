@@ -493,7 +493,14 @@ export function Voice({
   played,
   heard = true,
   failed = false,
-}: Playable & { waveform?: string; heard?: boolean; failed?: boolean }) {
+  more,
+}: Playable & {
+  waveform?: string
+  heard?: boolean
+  failed?: boolean
+  // What stands at its end.
+  more?: ReactNode
+}) {
   const { id, duration } = sound
   const now = useTrack(id)
   const mine = now.id === id
@@ -552,6 +559,7 @@ export function Voice({
           />
         </small>
       </div>
+      {more}
     </div>
   )
 }

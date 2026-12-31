@@ -3,6 +3,7 @@
 # Works on Linux, GitHub Actions runs exactly this file (.github/workflows/release.yml).
 #   scripts/release.sh            the result is in the folder release
 # UPDATE_REPO=owner/name lets the program look for new versions there.
+# STATS_HOST=counter.example.com gives it the anonymous count of installations, see server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD target=x86_64-pc-windows-gnu
@@ -15,6 +16,11 @@ if [ -n "${UPDATE_REPO:-}" ] && { [ -z "${TELEGRAM_API_ID:-}" ] || [ -z "${TELEG
   exit 1
 fi
 [ ! -e local ] || { echo "The folder local is only for a build of one's own" >&2; exit 1; }
+# Nobody may be told that nothing is counted when something is.
+if [ -n "${STATS_HOST:-}" ] && ! grep -q 'server/worker.js' docs/PRIVACY.md; then
+  echo "::error::STATS_HOST is set, but docs/PRIVACY.md does not tell about the count of installations" >&2
+  exit 1
+fi
 node scripts/privacy.mjs
 
 dll=node_modules/@prebuilt-tdlib/win32-x64/tdjson.dll
@@ -23,6 +29,7 @@ if [ ! -f "$dll" ]; then
   npm install --no-save --force --ignore-scripts "@prebuilt-tdlib/win32-x64@$tdlib"
 fi
 npm run build
+node scripts/privacy.mjs --files dist
 npm test
 
 # No folder of the computer that builds it stays in the program.

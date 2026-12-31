@@ -5,7 +5,14 @@ import { Icon } from "./icons"
 import { lang } from "./lang"
 import { onLeave } from "./ipc"
 import { get, quietly } from "./native"
-import { Cover, onlyCustom, sideways, type Sticker } from "./Stickers"
+import {
+  Cover,
+  drawCover,
+  onlyCustom,
+  sideways,
+  type Pack,
+  type Sticker,
+} from "./Stickers"
 
 // Telegram writes the heart without the sign that asks for a coloured picture.
 export const bare = (emoji: string) => emoji.replaceAll("\ufe0f", "")
@@ -48,19 +55,82 @@ const spare = (): Mood[] =>
     .split(" ")
     .map((name) => ({ name, file: null, emojis: search(name) }))
 let moods: Mood[] | undefined
+// The own sets of emoji. The ones known from before are shown at once and then asked for
+// again: a set may have been added on the phone.
+let symbols: Pack[] | undefined
 // The numbers of files belong to one account.
 onLeave(() => {
-  moods = undefined
+  moods = symbols = undefined
 })
+const askMoods = () =>
+  quietly<Mood[]>({ kind: "moods" }).then((m) => {
+    if (!m.length) throw m
+    return (moods = m)
+  })
+const askSymbols = () =>
+  quietly<Pack[]>({ kind: "packs", custom: true }).then((p) =>
+    JSON.stringify(p) === JSON.stringify(symbols) ? symbols! : (symbols = p),
+  )
+export function useSymbols(on = true) {
+  // Nothing while it is not known, whether there are any.
+  const [list, setList] = useState(symbols)
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    askSymbols()
+      .then((p) => live && setList(p))
+      .catch(() => live && setList((was) => was ?? []))
+    return () => {
+      live = false
+    }
+  }, [on])
+  return on ? list : none
+}
+const none: Pack[] = []
+// The window of reactions and the panel of emoji open complete: what they show first is asked
+// for and drawn while nothing else is going on.
+export function drawAhead() {
+  let live = true
+  const covers = async (list: [number | null, string?][]) => {
+    for (const one of list) if (live) await drawCover(...one).catch(() => {})
+  }
+  const timer = setTimeout(async () => {
+    const [m, p] = await Promise.allSettled([askMoods(), askSymbols()])
+    if (m.status === "fulfilled") await covers(m.value.map((x) => [x.file]))
+    if (p.status === "fulfilled")
+      await covers(p.value.slice(0, 12).map((x) => [x.cover, x.id]))
+  }, 1500)
+  return () => {
+    live = false
+    clearTimeout(timer)
+  }
+}
 
-// Category buttons and pack covers navigate inside the same list. Text alone filters it.
+// The one that is current stays in the middle of its strip.
+export function useMiddle(here: string) {
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const box = strip.current
+    const button = box?.querySelector<HTMLElement>('[aria-current="true"]')
+    if (!box || !button) return
+    const [all, one] = [box, button].map((e) => e.getBoundingClientRect())
+    box.scrollTo({
+      left: box.scrollLeft + one.left - all.left - (all.width - one.width) / 2,
+      behavior: still() ? "instant" : "smooth",
+    })
+  }, [here])
+  return strip
+}
+// Category buttons and pack covers navigate inside the same list, text filters it. The
+// reactions are one list without groups, as in Telegram: there a mood filters them too.
 export function useEmojiSearch(
   ready = true,
   allowed?: { emoji: string; custom: string | null }[],
 ) {
   const [text, setText] = useState("")
-  const [groups, setGroups] = useState(moods ?? [])
+  const [groups, setGroups] = useState(moods)
   const [here, setHere] = useState("")
+  const [felt, setFelt] = useState("")
   const list = useRef<HTMLDivElement>(null)
   const aim = useRef<string>(undefined)
   const frame = useRef(0)
@@ -68,12 +138,8 @@ export function useEmojiSearch(
     if (!ready) return
     if (moods) return setGroups(moods)
     let live = true
-    quietly<Mood[]>({ kind: "moods" })
-      .then((m) => {
-        if (!live) return
-        if (!m.length) throw m
-        setGroups((moods = m))
-      })
+    askMoods()
+      .then((m) => live && setGroups(m))
       .catch(() => live && setGroups(spare()))
     return () => {
       live = false
@@ -83,7 +149,7 @@ export function useEmojiSearch(
     const may =
       allowed &&
       new Set(allowed.filter((e) => !e.custom).map((e) => bare(e.emoji)))
-    return groups
+    return (groups ?? [])
       .map((m, i) => ({
         ...m,
         id: "mood" + i,
@@ -96,7 +162,7 @@ export function useEmojiSearch(
   const sections = () =>
     Array.from(
       list.current?.querySelectorAll<HTMLElement>(
-        ":scope > section:not([hidden])",
+        "section:is([data-group], [data-pack]):not([hidden])",
       ) ?? [],
     )
   const keyOf = (el?: HTMLElement) =>
@@ -168,7 +234,9 @@ export function useEmojiSearch(
         ),
       )
   }
-  const asking = !!text.trim()
+  const mood = categories.find((m) => m.id === (allowed ? felt : here))
+  const only = allowed && mood
+  const asking = !!text.trim() || !!only
   useEffect(() => {
     if (ready && !asking) look()
     return stop
@@ -180,7 +248,6 @@ export function useEmojiSearch(
     onPointerDown: stop,
     onKeyDown: stop,
   }
-  const mood = categories.find((m) => m.id === here)
   const [told, setTold] = useState<{ of: string; list: string[] }>()
   const word = text.trim().toLowerCase()
   // Telegram knows more words than the names here, slang and other languages too.
@@ -201,13 +268,15 @@ export function useEmojiSearch(
       clearTimeout(timer)
     }
   }, [word])
-  const settled = told?.of === word
+  const settled = !word || told?.of === word
   const found = useMemo(
     () =>
       once(
-        search(word).concat(told && told.of === word ? told.list : []),
+        word
+          ? search(word).concat(told?.of === word ? told.list : [])
+          : (only?.sense ?? []),
       ).slice(0, 200),
-    [word, told],
+    [word, told, only],
   )
   return {
     text,
@@ -216,13 +285,20 @@ export function useEmojiSearch(
     settled,
     asking,
     categories,
+    // Their places are kept until they are here.
+    awaited: !groups,
     here,
     track,
     go,
-    write: setText,
+    feel: (id: string) => (allowed ? setFelt(id === felt ? "" : id) : go(id)),
+    write: (text: string) => {
+      setText(text)
+      setFelt("")
+    },
     clear: () => {
-      if (text) setText("")
-      else go("")
+      setText("")
+      setFelt("")
+      if (!asking) go("")
     },
   }
 }
@@ -291,7 +367,7 @@ export function SearchLine({
         ref={input}
         type="search"
         // The moods beside it leave no place for more.
-        placeholder={list.length ? "Поиск" : label}
+        placeholder={list.length || s.awaited ? "Поиск" : label}
         aria-label="Поиск эмодзи"
         value={s.text}
         onChange={(e) => s.write(e.target.value)}
@@ -303,17 +379,18 @@ export function SearchLine({
           s.clear()
         }}
       />
-      {!s.text && list.length > 0 && (
+      {!s.text && (list.length > 0 || s.awaited) && (
         <div className="moods" role="group" aria-label="Настроения">
           <div onWheel={sideways}>
+            {s.awaited && Array.from({ length: 7 }, (_, i) => <i key={i} />)}
             {list.map((m) => (
               <button
                 key={m.name + m.file}
                 type="button"
                 title={m.name}
-                aria-pressed={s.here === m.id}
+                aria-pressed={s.mood === m}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => s.go(m.id)}
+                onClick={() => s.feel(m.id)}
               >
                 {m.file ? <Cover file={m.file} /> : m.emojis[0]}
               </button>

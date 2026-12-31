@@ -1,0 +1,130 @@
+/* What appears and disappears inside of a window or of a chat, see flow.ts. Only the picture
+   of what has gone is here for a moment, and how the plates of a chat change places. */
+@property --shade-high {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --shade-low {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.ebbing {
+  pointer-events: none;
+}
+/* The lower edge of the field stays, and what is above comes out from under the upper one. */
+.line-pill[data-growing] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: clip;
+}
+.line-pill[data-growing] > * {
+  flex: none;
+}
+.composer .ebbing.traded {
+  position: absolute;
+  margin: 0;
+}
+.composer > .ebbing.traded {
+  right: 10px;
+  left: 10px;
+}
+.composer > .ebbing.traded:is(p, .keys) {
+  bottom: 10px;
+}
+/* The same plates are already there under it. */
+.composer > .ebbing.traded:not(p, .keys) :is(.line-pill, .round),
+.composer > .ebbing.traded.line-pill {
+  background: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+.part-gone.leaving {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+}
+.part-gone.leaving:is(.composer, .read-only) {
+  bottom: 0;
+}
+.part-gone.leaving.read-only {
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  margin: 0;
+}
+.part-gone.leaving.chat-head {
+  top: 0;
+}
+:root:not([data-still]) {
+  /* The messages melt under the plates, and that edge goes together with them. */
+  .conversation[data-gliding] .scroll-area {
+    transition:
+      --shade-high 0.3s var(--soft),
+      --shade-low 0.3s var(--soft);
+  }
+  .composer .ebbing.traded:not(.keys) {
+    animation: fade-out 0.14s ease-out forwards !important;
+  }
+  .composer .ebbing.traded * {
+    animation: none;
+  }
+  .composer .ebbing.traded.round .icon {
+    animation: sink-icon 0.14s ease-out forwards;
+  }
+  /* Glass keeps its blur only while it fades by itself, not with what is around it. */
+  .part-gone.leaving:not(.read-only) {
+    animation: none !important;
+  }
+  .part-gone.read-only,
+  .composer .ebbing.keys button,
+  .part-gone.composer :is(.line-pill, .round:not(.line-pill *)),
+  .part-gone.chat-head > * {
+    animation: fade-out 0.14s ease-out forwards !important;
+  }
+  /* First the old one goes, then the new one comes. */
+  .composer[data-next] :is(.line-pill, .round:not(.line-pill *)),
+  .read-only[data-next],
+  .chat-head[data-next] > * {
+    animation: fade 0.22s ease-out 0.1s backwards;
+  }
+  /* Who is there and who is typing: other words come softly. */
+  .chat-head > .person > .detail > small {
+    animation: fade 0.24s ease-out;
+  }
+  .chat-head > .person > .detail > .ebbing {
+    position: absolute;
+    animation: fade-out 0.12s ease-out forwards;
+  }
+  .player-name > *,
+  .player-play > img {
+    animation: fade 0.24s ease-out;
+  }
+  aside > .find-more {
+    animation: fade 0.2s ease-out;
+  }
+  .recorder .line-field > p,
+  .recorder > p[role="alert"] {
+    animation: fade 0.2s ease-out;
+  }
+  input[type="checkbox"]:not([role="switch"]) {
+    transition:
+      background-color 0.16s ease-out,
+      box-shadow 0.16s ease-out;
+  }
+  .poll s {
+    transition: width 0.4s var(--soft);
+  }
+  .pick-bar[data-next]:not(.leaving) {
+    animation: rise 0.26s var(--ease) 0.1s backwards;
+  }
+}
+@keyframes sink-icon {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
