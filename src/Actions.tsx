@@ -221,33 +221,31 @@ export function Actions({
                   run: () => quote(spot.picked),
                 },
               rights?.edit &&
+                !m.rich &&
                 (m.plain || m.caption !== null) && {
                   icon: "edit",
                   label: "Изменить",
                   run: edit,
                 },
-              // Opens the next step in place of the menu, like the rows below.
-              rights?.stats && {
-                icon: "stats",
-                label: "Статистика",
-                stay: true,
-                run: () => setMode("stats"),
-              },
+            ]}
+          />
+          {rights?.pin && (
+            <button
+              className="row"
+              onClick={() =>
+                pinned
+                  ? void apply({ kind: "pin", on: false, both: true })
+                  : setMode("pin")
+              }
+            >
+              <Shape name="pin" size={20} />
+              <span>{pinned ? "Открепить" : "Закрепить"}</span>
+            </button>
+          )}
+          <Rows
+            close={close}
+            items={[
               pack && { icon: "sticker", label: "Набор стикеров", run: pack },
-              allowed &&
-                !!copied && {
-                  icon: "copy",
-                  label: spot.picked
-                    ? "Копировать выделенное"
-                    : "Копировать текст",
-                  run: () => void copy(copied),
-                },
-              allowed &&
-                !!spot.link && {
-                  icon: "link",
-                  label: "Копировать ссылку",
-                  run: () => void copy(spot.link!),
-                },
               !!saved &&
                 file.kind === "photo" &&
                 file.ready && {
@@ -284,6 +282,20 @@ export function Actions({
                     report("Не удалось сохранить файл. Выберите другое место."),
                   ),
               },
+              allowed &&
+                !!copied && {
+                  icon: "copy",
+                  label: spot.picked
+                    ? "Копировать выделенное"
+                    : "Копировать текст",
+                  run: () => void copy(copied),
+                },
+              allowed &&
+                !!spot.link && {
+                  icon: "link",
+                  label: "Копировать ссылку",
+                  run: () => void copy(spot.link!),
+                },
             ]}
           />
           {!locked && rights?.forward && (
@@ -292,17 +304,10 @@ export function Actions({
               <span>Переслать</span>
             </button>
           )}
-          {rights?.pin && (
-            <button
-              className="row"
-              onClick={() =>
-                pinned
-                  ? void apply({ kind: "pin", on: false, both: true })
-                  : setMode("pin")
-              }
-            >
-              <Shape name="pin" size={20} />
-              <span>{pinned ? "Открепить" : "Закрепить"}</span>
+          {(rights?.local || rights?.all) && (
+            <button className="row danger" onClick={() => setMode("delete")}>
+              <Icon name="trash" size={20} />
+              <span>Удалить</span>
             </button>
           )}
           {m.state !== "pending" && (
@@ -323,12 +328,18 @@ export function Actions({
               <span>История правок</span>
             </button>
           )}
-          {(rights?.local || rights?.all) && (
-            <button className="row danger" onClick={() => setMode("delete")}>
-              <Icon name="trash" size={20} />
-              <span>Удалить</span>
-            </button>
-          )}
+          <Rows
+            close={close}
+            items={[
+              // Opens the next step in place of the menu, like the rows below.
+              rights?.stats && {
+                icon: "stats",
+                label: "Статистика",
+                stay: true,
+                run: () => setMode("stats"),
+              },
+            ]}
+          />
           {rights?.read && (
             <ReadLine
               seen={seen}

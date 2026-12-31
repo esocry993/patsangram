@@ -6,6 +6,16 @@ const schema = readFileSync(
   "utf8",
 )
 for (const [method, field] of Object.entries({
+  setBusinessConnectedBot: "bot",
+  deleteBusinessConnectedBot: "bot_user_id",
+  toggleHasSponsoredMessagesEnabled: "has_sponsored_messages_enabled",
+  editBusinessChatLink: "link_info",
+  getBusinessChatLinkInfo: "link_name",
+  loadQuickReplyShortcutMessages: "shortcut_id",
+  editQuickReplyMessage: "input_message_content",
+  deleteQuickReplyShortcutMessages: "message_ids",
+  setQuickReplyShortcutName: "name",
+  sendQuickReplyShortcutMessages: "shortcut_id",
   setTdlibParameters: "database_encryption_key",
   setAuthenticationPhoneNumber: "phone_number",
   checkAuthenticationCode: "code",
@@ -65,6 +75,10 @@ for (const [method, field] of Object.entries({
 
 // Received objects have no optional input fields.
 for (const [type, field] of Object.entries({
+  updateQuickReplyShortcutMessages: "messages: Array<quickReplyMessage>",
+  businessRecipients: "exclude_selected: boolean",
+  userTypeBot: "can_connect_to_business: boolean",
+  businessInfo: "local_opening_hours?: businessOpeningHours",
   messageAnimatedEmoji: "animated_emoji: animatedEmoji",
   animatedEmoji: "is_regular_emoji: boolean",
   sticker: "full_type: StickerFullType",

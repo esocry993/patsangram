@@ -250,7 +250,7 @@ pub async fn pay_page(app: AppHandle, url: String) -> Result<Value, ()> {
     {
         return Err(());
     }
-    let title = |u: &Url| format!("Оплата · {}", u.host_str().unwrap_or_default());
+    let title = |u: &Url| crate::say!("Оплата · {0}", u.host_str().unwrap_or_default());
     let (tx, rx) = oneshot::channel();
     let answer: Answer = std::sync::Arc::new(Mutex::new(Some(tx)));
     let (moved, closed) = (answer.clone(), answer);

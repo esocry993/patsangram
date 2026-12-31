@@ -103,6 +103,8 @@ export interface Message {
   }
   entities: Entity[]
   plain: boolean
+  // Made of blocks in another program, it cannot be edited here.
+  rich?: boolean
   caption: string | null
   reactions: (Emote & {
     paid: boolean
@@ -170,6 +172,8 @@ export type Past = {
   video: boolean
   reason: "" | "missed" | "declined" | "lost"
   duration: number
+  // With several people at once, only in the list of calls.
+  group?: boolean
 }
 export type Call = {
   id: number
@@ -511,7 +515,12 @@ let sent = -Infinity
 // The user can write on another device too, and that does not move the chat here.
 export const sentHere = () => performance.now() - sent < 15_000
 export const command = (command: Command) => {
-  if (sends.includes(command.kind)) sent = performance.now()
+  if (
+    sends.includes(command.kind) ||
+    (command.kind === "set" &&
+      command.name === "sendQuickReplyShortcutMessages")
+  )
+    sent = performance.now()
   return invoke<void>("messaging", { command })
 }
 

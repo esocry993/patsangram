@@ -11,6 +11,14 @@ export const chapters = (markdown: string) =>
       return { version, date, small, lines: notes(rest.join("\n")) }
     })
 
+// The page of a release is in Russian, the other languages lie below it in comments. They
+// are made by scripts/notes.mjs.
+export const told = (page: string, lang: string) => {
+  const part = (lang: string) =>
+    new RegExp(`<!-- ${lang}\\s([\\s\\S]*?)-->`).exec(page)?.[1]
+  // A language that is not there reads English, but never Russian.
+  return notes(lang === "ru" ? page : (part(lang) ?? part("en") ?? ""))
+}
 // The list of changes of a release, as it is written on GitHub: headings, points, text.
 export type Line = { kind: "head" | "point" | "text"; text: string }
 export function notes(markdown: string): Line[] {

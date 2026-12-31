@@ -1,6 +1,20 @@
 const assert = require("node:assert/strict")
 const { file, message } = require("./mock.cjs")
 module.exports = {
+  async "a profile has the name and the photo of the list before the answer comes"(p) {
+    await p.evaluate(() => (window.slow = true))
+    await p.getByLabel("Открыть профиль").click()
+    const sheet = p.locator(".sheet.profile")
+    const place = () => sheet.locator(".portrait h2 span").first().boundingBox()
+    await sheet.locator(".portrait h2", { hasText: "Тест" }).waitFor()
+    await sheet.getByText("Загрузка…").waitFor()
+    await p.waitForTimeout(300)
+    const before = await place()
+    await p.evaluate(() => window.late())
+    await sheet.getByText("Имя пользователя").waitFor()
+    const after = await place()
+    assert.ok(Math.abs(before.y - after.y) < 1 && Math.abs(before.height - after.height) < 1, JSON.stringify([before, after]))
+  },
   async "steady media while scrolling"(p) {
     let loads = 0
     await p.route("**/*photo1.jpg*", async (r) => {

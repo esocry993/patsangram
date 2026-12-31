@@ -22,7 +22,14 @@ type Invite = {
   photo: Attachment | null
   people: { id: number; title: string; avatar: number }[]
 }
+type BusinessDraft = {
+  kind: "business"
+  chat: number
+  draft: string
+  entities?: import("./format").Entity[]
+}
 type Found =
+  | BusinessDraft
   | { kind: "chat"; chat: number; draft?: string }
   | { kind: "user"; user: number; draft?: string }
   | { kind: "message"; chat: number; id: number }
@@ -40,8 +47,10 @@ export function Follow({
   person,
   search,
   room,
+  business,
   report,
 }: {
+  business: (link: BusinessDraft) => void
   chat?: Dialog
   dialogs: Dialog[]
   person: (id: number) => void
@@ -60,7 +69,8 @@ export function Follow({
       return report("Не удалось открыть ссылку. Проверьте соединение.")
     }
     const fail = (e: unknown) => report(explain(e))
-    if (found.kind === "invite") setInvite(found)
+    if (found.kind === "business") now.current.business(found)
+    else if (found.kind === "invite") setInvite(found)
     else if (found.kind === "pack") setPack(found.id)
     else if (found.kind === "room") room(found.link)
     else if (found.kind === "user") person(found.user)
@@ -82,8 +92,8 @@ export function Follow({
       report("По этой ссылке ничего нет или она устарела.")
     else window.open(url, "_blank", "noopener,noreferrer")
   }
-  const now = useRef({ follow, chat, search, report })
-  now.current = { follow, chat, search, report }
+  const now = useRef({ follow, chat, search, report, business })
+  now.current = { follow, chat, search, report, business }
   useEffect(() => {
     const pressed = (e: MouseEvent) => {
       const a = (e.target as Element).closest?.<HTMLAnchorElement>("a[href]")

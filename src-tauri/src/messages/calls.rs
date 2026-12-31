@@ -52,6 +52,8 @@ pub struct Past {
     video: bool,
     reason: &'static str,
     duration: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    group: bool,
 }
 fn reason(v: &Value) -> &'static str {
     match kind(v) {
@@ -67,6 +69,22 @@ impl Past {
             video: c["is_video"] == true,
             reason: reason(&c["discard_reason"]),
             duration: num(&c["duration"]),
+            group: false,
+        })
+    }
+    // In the list of calls those of several people stand among the others.
+    pub fn any(c: &Value) -> Option<Self> {
+        Self::parse(c).or_else(|| {
+            (kind(c) == "messageGroupCall").then(|| Self {
+                video: c["is_video"] == true,
+                reason: if c["was_missed"] == true {
+                    "missed"
+                } else {
+                    ""
+                },
+                duration: num(&c["duration"]),
+                group: true,
+            })
         })
     }
 }

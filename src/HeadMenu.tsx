@@ -123,15 +123,6 @@ export function HeadMenu({
     )
   const items: Item[] = [
     !chat.saved && {
-      icon: "info",
-      label: user
-        ? "Профиль"
-        : channel
-          ? "Информация о канале"
-          : "Информация о группе",
-      run: info,
-    },
-    !chat.saved && {
       icon: chat.muted ? "volume" : "mute",
       label: chat.muted ? "Включить звук" : "Выключить звук",
       run: () =>
@@ -140,6 +131,15 @@ export function HeadMenu({
           chat: chat.id,
           action: { kind: "mute", seconds: chat.muted ? 0 : FOREVER },
         }).catch((e) => report(explain(e))),
+    },
+    !chat.saved && {
+      icon: "info",
+      label: user
+        ? "Профиль"
+        : channel
+          ? "Информация о канале"
+          : "Информация о группе",
+      run: info,
     },
     (may.info || may.restrict || may.invite) && {
       icon: "gear",
@@ -153,11 +153,6 @@ export function HeadMenu({
         label: "Участники",
         ...step("members"),
       },
-    may.stats && {
-      icon: "stats",
-      label: "Статистика",
-      ...step("stats"),
-    },
     may.story && { icon: "story", label: "Новая история", ...step("story") },
     may.stories && {
       icon: "stories",
@@ -170,6 +165,7 @@ export function HeadMenu({
       ...step("boost"),
     },
     may.poll && { icon: "poll", label: "Создать опрос", ...step("poll") },
+    user && { icon: "photo", label: "Обои чата", run: wall },
     !!may.discussion && {
       icon: "talk",
       label: channel ? "Группа обсуждения" : "Канал этой группы",
@@ -180,6 +176,12 @@ export function HeadMenu({
       label: "Сообщения каналу",
       run: () => visit(may.direct!),
     },
+    may.export && {
+      icon: "save",
+      label: "Экспорт истории",
+      ...step("export"),
+    },
+    "line",
     person && { icon: "video", label: "Видеозвонок", run: call },
     person && {
       icon: chat.contact ? "edit" : "user",
@@ -187,29 +189,28 @@ export function HeadMenu({
       run: contact,
     },
     person && { icon: "gift", label: "Подарить подарок", run: gift },
-    user && { icon: "photo", label: "Обои чата", run: wall },
     (person || (chat.kind !== "user" && may.info)) && {
       icon: "clock",
       label: "Автоудаление…",
       ...step("timer"),
     },
+    may.stats && {
+      icon: "stats",
+      label: "Статистика",
+      ...step("stats"),
+    },
     { icon: "history", label: "Удалённые сообщения", run: kept },
-    may.export && {
-      icon: "save",
-      label: "Экспорт истории",
-      ...step("export"),
-    },
     "line",
-    may.clear && {
-      icon: "broom",
-      label: "Очистить историю",
-      ...step("clear"),
-    },
     person && {
       icon: "block",
       label: chat.blocked ? "Разблокировать" : "Заблокировать",
       danger: !chat.blocked,
       ...step("block"),
+    },
+    may.clear && {
+      icon: "broom",
+      label: "Очистить историю",
+      ...step("clear"),
     },
     user && {
       icon: "trash",

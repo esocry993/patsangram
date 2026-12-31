@@ -1,6 +1,7 @@
 // The part of CHANGELOG.md about one version: node scripts/notes.mjs v1.2.3
-// Fails when the version differs from the one inside the programs or is not described.
-import { readFileSync } from "node:fs"
+// Fails when the version differs from the one inside the programs or is not described. The
+// same in other languages follows in comments, the program shows it, see src/notes.ts.
+import { readdirSync, readFileSync } from "node:fs"
 import { called } from "./version.mjs"
 
 const read = (path) => readFileSync(new URL("../" + path, import.meta.url), "utf8")
@@ -13,12 +14,29 @@ const places = {
   "src-tauri/Cargo.lock": /name = "potsangram"\r?\nversion = "(.+)"/.exec(read("src-tauri/Cargo.lock"))[1],
 }
 const other = Object.entries(places).filter(([, found]) => found !== version)
-const notes = read("CHANGELOG.md")
-  .split(/^## /m)
-  .find((part) => part.split(/\r?\n/)[0].split(" · ")[0].trim() === called(version))
-if (other.length || !notes) {
+const chapter = (path) =>
+  read(path)
+    .split(/^## /m)
+    .find((part) => part.split(/\r?\n/)[0].split(" · ")[0].trim() === called(version))
+    ?.split(/\r?\n/)
+    .slice(1)
+    .join("\n")
+    .trim()
+const points = (text) => text?.match(/^- /gm)?.length
+const notes = chapter("CHANGELOG.md")
+const languages = readdirSync(new URL("../words/news", import.meta.url)).map((f) => [f.slice(0, -3), chapter("words/news/" + f)])
+const poor = languages.filter(([, text]) => points(text) !== points(notes))
+if (other.length || !notes || poor.length) {
   for (const [place, found] of other) console.error(`${place}: ${found}, not ${version}`)
   if (!notes) console.error(`CHANGELOG.md does not describe ${called(version)}`)
+  for (const [lang] of poor) console.error(`words/news/${lang}.md does not tell the same about ${called(version)}`)
   process.exit(1)
 }
-console.log(notes.split(/\r?\n/).slice(1).join("\n").trim())
+// Programs up to 0.9.2.1 read the page only to the line.
+const page = [notes, "---", ...languages.map(([lang, text]) => `<!-- ${lang}\n${text}\n-->`)].join("\n\n")
+// The program and GitHub read no further, the last languages would be left without their news.
+if (page.length > 124_000) {
+  console.error(`The page has ${page.length} letters, more than 124000`)
+  process.exit(1)
+}
+console.log(page)

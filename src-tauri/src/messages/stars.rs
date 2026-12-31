@@ -1,4 +1,5 @@
 use super::*;
+use crate::words::say;
 
 // A gift inside a message. Its picture is the attachment of the message.
 #[derive(Clone, Serialize)]
@@ -144,30 +145,34 @@ pub fn facts(g: &Value, unique: bool, dialogs: &Dialogs) -> Value {
         let limits = &g["overall_limits"];
         return json!({"total":num(&limits["total_count"]),"left":num(&limits["remaining_count"])});
     }
-    let traits: Vec<_> = [("Модель", "model"), ("Фон", "backdrop"), ("Узор", "symbol")]
-        .iter()
-        .filter(|(_, key)| !string(&g[key]["name"]).is_empty())
-        .map(|(label, key)| {
-            let rarity = &g[key]["rarity"];
-            let rare = match kind(rarity) {
-                "upgradedGiftAttributeRarityUncommon" => "необычный".into(),
-                "upgradedGiftAttributeRarityRare" => "редкий".into(),
-                "upgradedGiftAttributeRarityEpic" => "эпический".into(),
-                "upgradedGiftAttributeRarityLegendary" => "легендарный".into(),
-                _ if num(&rarity["per_mille"]) > 0 => {
-                    let n = num(&rarity["per_mille"]);
-                    let tenth = if n % 10 > 0 {
-                        format!(",{}", n % 10)
-                    } else {
-                        String::new()
-                    };
-                    format!("{}{tenth}%", n / 10)
-                }
-                _ => String::new(),
-            };
-            json!({"label":label,"name":g[key]["name"],"rare":rare})
-        })
-        .collect();
+    let traits: Vec<_> = [
+        (say("Модель"), "model"),
+        (say("Фон"), "backdrop"),
+        (say("Узор"), "symbol"),
+    ]
+    .iter()
+    .filter(|(_, key)| !string(&g[key]["name"]).is_empty())
+    .map(|(label, key)| {
+        let rarity = &g[key]["rarity"];
+        let rare = match kind(rarity) {
+            "upgradedGiftAttributeRarityUncommon" => say("необычный").into(),
+            "upgradedGiftAttributeRarityRare" => say("редкий").into(),
+            "upgradedGiftAttributeRarityEpic" => say("эпический").into(),
+            "upgradedGiftAttributeRarityLegendary" => say("легендарный").into(),
+            _ if num(&rarity["per_mille"]) > 0 => {
+                let n = num(&rarity["per_mille"]);
+                let tenth = if n % 10 > 0 {
+                    format!(",{}", n % 10)
+                } else {
+                    String::new()
+                };
+                format!("{}{tenth}%", n / 10)
+            }
+            _ => String::new(),
+        };
+        json!({"label":label,"name":g[key]["name"],"rare":rare})
+    })
+    .collect();
     let first = &g["original_details"];
     let mut owner = someone(&g["owner_id"], dialogs);
     if owner.is_null() && !string(&g["owner_name"]).is_empty() {

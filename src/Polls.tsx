@@ -178,7 +178,7 @@ export function PollMaker({
               )}
               <input
                 aria-label={"Ответ " + (i + 1)}
-                placeholder={i > 1 ? "Ещё ответ" : "Ответ"}
+                placeholder={i > 1 ? "Ещё ответ" : "Ответ¦опрос"}
                 maxLength={100}
                 value={o}
                 onChange={(e) => write(i, e.target.value)}

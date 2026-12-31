@@ -1,3 +1,5 @@
+import { locale } from "./lang.ts"
+
 export type Presence = {
   kind: string
   at: number
@@ -56,15 +58,14 @@ export function stamp(at: number, now = Date.now()) {
     year: "2-digit",
   })
 }
+const forms = new Intl.PluralRules(locale)
 export function plural(n: number, one: string, few: string, many: string) {
-  const [a, b] = [n % 10, n % 100]
-  const word =
-    a === 1 && b !== 11
-      ? one
-      : a >= 2 && a <= 4 && (b < 12 || b > 14)
-        ? few
-        : many
-  return n.toLocaleString("ru") + " " + word
+  const form = forms.select(n)
+  return (
+    n.toLocaleString("ru") +
+    " " +
+    (form === "one" ? one : form === "few" ? few : many)
+  )
 }
 export function status(p: Presence | undefined, now = Date.now()) {
   switch (p?.kind) {
@@ -123,7 +124,9 @@ export function spell(seconds: number) {
 }
 // When a message was read: "сегодня в 02:16".
 export function moment(at: number, now = Date.now()) {
-  return day(at, now).toLowerCase() + " в " + time(at)
+  // Only the first letter: months are written with a capital one in English and German.
+  const date = day(at, now)
+  return date[0].toLowerCase() + date.slice(1) + " в " + time(at)
 }
 export function size(bytes: number) {
   if (!bytes) return ""

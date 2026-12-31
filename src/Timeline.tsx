@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react"
+import { EmptyBusiness } from "./BusinessProfile"
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 import {
   command,
@@ -778,7 +779,9 @@ export function Timeline({
             }}
           />
         ) : !data.fetching && !data.problem ? (
-          <div className="pill empty-chat">
+          chat.kind === "user" && !chat.saved && data.presence.kind !== "bot" ? (
+            <EmptyBusiness key={chat.id} id={chat.id} write={chat.write} report={report} />
+          ) : <div className="pill empty-chat">
             {chat.saved
               ? "Здесь можно хранить заметки и пересланное"
               : "Сообщений пока нет"}

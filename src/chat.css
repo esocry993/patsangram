@@ -133,8 +133,12 @@ aside > header .flat {
     transform: scale(0.7);
   }
 }
-[data-square] :is(.live-ring, .portrait-photo.ring)::before {
+[data-square] .live-ring::before {
   border-radius: calc(26% + 2px);
+}
+/* In a profile the photo is always a circle: the light and the symbols go around it. */
+.portrait {
+  --face-radius: 50%;
 }
 .own-live .avatar {
   width: 26px;
@@ -532,6 +536,11 @@ input[type="search"]::-webkit-search-cancel-button {
 .hint {
   padding: 14px;
   text-align: center;
+}
+/* Nothing in the list: the words stand where the chats would be. */
+.hint[data-empty] {
+  position: absolute;
+  inset: 46% 0 auto;
 }
 .grip {
   position: absolute;
@@ -1125,6 +1134,15 @@ input[type="search"]::-webkit-search-cancel-button {
 .bare .meta.over {
   bottom: 2px;
   right: 2px;
+}
+/* With reactions or comments below, the time of a round video or a sticker has a line of its
+   own between them and never lies on them. */
+.bubble.bare:has(> :is(.reaction-row, .comment-link)) > .meta.over {
+  position: relative;
+  inset: auto;
+  display: flex;
+  width: fit-content;
+  margin: 4px 0 0 auto;
 }
 .length {
   top: 7px;
@@ -3270,7 +3288,8 @@ aside[data-slim] > .update {
 }
 .poll em {
   flex: none;
-  width: 40px;
+  width: 44px;
+  white-space: nowrap;
   font-style: normal;
   font-weight: 600;
   text-align: right;
@@ -3498,16 +3517,184 @@ aside[data-slim] > .update {
 .week {
   display: grid;
 }
-.week > div > span {
+.business-coin {
+  width: 100%;
+  display: grid;
+  place-items: center;
+  perspective: 420px;
+  margin-bottom: 10px;
+}
+.business-coin i {
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(35deg, #438cff, #9054ff 50%, #ee79cf);
+  box-shadow:
+    inset 0 0 0 5px #ffffff38,
+    inset 0 1px 2px #ffeffc,
+    3px 3px #8342d8,
+    5px 5px #7335c7,
+    6px 6px #6431bb;
+  transform: rotateX(var(--tilt, 0deg)) rotateY(var(--turn, -12deg));
+  transition: transform 0.2s var(--ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .business-coin i {
+    transition: none;
+    transform: none;
+  }
+}
+.business-intro {
+  gap: 10px;
+  padding-top: 10px;
+}
+.business-intro > i {
+  width: 58px;
+  height: 58px;
+  border-radius: 17px;
+  display: grid;
+  place-items: center;
+  color: white;
+}
+.part:has(> .business-row),
+.business-fields .part {
+  grid-template-columns: minmax(0, 1fr);
+}
+.part .row.business-row,
+.business-fields .row {
+  min-width: 0;
+}
+.sheet .part .business-row > span:not(.stars) {
+  min-width: 0;
+  white-space: normal;
+}
+.part .business-row em {
+  max-width: 24%;
+}
+.business-row > i .icon {
+  color: #fff;
+}
+[data-still] .business-coin i {
+  transition: none;
+  transform: none;
+}
+.facts .business-map,
+.business-fields .business-map {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 6px 8px;
+  padding: 10px 14px;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.business-fields {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.business-fields h4 {
+  margin: 4px 10px -4px;
+  font-size: 13px;
   color: var(--dim);
 }
-.sheet .week input[type="time"] {
-  width: 110px;
+.business-fields .wide {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
+.business-fields .row.plain small {
+  color: var(--dim);
+}
+.business-fields .business-copy {
+  font-size: 13px;
+}
+.business-fields .reply-line textarea {
+  min-width: 0;
+}
+.business-fields .danger {
+  min-height: 38px;
+}
+.business-fields .part.week em {
+  max-width: 55%;
+}
+.business-fields .week em span,
+.business-day span span {
+  display: block;
+  white-space: nowrap;
+}
+.business-fields .week .row + .row::before {
+  left: 14px;
+}
+.business-fields :is(textarea, input:not([type="checkbox"]), select) {
+  min-width: 0;
+  width: 100%;
+}
+.business-fields .row.plain :is(span, small),
+.business-row em {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.business-fields .part.week em {
+  white-space: normal;
+  text-align: right;
+  line-height: 1.4;
+}
+.business-range,
+.business-day {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.business-day {
+  margin-top: 7px;
+  font-size: 13px;
+}
+.business-day span {
+  text-align: right;
+}
+.business-range label {
+  min-width: 0;
+}
+.business-range input {
+  width: 100%;
+}
+.business-stickers .packs {
+  height: min(420px, 60vh);
+  min-width: 0;
+}
+.business-welcome {
+  margin: auto;
+  width: min(290px, 90%);
+  border-radius: 18px;
+  background: var(--card);
+  padding: 18px;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.business-welcome > span {
+  font-size: 14px;
+  color: var(--dim);
+  white-space: pre-wrap;
+}
+.business-welcome > :is(div, button) {
+  display: grid;
+  place-items: center;
+  width: 110px;
+  height: 110px;
+  color: var(--accent);
+}
+.business-welcome :is(img, video, canvas) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .sheet .stack select {
   width: 100%;
   /* The padding with the usual height cut the letters. */
@@ -4284,12 +4471,13 @@ aside[data-slim] > .update {
   right: 12px;
   width: 30px;
   height: 30px;
-  background: var(--press);
+  /* Only the sign itself, the circle comes under the pointer. */
+  background: none;
   color: color-mix(in srgb, var(--text) 70%, transparent);
 }
 .sheet.box > header .flat .icon {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 .sheet.box > header .flat:hover:enabled,
 .step-back.step-back:hover:enabled {
@@ -4471,6 +4659,22 @@ aside[data-slim] > .update {
   gap: 0;
   padding: 5px;
 }
+/* A menu is glanced at: its words are smaller and quieter than those of a window. */
+.context .row {
+  gap: 12px;
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0;
+}
+.context .row:not(.danger, [aria-pressed="true"]) {
+  color: color-mix(in srgb, var(--text) 92%, transparent);
+}
+.context .row > .icon {
+  width: 18px;
+  height: 18px;
+}
 .row {
   display: flex;
   align-items: center;
@@ -4529,13 +4733,13 @@ div.read-line:hover {
     sans-serif;
 }
 .context .row .icon {
-  color: color-mix(in srgb, var(--text) 88%, transparent);
+  color: color-mix(in srgb, var(--text) 66%, transparent);
 }
 .context .row:is(.danger, [aria-pressed="true"]) .icon {
   color: inherit;
 }
 .context hr {
-  margin: 5px 9px;
+  margin: 4px 10px;
   border-color: var(--line);
 }
 /* The reactions stand above the actions. */
@@ -5067,8 +5271,8 @@ div.read-line:hover {
 .part .row > span:not(.stars) {
   min-width: max-content;
 }
-/* Rows without an icon, their text may be long. */
-.part .row.plain > span:not(.stars) {
+/* Rows whose text may be long. */
+.part .row:is(.plain, .feature) > span:not(.stars) {
   min-width: 0;
 }
 .part .row.plain small {
@@ -5125,9 +5329,33 @@ div.read-line:hover {
 .drawer > header {
   display: none;
 }
+/* There is no strip at the edge of a menu. The rows of the main one come closer in a low window,
+   so that all of them are seen: 326 is everything above, below and between them. */
+:is(.context, .drawer) > .sheet-body {
+  scrollbar-width: none;
+}
+/* With the list of accounts open it may still be longer than the window: the last row that is
+   seen melts, so that more is expected under it. Nothing to scroll, nothing melts. */
+@property --more {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 .drawer > .sheet-body {
   gap: 0;
   padding: 0;
+  mask: linear-gradient(#000 calc(100% - var(--more)), transparent);
+  animation: more 1s linear both;
+  animation-timeline: scroll(self);
+}
+@keyframes more {
+  from,
+  70% {
+    --more: 46px;
+  }
+  to {
+    --more: 0px;
+  }
 }
 .drawer nav {
   display: grid;
@@ -5135,7 +5363,7 @@ div.read-line:hover {
   padding: 10px 8px;
 }
 .drawer .row {
-  min-height: 42px;
+  min-height: clamp(34px, calc((100dvh - 326px) / 10), 42px);
   gap: 18px;
   padding-inline: 14px;
   border-radius: 10px;
@@ -5156,6 +5384,68 @@ div.read-line:hover {
   left: -8px;
   height: 1px;
   background: var(--line);
+}
+/* What only Potsangram has stands under a line of its own. */
+.drawer nav .row.own {
+  position: relative;
+  margin-top: 13px;
+}
+.drawer nav .row.own::before {
+  content: "";
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  left: -8px;
+  height: 1px;
+  background: var(--line);
+}
+.drawer nav .toggle {
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin-left: auto;
+  border-radius: 10px;
+  background: rgb(128 140 152 / 45%);
+  transition: background 0.18s var(--soft);
+}
+.drawer nav .toggle::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 2px;
+  border-radius: 50%;
+  background: #fff;
+  transition: translate 0.18s var(--soft);
+}
+.drawer nav [aria-checked="true"] .toggle {
+  background: var(--accent);
+}
+.drawer nav [aria-checked="true"] .toggle::before {
+  translate: 14px 0;
+}
+.calls small {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.calls small .icon {
+  flex: none;
+  stroke-width: 2.3;
+}
+.calls .answered .icon {
+  color: var(--good);
+}
+.calls :is(.missed, .missed .icon) {
+  color: var(--danger);
+}
+.calls .with-badge em {
+  color: var(--dim);
+  font-style: normal;
+}
+.calls .person-line > .flat {
+  flex: none;
+  color: var(--accent);
 }
 .drawer-head {
   display: grid;
@@ -5345,6 +5635,16 @@ div.read-line:hover {
 }
 .option > span {
   flex: 1;
+}
+.tongues-list .option {
+  cursor: pointer;
+}
+.sheet .tongues-list .option input[type="radio"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0 2px;
+  accent-color: var(--accent);
 }
 .option small {
   display: block;
@@ -6763,9 +7063,6 @@ span.cover :is(img, video, canvas) {
   gap: var(--gap);
   min-height: 100%;
 }
-.profile:not(.inner) .place {
-  padding-bottom: 14px;
-}
 .profile.inner .place,
 .profile.inner:not(.covered) .sheet-body > :not(.place) {
   padding-inline: 14px;
@@ -7025,16 +7322,20 @@ span.cover :is(img, video, canvas) {
   margin: -3px 0 -2px;
   padding: 2px 10px;
   border-radius: 12px;
-  background: rgb(0 0 0 / 22%);
+  background: var(--card);
   color: var(--text);
   font-size: 12.5px;
   line-height: 20px;
 }
-.hero.painted .song-pill {
-  color: #fff;
-}
 .song-pill:hover {
   background: rgb(128 140 152 / 24%);
+}
+.hero.painted .song-pill {
+  background: rgb(0 0 0 / 22%);
+  color: #fff;
+}
+.hero.painted .song-pill:hover {
+  background: rgb(0 0 0 / 34%);
 }
 .song-pill > span {
   min-width: 0;
@@ -7456,10 +7757,27 @@ span.cover :is(img, video, canvas) {
   top: 55px;
   display: flex;
   gap: 18px;
-  margin: 0 -20px;
-  padding: 0 20px;
+  margin: 0 -18px;
+  padding: 0 18px;
   border-block: 1px solid var(--edge);
+  container-type: scroll-state;
+}
+/* Its ground comes only with the rows that go under it, and reaches up to the edge of the
+   window: nothing is seen between the title and the tabs. */
+.stars-tabs::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -56px 0 0;
+  opacity: 0;
+  pointer-events: none;
   background: var(--menu);
+  transition: opacity var(--quick);
+}
+@container scroll-state(stuck: top) {
+  .stars-tabs::before {
+    opacity: 1;
+  }
 }
 .stars-tabs button {
   padding: 12px 0 10px;
@@ -8276,7 +8594,8 @@ span.cover :is(img, video, canvas) {
   .status-sheet[open] {
     transform-origin: 50% 0;
   }
-  /* It comes out of its button and goes back into it, the rows follow one another. */
+  /* It comes out of its button and goes back into it the same way: the rows follow one
+     another down, and leave from the last to the first. */
   .drawer[open],
   .drawer.leaving {
     transform-origin: 20px -26px;
@@ -8315,14 +8634,18 @@ span.cover :is(img, video, canvas) {
   }
   .leaving.drawer {
     box-shadow: var(--lift-high);
-    animation: lift-menu 0.32s var(--leave) forwards !important;
+    animation: lift-menu 0.46s var(--leave) forwards !important;
+  }
+  .leaving.drawer nav > * {
+    animation: lift-row 0.17s cubic-bezier(0.25, 0.1, 0.6, 1)
+      calc(var(--rest, 0) * 22ms) both !important;
+  }
+  .leaving.peek {
+    animation: close-peek 0.34s var(--leave) forwards !important;
   }
   .leaving.context,
   .leaving.emoji-panel {
     animation: close-menu var(--menu-out) var(--leave) forwards !important;
-  }
-  :is(.leaving.context, .leaving.drawer, .leaving.emoji-panel) > * {
-    animation: fade-out calc(var(--menu-out) * 0.75) ease-in forwards !important;
   }
   /* The messages are already there under it. */
   .splash.leaving {
@@ -8559,8 +8882,8 @@ span.cover :is(img, video, canvas) {
     opacity: 0;
   }
 }
-/* It goes back into its button. The plate stays whole at first: glass that is half gone
-   shows sharp words through its own. */
+/* What closes goes back the way it came: the same corner, the same size at the end. The
+   plate stays whole at first: glass that is half gone shows sharp words through its own. */
 @keyframes close-menu {
   from {
     opacity: var(--from-opacity, 1);
@@ -8571,7 +8894,7 @@ span.cover :is(img, video, canvas) {
   }
   to {
     opacity: 0;
-    transform: scale(0.76);
+    transform: scale(0.88);
   }
 }
 @keyframes suggest-in {
@@ -8640,9 +8963,13 @@ span.cover :is(img, video, canvas) {
   }
 }
 @keyframes close-box {
+  from {
+    opacity: var(--from-opacity, 1);
+    transform: var(--from-transform, none);
+  }
   to {
     opacity: 0;
-    transform: scale(0.97);
+    transform: translateY(8px) scale(0.97);
   }
 }
 @keyframes open-peek {
@@ -8652,6 +8979,19 @@ span.cover :is(img, video, canvas) {
   }
   45% {
     opacity: 1;
+  }
+}
+@keyframes close-peek {
+  from {
+    opacity: var(--from-opacity, 1);
+    transform: var(--from-transform, none);
+  }
+  45% {
+    opacity: var(--from-opacity, 1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.72);
   }
 }
 @keyframes open-menu {
@@ -8665,8 +9005,8 @@ span.cover :is(img, video, canvas) {
 }
 @keyframes drop-menu {
   from {
-    opacity: 0;
-    transform: scale(0.8);
+    opacity: var(--from-opacity, 0);
+    transform: var(--from-transform, scale(0.8));
   }
   40% {
     opacity: 1;
@@ -8679,17 +9019,33 @@ span.cover :is(img, video, canvas) {
 }
 @keyframes drop-row {
   from {
+    opacity: var(--row-opacity, 0);
+    transform: var(--row-transform, translateY(-9px));
+  }
+}
+@keyframes lift-row {
+  from {
+    opacity: var(--row-opacity, 1);
+    transform: var(--row-transform, none);
+  }
+  to {
     opacity: 0;
     transform: translateY(-9px);
   }
 }
+/* The rows go first, and only then the plate itself. */
 @keyframes lift-menu {
+  from,
   45% {
-    opacity: 1;
+    opacity: var(--from-opacity, 1);
+    transform: var(--from-transform, none);
+  }
+  65% {
+    opacity: var(--from-opacity, 1);
   }
   to {
     opacity: 0;
-    transform: scale(0.66);
+    transform: scale(0.8);
   }
 }
 @keyframes page-in {
@@ -8750,9 +9106,22 @@ span.cover :is(img, video, canvas) {
 [data-theme="light"] .frame {
   color: rgb(20 30 25 / 62%);
 }
+/* It is written on the wallpaper itself, whatever the theme is: white or black, by what lies
+   under these very words, see behind.ts. The halo helps where a photo is motley. */
+[data-top="pale"] .frame {
+  color: rgb(0 0 0 / var(--title, 88%));
+  text-shadow: 0 0 5px rgb(255 255 255 / 45%);
+}
+[data-top="dark"] .frame {
+  color: rgb(255 255 255 / var(--title, 88%));
+  text-shadow: 0 0 5px rgb(0 0 0 / 45%);
+}
 .frame b {
   font-size: 12.5px;
   font-weight: 550;
+}
+:root:not([data-still]) .frame b {
+  transition: color var(--swap);
 }
 .frame > span {
   position: absolute;

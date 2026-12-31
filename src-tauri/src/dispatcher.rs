@@ -285,6 +285,9 @@ impl Core {
             }
             return;
         }
+        if !self.alive && next != Step::Setup {
+            lib.send(self.client, auth::language());
+        }
         self.alive |= next != Step::Setup;
         if next == Step::Closing && self.again {
             return;

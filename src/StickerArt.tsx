@@ -262,7 +262,15 @@ function sketch(id: string) {
   }
   return work
 }
-function StillEmoji({ id, alt }: { id: string; alt: string }) {
+function StillEmoji({
+  id,
+  alt,
+  played,
+}: {
+  id: string
+  alt: string
+  played?: () => void
+}) {
   const [, drawn] = useState("")
   // What could not be drawn is shown the usual way.
   const [other, setOther] = useState("")
@@ -281,6 +289,32 @@ function StillEmoji({ id, alt }: { id: string; alt: string }) {
   return (
     <span className="custom-emoji">
       {src ? <StickerArt src={src} alt={alt} still /> : alt}
+      {played && src && <Lively id={id} played={played} />}
+    </span>
+  )
+}
+// The picture under it stays until the first moving one is there.
+function Lively({ id, played }: { id: string; played: () => void }) {
+  const [src, setSrc] = useState("")
+  useEffect(() => {
+    let live = true
+    customSource(id)
+      .then((s) => live && setSrc(s))
+      .catch(() => live && played())
+    return () => {
+      live = false
+    }
+  }, [id])
+  // A picture that cannot move has nothing to play.
+  const moves = /^(tint:)?(tgs|webm):/.test(src)
+  useEffect(() => {
+    if (src && !moves) played()
+  }, [src])
+  return (
+    <span className="gift-run">
+      {moves && (
+        <StickerArt src={src} alt="" once played={played} onError={played} />
+      )}
     </span>
   )
 }
@@ -289,6 +323,8 @@ export function CustomEmoji(props: {
   alt: string
   still?: boolean
   gift?: boolean
+  // The still one moves one time and tells that it is over.
+  played?: () => void
 }) {
   return props.still ? <StillEmoji {...props} /> : <LiveEmoji {...props} />
 }

@@ -21,6 +21,7 @@ import { Archive } from "./Archive"
 import { Backdrop } from "./Backdrop"
 import { Contacts } from "./Contacts"
 import { Badge } from "./Badge"
+import { Calls } from "./Calls"
 import { CallView } from "./CallView"
 import { ChatMenu } from "./ChatMenu"
 import { tones, useSign } from "./Backdrop"
@@ -54,7 +55,7 @@ import { HANDOVER } from "./Viewer"
 import { Follow } from "./Follow"
 import { NewChat } from "./NewChat"
 import { PickBar } from "./Select"
-import { clean, useSettings } from "./settings"
+import { clean, nightly, useSettings } from "./settings"
 import { Walls } from "./Wallpaper"
 import { status } from "./when"
 import { ZoomLayer } from "./Zoom"
@@ -84,6 +85,7 @@ type Window =
   | { kind: "wall"; chat: number; title: string }
   | { kind: "manage"; chat: number; of: string; title: string }
   | { kind: "contacts" }
+  | { kind: "calls" }
   | { kind: "stars" }
   | { kind: "archive"; here: boolean }
   | { kind: "new"; channel: boolean }
@@ -96,6 +98,11 @@ export function Messenger({ network, authError }: Props) {
   const { data, error, act } = useInbox()
   const s = useSettings()
   const [work, setWork] = useState(() => works.get(account()) ?? {})
+  const [incoming, offer] = useState<{
+    chat: number
+    draft: string
+    entities?: import("./format").Entity[]
+  }>()
   const writing = useRef(work)
   writing.current = work
   useEffect(() => {
@@ -176,6 +183,25 @@ export function Messenger({ network, authError }: Props) {
   const sign = useSign(selected?.sign, tone ?? 0)
   const change = (id: string) => (patch: (old: Work) => Work) =>
     setWork((old) => ({ ...old, [id]: patch(old[id] ?? blank) }))
+  // A chat outside the list may bring a draft with its first snapshot.
+  useEffect(() => {
+    if (!incoming) return
+    if (selected?.id !== incoming.chat || thread) {
+      const timer = setTimeout(() => offer(undefined), 15000)
+      return () => clearTimeout(timer)
+    }
+    offer(undefined)
+    if (!incoming.draft || selected.draft?.text || selected.draft?.answer)
+      return
+    change(key)((old) =>
+      old.draft.text || old.answer || old.editing || old.files?.length
+        ? old
+        : {
+            ...old,
+            draft: { text: incoming.draft, entities: incoming.entities ?? [] },
+          },
+    )
+  }, [incoming, key, selected?.id])
   const open = (id: number) => {
     if (discussion && id === discussion.channel) return leave()
     if (thread || chat !== id || data?.anchor) act({ kind: "open", chat: id })
@@ -387,6 +413,16 @@ export function Messenger({ network, authError }: Props) {
                   </span>
                 </button>
                 <span className="head-side">
+                  <button
+                    className="flat"
+                    title="Поиск в чате (Ctrl+F)"
+                    aria-label="Поиск в чате"
+                    onClick={() =>
+                      show({ kind: "search", text: "", here: true })
+                    }
+                  >
+                    <Icon name="search" />
+                  </button>
                   {selected.kind === "user" &&
                     !selected.saved &&
                     data.presence.kind !== "bot" &&
@@ -400,16 +436,6 @@ export function Messenger({ network, authError }: Props) {
                         <Icon name="phone" />
                       </button>
                     )}
-                  <button
-                    className="flat"
-                    title="Поиск в чате (Ctrl+F)"
-                    aria-label="Поиск в чате"
-                    onClick={() =>
-                      show({ kind: "search", text: "", here: true })
-                    }
-                  >
-                    <Icon name="search" />
-                  </button>
                   <button
                     className="flat"
                     title="Действия с чатом"
@@ -631,6 +657,20 @@ export function Messenger({ network, authError }: Props) {
                 close={close}
               />
             )}
+            {window_?.kind === "calls" && (
+              <Calls
+                jump={(to, id) => {
+                  close()
+                  jump(to, id)
+                }}
+                call={call}
+                begin={(link) => {
+                  close()
+                  setInvited({ link })
+                }}
+                close={close}
+              />
+            )}
             {window_?.kind === "contacts" && (
               <Contacts pick={write} close={close} />
             )}
@@ -782,6 +822,16 @@ export function Messenger({ network, authError }: Props) {
                 },
               }))
               write(user)
+              // The chat may only be opening: the cursor waits for the field with the link.
+              const seek = (tries: number) => {
+                const field =
+                  document.querySelector<HTMLTextAreaElement>(
+                    ".composer textarea",
+                  )
+                if (field?.value.includes(link)) field.focus()
+                else if (tries) requestAnimationFrame(() => seek(tries - 1))
+              }
+              seek(120)
             }}
             report={setNotice}
             close={() => setInvited(undefined)}
@@ -796,6 +846,10 @@ export function Messenger({ network, authError }: Props) {
           />
         )}
         <Follow
+          business={(link) => {
+            offer(link)
+            write(link.chat)
+          }}
           chat={selected}
           dialogs={data?.dialogs ?? []}
           person={(id) => show({ kind: "profile", id })}
@@ -883,11 +937,14 @@ function Drawer({
       .then(setCard)
       .catch(() => {})
   }, [me])
+  const { theme } = useSettings()
+  // The order of Telegram Desktop. What only Potsangram has follows under a line.
   const rows: [string, string, () => void][] = [
     ["me", "Мой профиль", () => go({ kind: "profile", id: me })],
     ["users", "Создать группу", () => go({ kind: "new", channel: false })],
     ["horn", "Создать канал", () => go({ kind: "new", channel: true })],
     ["user", "Контакты", () => go({ kind: "contacts" })],
+    ["phone", "Звонки", () => go({ kind: "calls" })],
     [
       "bookmark",
       "Избранное",
@@ -896,13 +953,14 @@ function Drawer({
         saved()
       },
     ],
+    ["gear", "Настройки", () => go({ kind: "settings" })],
+    ["moon", "Ночной режим", () => nightly(theme === "light")],
     ["outline-star", "Звёзды", () => go({ kind: "stars" })],
     [
       "trash",
       "Удалённые сообщения",
       () => go({ kind: "archive", here: false }),
     ],
-    ["gear", "Настройки", () => go({ kind: "settings" })],
   ]
   return (
     <Sheet title="Меню" busy={false} close={close} kind="light drawer">
@@ -963,9 +1021,16 @@ function Drawer({
       <nav>
         {rows.map(([icon, label, run], i) => (
           <button
-            className="row"
+            className={"row" + (icon === "outline-star" ? " own" : "")}
             key={label}
-            style={{ "--row": i } as React.CSSProperties}
+            style={
+              {
+                "--row": i,
+                "--rest": rows.length - 1 - i,
+              } as React.CSSProperties
+            }
+            role={icon === "moon" ? "switch" : undefined}
+            aria-checked={icon === "moon" ? theme !== "light" : undefined}
             onClick={run}
           >
             <Icon name={icon} size={25} />
@@ -973,6 +1038,7 @@ function Drawer({
             {icon === "outline-star" && stars !== null && (
               <em>{stars.toLocaleString("ru")}</em>
             )}
+            {icon === "moon" && <i className="toggle" />}
           </button>
         ))}
       </nav>

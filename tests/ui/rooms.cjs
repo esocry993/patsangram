@@ -137,9 +137,14 @@ module.exports = {
     // It does not cover the field, and the way in stays at hand.
     assert.ok(await room(p).getByRole("button", { name: "Войти" }).isVisible())
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/room-shared.png" })
+    // The cursor is in the field, and Esc puts the folded invitation away, not the chat.
+    await p.waitForFunction(() => document.activeElement?.matches(".composer textarea"))
     await room(p).getByRole("button", { name: "Развернуть" }).click()
-    await room(p).getByRole("button", { name: "Закрыть" }).click()
+    await room(p).getByRole("button", { name: "Отправить: Анна" }).click()
+    await p.waitForFunction(() => document.activeElement?.matches(".composer textarea"))
+    await p.keyboard.press("Escape")
     await room(p).waitFor({ state: "detached" })
+    assert.equal(await p.locator(".composer textarea").count(), 1)
     assert.deepEqual(await acted(p), [])
   },
   async "a room: sound goes both ways through the cipher"(p) {

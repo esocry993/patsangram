@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import lad from "./assets/lad.svg?raw"
+import { Tongues } from "./Language"
 import { settings } from "./settings"
 
 const KEY = "potsangram.met"
@@ -24,7 +25,8 @@ export function Welcome({ done }: { done: () => void }) {
   }
   // Enter is enough, and no frame around the button before anybody has pressed a key.
   useEffect(() => {
-    const press = (e: KeyboardEvent) => e.key === "Enter" && go()
+    const press = (e: KeyboardEvent) =>
+      e.key === "Enter" && !(e.target as Element).closest?.(".tongues") && go()
     window.addEventListener("keydown", press)
     return () => window.removeEventListener("keydown", press)
   })
@@ -41,6 +43,7 @@ export function Welcome({ done }: { done: () => void }) {
       <button className="go" onClick={go}>
         <span>Начать общение</span>
       </button>
+      <Tongues />
     </main>
   )
 }

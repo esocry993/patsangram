@@ -18,6 +18,7 @@ import {
 } from "./auth"
 import { Icon } from "./icons"
 import { account } from "./ipc"
+import { Tongues } from "./Language"
 import { forget, Phone } from "./Phone"
 import { qr } from "./qr"
 import { isRenewed, Update } from "./Update"
@@ -49,6 +50,7 @@ export function Login({ view, submit }: Props) {
           Назад
         </button>
       )}
+      {["setup", "phone", "qr"].includes(step) && <Tongues />}
       <section key={letter ? "letter" : step} aria-busy={busy}>
         <Question {...{ view, submit, letter }}>
           <p role="alert" className={say ? "login-error" : "login-error none"}>

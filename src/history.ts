@@ -1,5 +1,6 @@
 import type { Entity } from "./format"
 import type { Message } from "./inbox"
+import { locale } from "./lang.ts"
 
 // The history of a chat as pages for a browser, without scripts and outside requests.
 const escape = (s: string) =>
@@ -110,5 +111,5 @@ export function page(
     index > 0 && `<a href="${pageName(index - 1)}">Раньше</a>`,
     index + 1 < count && `<a href="${pageName(index + 1)}">Позже</a>`,
   ].filter(Boolean)
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title><style>${style}</style></head><body><main><h1>${escape(title)}</h1>${rows.join("\n")}<nav>${links.join("")}</nav></main></body></html>`
+  return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(title)}</title><style>${style}</style></head><body><main><h1>${escape(title)}</h1>${rows.join("\n")}<nav>${links.join("")}</nav></main></body></html>`
 }

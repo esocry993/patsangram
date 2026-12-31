@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { base, compose, people } from "../src/rules.ts"
-import { clock, span, toIntervals, toWeek } from "../src/hours.ts"
+import { clock, span, toIntervals, toWeek, overlap, openNow } from "../src/hours.ts"
 import { dress, page, pageName } from "../src/history.ts"
 
 const rule = (name, more) => ({
@@ -33,18 +33,24 @@ test("a privacy rule is read and written without losing other exceptions", () =>
 
 test("opening hours survive the way to Telegram and back", () => {
   const week = [
-    { from: 540, to: 1080 },
-    null,
-    { from: 0, to: 1440 },
-    // Until two at night.
-    { from: 1200, to: 1560 },
-    null,
-    null,
-    { from: 600, to: 660 },
+    [span("09:00", "12:00"), span("13:00", "18:00")],
+    [],
+    [{ from: 0, to: 1440 }],
+    [span("20:00", "02:00")],
+    [],
+    [],
+    [span("10:00", "11:00"), span("22:00", "02:00")],
   ]
   assert.deepEqual(toWeek(toIntervals(week)), week)
   const whole = toWeek([{ start_minute: 0, end_minute: 7 * 1440 }])
-  assert.ok(whole.every((d) => d.from === 0 && d.to === 1440))
+  assert.ok(whole.every(([d]) => d.from === 0 && d.to === 1440))
+  assert.equal(overlap(week), false)
+  assert.equal(openNow(toIntervals(week), new Date("2026-01-05T08:30Z"), "Europe/Zurich"), true)
+  assert.equal(openNow(toIntervals(week), new Date(2026, 0, 5, 1)), true)
+  assert.equal(openNow(toIntervals(week), new Date(2026, 0, 5, 2)), false)
+  assert.equal(openNow(toIntervals(week), new Date(2026, 0, 5, 12, 15)), false)
+  week[0].unshift(span("01:00", "03:00"))
+  assert.equal(overlap(week), true)
   assert.equal(clock(1560), "02:00")
   assert.deepEqual(span("20:00", "02:00"), { from: 1200, to: 1560 })
   assert.deepEqual(span("09:00", "18:00"), { from: 540, to: 1080 })

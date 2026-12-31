@@ -13,6 +13,9 @@ const GET: &[&str] = &[
     "getStatisticalGraph",
     "getPremiumFeatures",
     "getBusinessChatLinks",
+    "getBusinessConnectedBot",
+    "loadQuickReplyShortcutMessages",
+    "getGreetingStickers",
     "getTimeZones",
     "getChatBoostStatus",
     "getChatBoostFeatures",
@@ -44,6 +47,14 @@ const SET: &[&str] = &[
     "setBusinessAwayMessageSettings",
     "createBusinessChatLink",
     "deleteBusinessChatLink",
+    "editBusinessChatLink",
+    "toggleHasSponsoredMessagesEnabled",
+    "setBusinessConnectedBot",
+    "deleteBusinessConnectedBot",
+    "sendQuickReplyShortcutMessages",
+    "deleteQuickReplyShortcutMessages",
+    "setQuickReplyShortcutName",
+    "editQuickReplyMessage",
     "addQuickReplyShortcutMessage",
     "deleteQuickReplyShortcut",
     "boostChat",
@@ -196,7 +207,24 @@ pub(super) fn poll(c: &Value) -> Option<Value> {
 
 impl Model {
     pub(super) fn read(&self, name: &str, args: Value) -> Option<Query> {
-        Some(Query::Ask(named(GET, name, args)?, Step::Plain))
+        let step = match name {
+            "getBusinessConnectedBot" => Step::ConnectedBot,
+            "getGreetingStickers" => Step::Stickers,
+            "loadQuickReplyShortcutMessages" => Step::ReplyMessages(args["shortcut_id"].as_i64()?),
+            "businessBot" => {
+                let request = if let Some(id) = args["id"].as_i64() {
+                    (json!({"@type":"getUser","user_id":id}), Step::BusinessUser)
+                } else {
+                    (
+                        json!({"@type":"searchPublicChat","username":args["username"].as_str()?}),
+                        Step::BusinessSearch,
+                    )
+                };
+                return Some(Query::Ask(request.0, request.1));
+            }
+            _ => Step::Plain,
+        };
+        Some(Query::Ask(named(GET, name, args)?, step))
     }
     // Changes that Telegram answers only with success or a refusal.
     pub(super) fn manage(&mut self, cmd: Command) -> Option<Value> {
@@ -211,6 +239,30 @@ impl Model {
                 }
                 // The generic setter must enforce the same checks as Style and Wall.
                 match name.as_str() {
+                    "addQuickReplyShortcutMessage" | "editQuickReplyMessage"
+                        if kind(&args["input_message_content"]) != "inputMessageText" =>
+                    {
+                        return None
+                    }
+                    "setBusinessStartPage" => {
+                        let sticker = &args["start_page"]["sticker"];
+                        if !sticker.is_null()
+                            && (kind(sticker) != "inputFileId"
+                                || !self.stickers.contains_key(&num(&sticker["id"])))
+                        {
+                            return None;
+                        }
+                    }
+                    "sendQuickReplyShortcutMessages" => {
+                        let d = self.dialogs.items.get(&chat.as_i64()?)?;
+                        if chat.as_i64()? != self.thread.chat
+                            || d.kind != "user"
+                            || d.saved
+                            || self.dialogs.status(d.peer).kind == "bot"
+                        {
+                            return None;
+                        }
+                    }
                     "setChatAccentColor" | "setChatProfileAccentColor" | "setChatEmojiStatus" => {
                         let id = chat.as_i64()?;
                         if !self.dialogs.can_style(id)
@@ -286,6 +338,13 @@ impl Model {
                 Step::Tools(chat),
             ));
         }
+        // A small group keeps its description and its members apart as well.
+        if chat < 0 && d.kind == "group" {
+            return Some(Query::Ask(
+                json!({"@type":"getBasicGroupFullInfo","basic_group_id":d.peer}),
+                Step::Tools(chat),
+            ));
+        }
         Some(Query::Ready(self.toolbox(chat, &Value::Null)?))
     }
     fn toolbox(&self, chat: i64, full: &Value) -> Option<Value> {
@@ -310,7 +369,7 @@ impl Model {
             "stickers":given(&full["sticker_set_id"]),"symbols":given(&full["custom_emoji_sticker_set_id"]),
             "title":d.title,"avatar":d.avatar,"username":r.username,"about":string(&full["description"]),
             "link":string(&full["invite_link"]["invite_link"]),"admins":num(&full["administrator_count"]),
-            "members":num(&full["member_count"])}),
+            "members":num(&full["member_count"]).max(list(&full["members"]).len() as i64)}),
         )
     }
     pub(super) fn managed(&mut self, step: Step, v: &Value) -> Option<Query> {
@@ -425,22 +484,101 @@ impl Model {
     }
     // Ready answers of a business account arrive as updates.
     pub(super) fn reply_event(&mut self, v: &Value) {
+        let message = |m: &Value| {
+            let c = &m["content"];
+            json!({"id":m["id"],"text":body(c),"plain":kind(c)=="messageText",
+                "editable":m["can_be_edited"]==true && kind(c)=="messageText",
+                "entities":c["text"]["entities"], "pending":m["sending_state"].is_object()})
+        };
         match kind(v) {
+            "updateQuickReplyShortcutMessages" => {
+                self.reply_messages.insert(
+                    num(&v["shortcut_id"]),
+                    list(&v["messages"]).iter().map(message).collect(),
+                );
+            }
             "updateQuickReplyShortcut" => {
                 let s = &v["shortcut"];
                 self.replies.insert(
                     num(&s["id"]),
-                    json!({"id":s["id"],"name":s["name"],"text":body(&s["first_message"]["content"]),"count":s["message_count"]}),
+                    json!({"id":s["id"],"name":s["name"],"text":body(&s["first_message"]["content"]),"count":s["message_count"],"first":message(&s["first_message"])}),
                 );
             }
             "updateQuickReplyShortcutDeleted" => {
                 self.replies.remove(&num(&v["shortcut_id"]));
+                self.reply_messages.remove(&num(&v["shortcut_id"]));
             }
             _ => {}
         }
     }
 }
 
+#[test]
+fn business_bot_lookup_checks_the_user_type_and_handles_no_connection() {
+    let mut m = Model::default();
+    let Some(Query::Ask(query, step)) = m.read("businessBot", json!({"username":"example_bot"}))
+    else {
+        panic!()
+    };
+    assert_eq!(query["@type"], "searchPublicChat");
+    let Some(Query::Ask(user, _)) = m.inspected(
+        step,
+        &json!({"@type":"chat","type":{"@type":"chatTypePrivate","user_id":77}}),
+    ) else {
+        panic!()
+    };
+    assert_eq!(user["user_id"], 77);
+    for (kind, supported, allowed) in [
+        ("userTypeRegular", true, false),
+        ("userTypeBot", false, false),
+        ("userTypeBot", true, true),
+    ] {
+        let Some(Query::Ready(found))=m.inspected(Step::BusinessUser,&json!({"@type":"user","id":77,"type":{"@type":kind,"can_connect_to_business":supported}})) else {panic!()};
+        assert_eq!(found["allowed"], allowed);
+    }
+    let error = |code: i64| json!({"@type":"error","code":code});
+    assert!(matches!(
+        m.inspected(Step::ConnectedBot, &error(404)),
+        Some(Query::Ready(_))
+    ));
+    assert!(m.inspected(Step::ConnectedBot, &error(500)).is_none());
+}
+
+#[test]
+fn business_replies_are_sent_only_in_the_open_private_chat() {
+    let mut m = Model::default();
+    let send = || Command::Set {
+        name: "sendQuickReplyShortcutMessages".into(),
+        args: json!({"chat_id":5,"shortcut_id":1}),
+    };
+    m.dialogs.update(&json!({"@type":"updateNewChat","chat":{"id":5,"title":"Тест","type":{"@type":"chatTypePrivate","user_id":5}}}));
+    assert!(m.manage(send()).is_none());
+    m.thread.chat = 5;
+    assert!(m.manage(send()).is_some());
+    m.dialogs.update(&json!({"@type":"updateUser","user":{"id":5,"first_name":"Тест","type":{"@type":"userTypeBot"}}}));
+    assert!(m.manage(send()).is_none());
+}
+
+#[test]
+fn business_replies_keep_text_and_media_separate() {
+    let mut m = Model::default();
+    let text = json!({"id":3,"can_be_edited":true,"content":{"@type":"messageText","text":{"text":"Тест","entities":[]}}});
+    let media = json!({"id":4,"can_be_edited":true,"content":{"@type":"messagePhoto","photo":{"path":"private"}}});
+    let shortcut = json!({"@type":"updateQuickReplyShortcut","shortcut":{"name":"test","id":5,"message_count":2,"first_message":text}});
+    m.reply_event(&shortcut);
+    m.reply_event(&json!({"@type":"updateQuickReplyShortcutMessages","shortcut_id":5,"messages":[text,media]}));
+    m.reply_event(&shortcut);
+    let Some(Query::Ready(rows)) = m.inspected(Step::ReplyMessages(5), &json!({"@type":"ok"}))
+    else {
+        panic!()
+    };
+    assert_eq!(m.replies[&5]["first"], rows[0]);
+    assert_eq!(rows[0]["editable"], true);
+    assert_eq!(rows[1]["editable"], false);
+    assert!(!rows.to_string().contains("private"));
+    m.reply_event(&json!({"@type":"updateQuickReplyShortcutDeleted","shortcut_id":5}));
+    assert!(m.replies.is_empty() && m.reply_messages.is_empty());
+}
 #[test]
 fn only_listed_methods_are_called() {
     let mut m = Model::default();
@@ -456,6 +594,21 @@ fn only_listed_methods_are_called() {
     };
     assert!(set("deleteAccount", json!({})).is_none());
     assert!(set("logOut", json!({})).is_none());
+    assert!(set(
+        "setBusinessStartPage",
+        json!({"start_page":{"sticker":{"@type":"inputFileLocal","path":"not-allowed"}}})
+    )
+    .is_none());
+    assert!(set(
+        "editQuickReplyMessage",
+        json!({"input_message_content":{"@type":"inputMessagePhoto"}})
+    )
+    .is_none());
+    assert!(set(
+        "sendQuickReplyShortcutMessages",
+        json!({"chat_id":123,"shortcut_id":1})
+    )
+    .is_none());
     // The name of the method cannot be replaced from inside, a chat has to be known.
     let q = set(
         "setPersonalChat",
@@ -505,6 +658,29 @@ fn tools_follow_the_rights_in_a_channel() {
     // A subscriber cannot change anything even by asking directly.
     let photo = Command::ChatPhoto { chat, image: None };
     assert!(m.manage(photo).is_none());
+}
+#[test]
+fn a_small_group_shows_what_is_written_about_it() {
+    let mut m = Model::default();
+    m.dialogs.update(
+        &json!({"@type":"updateNewChat","chat":{"id":-7,"title":"Поход",
+        "type":{"@type":"chatTypeBasicGroup","basic_group_id":7},"positions":[]}}),
+    );
+    let Some(Query::Ask(ask, step)) = m.tools(-7) else {
+        panic!("the group was not asked")
+    };
+    assert_eq!(
+        (string(&ask["@type"]), num(&ask["basic_group_id"])),
+        ("getBasicGroupFullInfo", 7)
+    );
+    let full = json!({"@type":"basicGroupFullInfo","description":"В горы","members":[{},{}]});
+    let Some(Query::Ready(seen)) = m.managed(step, &full) else {
+        panic!("no answer")
+    };
+    assert_eq!(
+        (string(&seen["about"]), num(&seen["members"])),
+        ("В горы", 2)
+    );
 }
 #[test]
 fn only_an_administrator_changes_how_a_channel_looks() {

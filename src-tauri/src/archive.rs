@@ -16,6 +16,9 @@ use zeroize::Zeroizing;
 #[cfg(test)]
 mod tests;
 
+// The sender of the own messages in the saved copies, the same in every language.
+const OWN: &str = "Вы"; // data
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
@@ -425,7 +428,7 @@ fn capture(m: &Value, dialogs: &Dialogs, time: i64) -> Option<Job> {
     let content = hidden.as_ref().unwrap_or(&m["content"]);
     let name = dialogs.name(&m["sender_id"]);
     let sender = if m["is_outgoing"] == true && m["sender_id"]["chat_id"].is_null() {
-        "Вы".into()
+        OWN.into()
     } else if name.is_empty() {
         d.title.clone()
     } else {
@@ -622,7 +625,7 @@ impl Store {
             let id = row.try_get(0)?;
             let raw = if content.raw.is_null() {
                 // Saved by the first version of the archive, which kept only the text.
-                json!({"id":id,"chat_id":chat,"date":row.try_get::<i64, _>(4)?,"is_outgoing":content.sender=="Вы",
+                json!({"id":id,"chat_id":chat,"date":row.try_get::<i64, _>(4)?,"is_outgoing":content.sender==OWN,
                     "content":{"@type":"messageText","text":{"text":content.text}}})
             } else {
                 content.raw
@@ -767,7 +770,7 @@ impl Store {
                             .bind(id)
                             .fetch_one(&mut self.conn)
                             .await?;
-                    content.raw = json!({"id":id,"chat_id":chat,"date":date,"is_outgoing":content.sender=="Вы"});
+                    content.raw = json!({"id":id,"chat_id":chat,"date":date,"is_outgoing":content.sender==OWN});
                 }
                 content.raw["content"] = fresh;
                 // No server timestamp comes with updateMessageContent. Keep the last

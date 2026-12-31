@@ -605,7 +605,11 @@
   inset: 0;
   visibility: hidden;
 }
-.gift-motion:has(.gift-run :is([data-drawn], video)) > :first-child {
+.custom-emoji:has(> .gift-run) {
+  position: relative;
+}
+.gift-motion:has(.gift-run :is([data-drawn], video)) > :first-child,
+.custom-emoji:has(> .gift-run :is([data-drawn], video)) > :first-child {
   visibility: hidden;
 }
 .gift-run:has(:is([data-drawn], video)) {
@@ -709,11 +713,8 @@
 .sheet.box > header .gift-more.flat {
   right: 50px;
 }
-.gift-card.painted:not([data-scrolled]) > header .flat {
-  background: rgb(0 0 0 / 22%);
-}
 .gift-card.painted:not([data-scrolled]) > header .flat:hover {
-  background: rgb(0 0 0 / 36%);
+  background: rgb(0 0 0 / 22%);
 }
 .gift-stage {
   position: relative;

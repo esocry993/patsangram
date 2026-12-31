@@ -84,7 +84,8 @@ Function Ask
 FunctionEnd
 Function Choose
   Pop $0
-  nsDialogs::SelectFolderDialog "Куда поставить ${NAME}" "$INSTDIR"
+  !insertmacro Say "Куда поставить ${NAME}" "Where to install ${NAME}" "Wohin soll ${NAME} installiert werden"
+  nsDialogs::SelectFolderDialog "$Said" "$INSTDIR"
   Pop $0
   ${If} $0 == error
     Return
@@ -223,7 +224,8 @@ Section
   ${EndIf}
   ${If} $0 == ""
   ${AndIfNot} ${Silent}
-    MessageBox MB_YESNO|MB_ICONINFORMATION "Для работы нужен компонент Windows WebView2, на этом компьютере его нет. Скачать его с сайта Microsoft?" IDNO +2
+    !insertmacro Say "Для работы нужен компонент Windows WebView2, на этом компьютере его нет. Скачать его с сайта Microsoft?" "${NAME} needs WebView2, a part of Windows that this computer does not have. Download it from Microsoft?" "${NAME} braucht WebView2, einen Teil von Windows, der auf diesem Computer fehlt. Von Microsoft herunterladen?"
+    MessageBox MB_YESNO|MB_ICONINFORMATION "$Said" IDNO +2
     ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
   ${EndIf}
 
@@ -232,7 +234,8 @@ Section
   !insertmacro Runtime $0
   ${If} $0 < 1440
   ${AndIfNot} ${Silent}
-    MessageBox MB_YESNO|MB_ICONINFORMATION "Для работы нужен компонент Microsoft Visual C++ (x64), на этом компьютере его нет или он старый. Скачать его с сайта Microsoft? Установите его и запустите ${NAME}." IDNO +2
+    !insertmacro Say "Для работы нужен компонент Microsoft Visual C++ (x64), на этом компьютере его нет или он старый. Скачать его с сайта Microsoft? Установите его и запустите ${NAME}." "${NAME} needs Microsoft Visual C++ (x64), this computer has none or an old one. Download it from Microsoft? Install it and start ${NAME}." "${NAME} braucht Microsoft Visual C++ (x64), auf diesem Computer fehlt es oder ist veraltet. Von Microsoft herunterladen? Installiere es und starte ${NAME}."
+    MessageBox MB_YESNO|MB_ICONINFORMATION "$Said" IDNO +2
     ExecShell "open" "https://aka.ms/vs/17/release/vc_redist.x64.exe"
   ${EndIf}
 SectionEnd

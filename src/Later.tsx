@@ -42,7 +42,7 @@ export function HowMenu({
       items={[
         !chat?.saved && {
           icon: "belloff",
-          label: "Без звука",
+          label: "Без звука¦отправить",
           run: () => send({ silent: true }),
         },
         {

@@ -744,7 +744,8 @@ module.exports = {
       for (const n of [0, 1, 0]) (window.roster.active = n), window.muster()
     })
     await p.locator('[data-mid="9"]').waitFor()
-    assert.equal(await p.locator(".splash").count(), 0)
+    // A slow machine still has its last frames.
+    await p.locator(".splash").waitFor({ state: "detached" })
     assert.deepEqual(errors, [])
   },
 }

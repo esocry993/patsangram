@@ -5,14 +5,42 @@ import { flushSync } from "react-dom"
 export const still = () =>
   document.documentElement.hasAttribute("data-still") || document.hidden
 
-// A menu may return to the same point before its last frame has faded.
+// What is closed half way goes back from where it is, and what is opened again before its
+// last frame has faded comes back from there.
 function pose(from: HTMLElement, to: HTMLElement) {
   const style = getComputedStyle(from)
   to.style.setProperty("--from-opacity", style.opacity)
   to.style.setProperty("--from-transform", style.transform)
   to.style.transformOrigin = style.transformOrigin
+  // The rows of the main menu move by themselves.
+  if (!to.matches(".drawer")) return
+  const after = to.querySelectorAll<HTMLElement>("nav > *")
+  const now = [...from.querySelectorAll("nav > *")].map((row) => {
+    const { opacity, transform } = getComputedStyle(row)
+    return [opacity, transform]
+  })
+  now.forEach(([opacity, transform], i) => {
+    after[i]?.style.setProperty("--row-opacity", opacity)
+    after[i]?.style.setProperty("--row-transform", transform)
+  })
 }
 const scrollers = ".sheet-body, .peek-list, .panel-list, .records"
+// Put back into the page, everything inside begins to appear once more, and the window would
+// go away empty. What goes by scrolling or without an end stays as it is.
+function settled(node: HTMLElement) {
+  for (const move of node.getAnimations({ subtree: true })) {
+    const { effect } = move
+    if (
+      move instanceof CSSAnimation &&
+      move.animationName !== "lift-row" &&
+      move.timeline === document.timeline &&
+      effect instanceof KeyframeEffect &&
+      effect.target !== node &&
+      effect.getComputedTiming().endTime !== Infinity
+    )
+      move.finish()
+  }
+}
 // React removes a closed window at once. Its last picture is put back for a moment
 // to fade out, it takes no part in anything any more.
 function farewell(node: HTMLElement | null, home: Element | null) {
@@ -23,7 +51,7 @@ function farewell(node: HTMLElement | null, home: Element | null) {
     .map((el) => [el, el.scrollTop] as const)
   // A window that is not modal any more is laid out by other rules and would jump.
   const { offsetLeft, offsetTop, offsetWidth, offsetHeight } = node
-  if (node.matches(".context")) pose(node, node)
+  if (node.matches("dialog, .emoji-panel")) pose(node, node)
   // The moving pictures inside of it stay until it has gone, see reel.ts.
   node.dataset.parting = ""
   return () => {
@@ -61,10 +89,11 @@ function farewell(node: HTMLElement | null, home: Element | null) {
       node.showPopover()
     }
     tops.forEach(([el, top]) => (el.scrollTop = top))
+    settled(node)
     const end = () => node.remove()
     node.addEventListener("animationend", (e) => e.target === node && end())
-    // Longer than --box-out in style.css, only for an animation that does not end.
-    setTimeout(end, 400)
+    // Longer than any way out in chat.css, only for an animation that does not end.
+    setTimeout(end, 600)
   }
 }
 // One of several is taken out: it fades where it stood, and the others go to their new places.
@@ -128,12 +157,15 @@ export function useFarewell(ref: RefObject<HTMLElement | null>) {
   // The first cleanup still sees the element in its place, the second runs without it.
   useLayoutEffect(() => {
     const node = ref.current
-    if (node?.matches(".context")) {
+    if (node?.matches(".context, .drawer")) {
       const old = [
-        ...document.querySelectorAll<HTMLElement>(".context.leaving"),
+        ...document.querySelectorAll<HTMLElement>(
+          ":is(.context, .drawer).leaving",
+        ),
       ].find(
         (el) =>
-          el.ariaLabel === node.ariaLabel && el.style.left === node.style.left,
+          el.ariaLabel === node.ariaLabel &&
+          (node.matches(".drawer") || el.style.left === node.style.left),
       )
       if (old) {
         pose(old, node)

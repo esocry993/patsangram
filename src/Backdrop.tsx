@@ -90,6 +90,18 @@ const rings = [
   [3.2, 18, 0.25, 0.14, 0],
   [4, 22, 0.22, 0.09, 8],
 ]
+// Around the photo of a profile the light is a circle that ends before the edges, and the
+// symbols stand by one lattice in it: how far to the side, how far down, how visible. The other
+// three quarters are the same.
+const REACH = 3.1
+const halo = [
+  [1.95, 0, 0.62],
+  [1.32, 0.66, 0.62],
+  [0, 1.45, 0.62],
+  [2.95, 0, 0.3],
+  [2.15, 1.27, 0.42],
+  [0.98, 1.66, 0.5],
+]
 // More rings, until the farthest corner has its symbols too.
 function filled(unit: number, y: number, x: number, w: number, h: number) {
   const corner = Math.hypot(Math.max(x, w - x), Math.max(y, h - y)) / unit
@@ -112,6 +124,7 @@ function draw(
   middle: number,
   left?: number,
   whole?: boolean,
+  round?: boolean,
 ) {
   const { offsetWidth: w, offsetHeight: h } = canvas
   if (!w || !h) return
@@ -129,6 +142,25 @@ function draw(
   const g = canvas.getContext("2d")!
   g.scale(scale, scale)
   g.imageSmoothingQuality = "high"
+  if (round) {
+    const side = unit * 0.46
+    for (const [x, y, alpha] of halo) {
+      g.globalAlpha = alpha
+      for (const i of x ? [-1, 1] : [1])
+        for (const j of y ? [-1, 1] : [1]) {
+          // The name stands there.
+          if (j > 0 && y > 1.4) continue
+          g.drawImage(
+            stamp,
+            w / 2 + i * x * unit - side / 2,
+            middle + j * y * unit - side / 2,
+            side,
+            side,
+          )
+        }
+    }
+    return
+  }
   const all = whole ? filled(unit, middle, left ?? w / 2, w, h) : rings
   for (const [far, count, size, alpha, first] of all) {
     const side = unit * size
@@ -155,10 +187,12 @@ export const wash = (
   middle?: number,
   left?: number,
   deep?: boolean,
+  // How far the light goes, in pixels.
+  reach?: number,
 ): CSSProperties => ({
   background: p.linear
     ? `linear-gradient(${p.center}, ${p.edge})`
-    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${deep ? full(p) : p.center}, ${p.edge} ${deep ? 90 : 75}%)`,
+    : `radial-gradient(circle at ${left ? left + "px" : "50%"} ${middle ? middle + "px" : "40%"}, ${deep ? full(p) : p.center}, ${p.edge} ${reach ? reach + "px" : deep ? "90%" : "75%"})`,
 })
 
 // Lies behind the content of a positioned box.
@@ -169,6 +203,7 @@ export function Backdrop({
   left,
   whole,
   deep = whole,
+  round,
 }: {
   paint: Paint
   // Half of the picture in the middle and its distance from the top, in pixels.
@@ -180,6 +215,8 @@ export function Backdrop({
   whole?: boolean
   // Black stays black, without a light middle.
   deep?: boolean
+  // A circle of light around the photo, as in the profiles of Telegram.
+  round?: boolean
 }) {
   const [ref, near] = useNear<HTMLSpanElement>("200px", true)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -192,7 +229,16 @@ export function Backdrop({
         if (!live) return
         watcher = new ResizeObserver(() => {
           if (canvas.current)
-            draw(canvas.current, shape, paint.symbol, unit, middle, left, whole)
+            draw(
+              canvas.current,
+              shape,
+              paint.symbol,
+              unit,
+              middle,
+              left,
+              whole,
+              round,
+            )
         })
         watcher.observe(ref.current!)
       })
@@ -201,13 +247,13 @@ export function Backdrop({
       live = false
       watcher?.disconnect()
     }
-  }, [near, paint.pattern, paint.symbol, unit, middle, left, whole])
+  }, [near, paint.pattern, paint.symbol, unit, middle, left, whole, round])
   return (
     <span
       className="backdrop"
       aria-hidden
       ref={ref}
-      style={wash(paint, middle, left, deep)}
+      style={wash(paint, middle, left, deep, round ? unit * REACH : undefined)}
     >
       {paint.pattern && <canvas ref={canvas} />}
     </span>

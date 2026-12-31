@@ -1,0 +1,170 @@
+/* The top of a profile folds into its title while the window is scrolled, as on an iPhone.
+   Nothing here runs by time: every step is tied to the scrolling itself, so it stops where the
+   scrolling stops and goes back the same way. What is measured comes from Fold.ts:
+   --fold is how far the top folds, --mid the middle of a line, --at where a row begins. */
+.profile > .sheet-body {
+  scroll-timeline: --turn block;
+}
+.profile:not(.inner) .place {
+  padding-bottom: calc(14px + var(--more, 0px));
+}
+.profile .hero.folds {
+  position: sticky;
+  /* Under the buttons of the window. */
+  z-index: 1;
+  top: calc(-1 * var(--fold, 0px));
+}
+.hero[data-folds] > .backdrop,
+.hero[data-folds] > .backdrop > canvas,
+.hero[data-folds]::before,
+.hero[data-folds] .portrait-face,
+.hero[data-folds] .portrait > :is(h2, small),
+.hero[data-folds] > :not(.backdrop, .portrait) {
+  animation-duration: auto;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  animation-timeline: --turn;
+}
+/* The photo gets smaller, goes up faster than it is let to and melts under the upper edge.
+   Towards the end it is drawn in, so it is higher than wide. */
+.hero[data-folds] .portrait-face {
+  animation-name: fold-face;
+  animation-range: 0px 96px;
+}
+/* At first it only gets smaller: the blur comes when it nears the edge, and it is gone before
+   the edge could cut it. */
+@keyframes fold-face {
+  18% {
+    opacity: 1;
+  }
+  34% {
+    filter: blur(2px);
+  }
+  to {
+    translate: 0 14px;
+    scale: 0.24 0.34;
+    filter: blur(18px);
+    opacity: 0;
+  }
+}
+/* The name and what is under it go up with the page, slow down before their line in the title
+   and stay there. */
+.hero[data-folds] .portrait > :is(h2, small) {
+  --way: calc(var(--mid) - var(--line-up));
+  --late: min(var(--way) + 26px, var(--fold));
+  --early: calc(2 * var(--way) - var(--late));
+  --rest: calc((var(--late) - var(--early)) / 2);
+  animation-name: fold-small, fold-slow, fold-stay;
+  animation-timing-function:
+    linear, cubic-bezier(0.333, 0, 0.667, 0.333), linear;
+  animation-fill-mode: both, both, forwards;
+  animation-range:
+    0px var(--way),
+    var(--early) var(--late),
+    var(--late) var(--fold);
+}
+.hero[data-folds] .portrait > h2 {
+  --line-up: 19px;
+}
+.hero[data-folds] .portrait > small {
+  --line-up: 37px;
+  --small: 0.88;
+}
+@keyframes fold-small {
+  to {
+    scale: var(--small, 0.86);
+  }
+}
+@keyframes fold-slow {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 var(--rest);
+  }
+}
+@keyframes fold-stay {
+  from {
+    translate: 0 var(--rest);
+  }
+  to {
+    translate: 0 calc(var(--rest) + var(--fold) - var(--late));
+  }
+}
+/* The rows under the name fold from above before the name comes to them. */
+.hero[data-folds] > :not(.backdrop, .portrait) {
+  transform-origin: 50% 100%;
+  animation-name: fold-row;
+  animation-range: calc(var(--at) - 132px) calc(var(--at) - 50px);
+}
+@keyframes fold-row {
+  99% {
+    pointer-events: auto;
+  }
+  to {
+    scale: 0.9 0.7;
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+/* The light goes up slower than the page and ends behind the name, the symbols gather to the
+   photo and go out before it. */
+.hero[data-folds] > .backdrop {
+  animation-name: fold-light;
+  animation-range: 0px var(--fold);
+}
+@keyframes fold-light {
+  to {
+    translate: 0 calc(var(--fold) - 40px);
+    opacity: 0.72;
+  }
+}
+.hero[data-folds] > .backdrop > canvas {
+  transform-origin: 50% 64px;
+  animation-name: fold-symbols;
+  animation-range: 0px 92px;
+}
+@keyframes fold-symbols {
+  to {
+    scale: 0.78;
+    opacity: 0;
+  }
+}
+/* Without colours of its own the title is glass over the rows that go under it. */
+.profile .hero[data-folds]:not(.painted)::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -8px;
+  background: color-mix(in srgb, var(--sheet) 94%, transparent);
+  backdrop-filter: blur(18px);
+  mask: linear-gradient(#000 calc(100% - 12px), transparent);
+  animation-name: fold-ground;
+  animation-range: calc(var(--fold) - 40px) var(--fold);
+}
+[data-glass] .profile .hero[data-folds]:not(.painted)::before {
+  background: color-mix(in srgb, var(--tint) 86%, transparent);
+}
+@keyframes fold-ground {
+  from {
+    opacity: 0;
+  }
+}
+/* The name comes to the title by itself, so the title needs neither words nor a veil, and the
+   buttons in it look the same all the way. */
+.profile.covered > header {
+  &::before,
+  &::after {
+    content: none;
+  }
+  & strong {
+    visibility: hidden;
+  }
+}
+.profile.covered:not([data-plain]) > header .flat {
+  background: none;
+  color: #fff;
+}
+.profile.covered:not([data-plain]) > header .flat:hover {
+  background: rgb(0 0 0 / 30%);
+}

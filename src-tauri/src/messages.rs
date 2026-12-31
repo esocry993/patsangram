@@ -1,4 +1,5 @@
 use crate::dialogs::*;
+use crate::words::say;
 pub mod actions;
 mod bots;
 mod comments;
@@ -360,6 +361,9 @@ pub struct Message {
     reactions: Vec<Reaction>,
     caption: Option<String>,
     plain: bool,
+    // Told from blocks, see rich.rs: an edit would lose what the text could not tell.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    rich: bool,
     #[serde(skip)]
     above: bool,
     attachment: Option<Attachment>,
@@ -532,6 +536,7 @@ pub struct Model {
     // What is being done with own gifts: nothing else is done with them until the answer.
     parting: HashMap<u64, (String, stars::Fate)>,
     replies: BTreeMap<i64, Value>,
+    reply_messages: HashMap<i64, Value>,
     inspections: HashMap<u64, (Inspection, Step, Option<u64>)>,
     recordings: HashMap<String, crate::media::Kept>,
     searches: HashMap<u64, crate::search::Answer>,
@@ -1361,6 +1366,7 @@ impl Model {
             comments: self.post_info(chat, m),
             reactions: reactions(&m["interaction_info"], &self.dialogs),
             plain: format::plain(&m["content"]),
+            rich: m["content"]["rich"] == true,
             caption: caption(&m["content"]),
             above: m["content"]["show_caption_above_media"] == true,
             access,
@@ -1884,18 +1890,18 @@ impl Model {
                         self.dirty |= self.thread.typing.remove(&id).is_some();
                         return;
                     }
-                    "chatActionTyping" => "печатает",
-                    "chatActionRecordingVoiceNote" => "записывает голосовое",
+                    "chatActionTyping" => say("печатает"),
+                    "chatActionRecordingVoiceNote" => say("записывает голосовое"),
                     "chatActionRecordingVideoNote" | "chatActionRecordingVideo" => {
-                        "записывает видео"
+                        say("записывает видео")
                     }
-                    "chatActionChoosingSticker" => "выбирает стикер",
-                    "chatActionUploadingPhoto" => "отправляет фото",
+                    "chatActionChoosingSticker" => say("выбирает стикер"),
+                    "chatActionUploadingPhoto" => say("отправляет фото"),
                     "chatActionUploadingVideo" | "chatActionUploadingVideoNote" => {
-                        "отправляет видео"
+                        say("отправляет видео")
                     }
-                    "chatActionUploadingDocument" => "отправляет файл",
-                    _ => "печатает",
+                    "chatActionUploadingDocument" => say("отправляет файл"),
+                    _ => say("печатает"),
                 };
                 let name = if chat > 0 {
                     String::new()
@@ -1954,6 +1960,7 @@ impl Model {
                     if kind(v) == "updateMessageContent" {
                         m.entities = format::entities(&v["new_content"]);
                         m.plain = format::plain(&v["new_content"]);
+                        m.rich = v["new_content"]["rich"] == true;
                         m.caption = caption(&v["new_content"]);
                         m.above = v["new_content"]["show_caption_above_media"] == true;
                         m.text = body(&v["new_content"]);

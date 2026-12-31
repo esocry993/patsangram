@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client"
 import "./style.css"
 import "./chat.css"
 import "./parts.css"
+import "./profile.css"
 import "./gifts.css"
 import "./glass.css"
 import "./login.css"
@@ -11,10 +12,12 @@ import { App } from "./App"
 import { Frame } from "./Frame"
 import { Popups } from "./Popups"
 import { Viewer } from "./Viewer"
+import { locale } from "./lang"
 import { native } from "./native"
 import { start } from "./settings"
 import { dressTray } from "./tray"
 
+document.documentElement.lang = locale
 start()
 native()
 const view = location.hash.match(/^#view=([0-9a-f]{32})&account=\d+$/)

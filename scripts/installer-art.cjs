@@ -1,5 +1,6 @@
 // Draws the windows of the installer: whole pages in Edge, then the parts that change.
 //   scripts/installer/<percent>/*.png   the pictures for a screen of this scale
+//   scripts/installer/<percent>/<language>/*.png   those with words
 //   scripts/installer/layout.nsh        where every part stands, in points
 // Needs playwright-core and Edge: NODE_PATH=<folder with it> node scripts/installer-art.cjs
 // installer-bmp.mjs turns them into what NSIS can show.
@@ -23,7 +24,7 @@ const parts = {
   box: { x: inner.x, y: 318, w: inner.w, h: 44 },
   close: { x: W - 26 - 20, y: 14, w: 22, h: 22 },
 }
-const pages = {
+const ru = {
   install: ["Potsangram", "Ставится за пару секунд.<br>Права администратора не нужны."],
   update: ["Обновимся?", "Вход, сообщения и настройки останутся на месте."],
   progress: ["Ставлю…", "Ещё пара секунд."],
@@ -32,12 +33,35 @@ const pages = {
   removing: ["Убираю…", "Ещё пара секунд."],
   removed: ["Ну, бывай", "Программы здесь больше нет."],
 }
-const buttons = { install: "Установить", update: "Обновить", run: "Запустить", remove: "Удалить", bye: "Закрыть" }
+const en = {
+  install: ["Potsangram", "Takes a couple of seconds.<br>No administrator rights needed."],
+  update: ["Update?", "Your login, messages and settings stay where they are."],
+  progress: ["Installing…", "A couple more seconds."],
+  done: ["All set.", "We stand by our words here."],
+  remove: ["Leaving?", "Your login, saved messages and settings are kept separately. Leave them, and after installing again everything will be in place."],
+  removing: ["Removing…", "A couple more seconds."],
+  removed: ["So long", "The program is gone from here."],
+}
+const de = {
+  install: ["Potsangram", "Dauert ein paar Sekunden.<br>Administratorrechte sind nicht nötig."],
+  update: ["Update?", "Anmeldung, Nachrichten und Einstellungen bleiben, wo sie sind."],
+  progress: ["Installiere…", "Noch ein paar Sekunden."],
+  done: ["Fertig.", "Hier steht man zu seinem Wort."],
+  remove: ["Gehst du?", "Anmeldung, Nachrichten und Einstellungen liegen getrennt. Lass sie da, dann findest du nach einer neuen Installation alles wieder."],
+  removing: ["Entferne…", "Noch ein paar Sekunden."],
+  removed: ["Mach's gut", "Das Programm ist hier nicht mehr."],
+}
+// The same languages as in words.rs, installer-view.nsh chooses among them.
+const languages = {
+  ru: { pages: ru, buttons: { install: "Установить", update: "Обновить", run: "Запустить", remove: "Удалить", bye: "Закрыть" }, folder: "Изменить папку", data: "Удалить и эти данные, вернуть их будет нельзя" },
+  en: { pages: en, buttons: { install: "Install", update: "Update", run: "Launch", remove: "Uninstall", bye: "Close" }, folder: "Change folder", data: "Delete this data too, it cannot be brought back" },
+  de: { pages: de, buttons: { install: "Installieren", update: "Aktualisieren", run: "Starten", remove: "Entfernen", bye: "Schließen" }, folder: "Ordner ändern", data: "Auch diese Daten löschen, sie lassen sich nicht zurückholen" },
+}
 
 const file = (name) => fs.readFileSync(path.join(root, name))
 const font = (name) => `url(data:font/woff2;base64,${file(name).toString("base64")})`
 const rect = (r) => `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px`
-const page = ({ words = "install", button = "", hover = false, box = "", change = false, close = false }) => `<!doctype html>
+const page = ({ lang = "ru", words = "install", button = "", hover = false, box = "", change = false, close = false }) => `<!doctype html>
 <style>
 @font-face{font-family:Dela;src:${font("src/assets/dela/latin.woff2")}}
 @font-face{font-family:Dela;src:${font("src/assets/dela/cyrillic.woff2")};unicode-range:U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
@@ -70,10 +94,10 @@ p{color:#b9c8d6}
 <div class="doodles"></div>
 <div class="lad">${file("src/assets/lad.svg")}</div>
 <div class="plate"></div><div class="quiet"></div>
-${words ? `<div class="words"><h1>${pages[words][0]}</h1><p>${pages[words][1]}</p></div>` : ""}
-${button ? `<div class="button${button === "remove" ? " red" : ""}${hover ? " hover" : ""}">${buttons[button]}</div>` : ""}
-${change ? `<div class="change${hover ? " hover" : ""}">Изменить папку</div>` : ""}
-${box ? `<div class="box"><i class="${box}"></i>Удалить и эти данные, вернуть их будет нельзя</div>` : ""}
+${words ? `<div class="words"><h1>${languages[lang].pages[words][0]}</h1><p>${languages[lang].pages[words][1]}</p></div>` : ""}
+${button ? `<div class="button${button === "remove" ? " red" : ""}${hover ? " hover" : ""}">${languages[lang].buttons[button]}</div>` : ""}
+${change ? `<div class="change${hover ? " hover" : ""}">${languages[lang].folder}</div>` : ""}
+${box ? `<div class="box"><i class="${box}"></i>${languages[lang].data}</div>` : ""}
 ${close ? `<div class="close${hover ? " hover" : ""}"></div>` : ""}`
 
 if (require.main === module)
@@ -93,23 +117,27 @@ if (require.main === module)
         await p.screenshot({ path: path.join(dir, name + ".png"), clip })
       }
       await shot("back", { words: "" })
-      for (const words of Object.keys(pages)) await shot("words-" + words, { words }, "words")
-      for (const hover of [false, true]) {
-        const end = hover ? "-hover" : ""
-        for (const button of Object.keys(buttons)) await shot("button-" + button + end, { button, hover }, "button")
-        await shot("change" + end, { change: true, hover }, "change")
-        await shot("close" + end, { close: true, hover }, "close")
+      for (const hover of [false, true]) await shot("close" + (hover ? "-hover" : ""), { close: true, hover }, "close")
+      for (const [lang, { pages, buttons }] of Object.entries(languages)) {
+        fs.mkdirSync(path.join(dir, lang))
+        for (const words of Object.keys(pages)) await shot(lang + "/words-" + words, { lang, words }, "words")
+        for (const hover of [false, true]) {
+          const end = hover ? "-hover" : ""
+          for (const button of Object.keys(buttons)) await shot(lang + "/button-" + button + end, { lang, button, hover }, "button")
+          await shot(lang + "/change" + end, { lang, change: true, hover }, "change")
+        }
+        await shot(lang + "/box-off", { lang, box: "off" }, "box")
+        await shot(lang + "/box-on", { lang, box: "on" }, "box")
+        // The whole pages, to look at them.
+        if (process.argv[2] && percent === 100)
+          for (const [name, look] of Object.entries({
+            install: { button: "install", change: true, close: true },
+            update: { words: "update", button: "update", close: true },
+            done: { words: "done", button: "run", close: true },
+            remove: { words: "remove", button: "remove", box: "on", close: true },
+          }))
+            await p.setContent(page({ lang, ...look })).then(() => p.evaluate(() => document.fonts.ready)).then(() => p.screenshot({ path: path.join(process.argv[2], `setup-${lang}-${name}.png`) }))
       }
-      await shot("box-off", { box: "off" }, "box")
-      await shot("box-on", { box: "on" }, "box")
-      // The whole pages, to look at them.
-      if (process.argv[2] && percent === 100)
-        for (const [name, look] of Object.entries({
-          install: { button: "install", change: true, close: true },
-          done: { words: "done", button: "run", close: true },
-          remove: { words: "remove", button: "remove", box: "on", close: true },
-        }))
-          await p.setContent(page(look)).then(() => p.evaluate(() => document.fonts.ready)).then(() => p.screenshot({ path: path.join(process.argv[2], "setup-" + name + ".png") }))
       quiet = "172839"
       await p.close()
     }

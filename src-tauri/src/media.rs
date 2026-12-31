@@ -1,3 +1,4 @@
+use crate::words::say;
 use crate::{
     accounts::{Mine, Service},
     dialogs::{kind, num, string},
@@ -199,8 +200,8 @@ pub async fn choose_file(
     let uploads = tauri::async_runtime::spawn_blocking(move || {
         let dialog = rfd::FileDialog::new();
         let dialog = match format {
-            Format::Photo => dialog.add_filter("Фото и видео", &["jpg", "jpeg", "png", "mp4"]),
-            Format::Video => dialog.add_filter("Видео MP4 (H.264)", &["mp4"]),
+            Format::Photo => dialog.add_filter(say("Фото и видео"), &["jpg", "jpeg", "png", "mp4"]),
+            Format::Video => dialog.add_filter(say("Видео MP4 (H.264)"), &["mp4"]),
             Format::File | Format::Any => dialog,
         };
         let paths = dialog.pick_files().unwrap_or_default();

@@ -19,6 +19,7 @@ mod media;
 mod messages;
 mod pay;
 mod releases;
+mod rich;
 mod search;
 mod session;
 mod telegram;
@@ -26,6 +27,7 @@ mod telegram;
 mod traymenu;
 mod update;
 mod web;
+mod words;
 use accounts::{Hub, Mine};
 use tauri::Manager;
 
@@ -115,8 +117,9 @@ fn main() {
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("rgmedia", downloads::stream)
         .setup(|app| {
-            desktop::main_window(app.handle())?;
             let dir = desktop::profile(app.handle())?;
+            words::start(&dir);
+            desktop::main_window(app.handle())?;
             desktop::listen_for_exit(app.handle().clone());
             let listener = alerts::setup(app.handle());
             app.manage(Hub::start(dir, Some(listener)));
@@ -166,6 +169,7 @@ fn main() {
             signals,
             pay::card_token,
             pay::pay_page,
+            words::speak,
             update::update_ready,
             update::update,
             releases::release,

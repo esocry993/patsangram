@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { defineConfig } from "vite"
 import tailwind from "@tailwindcss/vite"
+import { translate } from "./scripts/words.mjs"
 
 // The folder local is for a build of one's own: another name (name.txt) and another
 // emoji font (emoji.ttf). It is in .gitignore and never gets into a release. PLAIN=1 leaves it out.
@@ -52,6 +53,15 @@ export default defineConfig({
   },
   plugins: [
     tailwind(),
+    // The phrases of the page in the chosen language, see scripts/words.mjs.
+    {
+      name: "words",
+      enforce: "pre",
+      transform(code, id) {
+        const file = id.replaceAll("\\", "/").split("?")[0]
+        if (/\/src\/[^/]+\.tsx?$/.test(file)) return { code: translate(code, file).code, map: null }
+      },
+    },
     { name: "app-name", transformIndexHtml: (html) => html.replace("%APP_NAME%", name) },
   ],
   define: { __APP_NAME__: JSON.stringify(name), __OWN_EMOJI__: !!local("emoji.ttf") },

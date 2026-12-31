@@ -95,6 +95,13 @@ pub fn at_start() -> bool {
     false
 }
 
+// The same version from the beginning: another language.
+pub fn anew(app: &AppHandle) -> Result<(), ()> {
+    let (home, program) = (home().ok_or(())?, running().ok_or(())?);
+    restart(&home, &program).then_some(()).ok_or(())?;
+    app.exit(0);
+    Ok(())
+}
 #[tauri::command]
 pub fn update_ready() -> bool {
     home().is_some_and(|h| waiting(&h))

@@ -76,6 +76,7 @@ async function moves(canvas) {
   return false
 }
 const scenarios = {
+  ...require("./business.cjs"),
   ...require("./accounts.cjs"),
   ...require("./crew.cjs"),
   ...require("./posts.cjs"),
@@ -86,12 +87,15 @@ const scenarios = {
   ...require("./history.cjs"),
   ...require("./blanks.cjs"),
   ...require("./head.cjs"),
+  ...require("./places.cjs"),
+  ...require("./fold.cjs"),
   ...require("./voice.cjs"),
   ...require("./circle.cjs"),
   ...require("./comments.cjs"),
   ...require("./rooms.cjs"),
   ...require("./giftshop.cjs"),
   ...require("./vectors.cjs"),
+  ...require("./words.cjs"),
   async "sidebar document names keep extensions and leave drafts alone"(p) {
     const name = "План летней поездки ".repeat(10) + "итог.xlsx"
     await p.evaluate(name => {
@@ -229,7 +233,7 @@ const scenarios = {
     assert.ok((await p.locator(".glyphs button").count()) < 300)
     assert.equal(await p.locator('.panel-list section[data-group="8"]').count(),1)
     assert.equal(await p.evaluate(() => document.fonts.load("20px 'Potsangram Emoji'", "🙂").then((f) => f.length > 0 && document.fonts.check("20px 'Potsangram Emoji'", "🙂"))), true)
-    await p.getByPlaceholder("Поиск эмодзи").fill("кот")
+    await p.getByRole("searchbox", { name: "Поиск эмодзи" }).fill("кот")
     const first = p.locator(".glyphs button").first()
     const found = await p.locator(".glyphs button").allInnerTexts()
     assert.ok(found.includes("🐈") && found.length < 80, found.join())
@@ -309,7 +313,7 @@ const scenarios = {
     const clipboard = () => p.evaluate(() => navigator.clipboard.readText())
     assert.equal(await p.getByText("•••").count(), 0)
     await right(p, bubble(p, 1), { x: 14, y: 12 })
-    assert.deepEqual(await rows(p), ["Ответить", "Изменить", "Копировать текст", "Переслать", "Закрепить", "Выбрать", "Удалить"])
+    assert.deepEqual(await rows(p), ["Ответить", "Изменить", "Закрепить", "Копировать текст", "Переслать", "Удалить", "Выбрать"])
     await pick(p, "Копировать текст")
     await p.waitForFunction((t) => navigator.clipboard.readText().then((x) => x === t), text)
     await right(p, bubble(p, 1).locator("a"))
@@ -473,6 +477,44 @@ const scenarios = {
     await pick(p, "Отправить сейчас")
     await p.waitForFunction(() => window.calls.some((c) => c.kind === "planned"))
     assert.deepEqual(await p.evaluate(() => window.calls.findLast((c) => c.kind === "planned")), { kind: "planned", chat: 1, id: 501, action: { kind: "now" } })
+  },
+  async "sent words do not come back from their own draft"(p) {
+    const field = p.locator(".composer textarea")
+    await field.fill("Быстрое слово")
+    await p.waitForFunction(() => window.calls.some((c) => c.kind === "draft" && c.text === "Быстрое слово"))
+    await field.press("Enter")
+    await p.waitForFunction(() => document.querySelector(".composer textarea").value === "")
+    const draft = (text) => p.evaluate((text) => ((dialogs[0].draft = { text, entities: [], answer: 0, date: 1 }), bump()), text)
+    // Telegram repeats what was saved, a moment too late.
+    await draft("Быстрое слово")
+    await p.waitForTimeout(300)
+    assert.equal(await field.inputValue(), "")
+    // Another device still gets through, even with the same words.
+    await draft("С телефона")
+    await p.waitForFunction(() => document.querySelector(".composer textarea").value === "С телефона")
+    await draft("Быстрое слово")
+    await p.waitForFunction(() => document.querySelector(".composer textarea").value === "Быстрое слово")
+  },
+  async "late echoes of two drafts bring neither of them back"(p) {
+    const field = p.locator(".composer textarea")
+    const saved = (text) => p.waitForFunction((text) => window.calls.findLast((c) => c.kind === "draft")?.text === text, text)
+    const echo = (text) => p.evaluate((text) => ((dialogs[0].draft = text && { text, entities: [], answer: 0, date: 1 }), bump()), text)
+    await field.fill("Первое")
+    await saved("Первое")
+    await field.fill("Второе")
+    await saved("Второе")
+    await field.press("Enter")
+    await p.waitForFunction(() => document.querySelector(".composer textarea").value === "")
+    for (const text of ["Первое", "Второе", null]) {
+      await echo(text)
+      await p.waitForTimeout(200)
+      assert.equal(await field.inputValue(), "", String(text))
+    }
+    await p.waitForTimeout(1700)
+    assert.ok(!["Первое"].includes(await p.evaluate(() => window.calls.findLast((c) => c.kind === "draft").text)))
+    // After that the phone is heard again.
+    await echo("С телефона")
+    await p.waitForFunction(() => document.querySelector(".composer textarea").value === "С телефона")
   },
   async "an unfinished message is the same on all devices"(p) {
     // It came from the phone.
@@ -865,7 +907,7 @@ const scenarios = {
     assert.equal(await recent.first().innerText(), "😀")
     assert.equal(await recent.nth(1).locator("img").count(), 1)
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/ribbon.png" })
-    await p.getByPlaceholder("Поиск эмодзи").fill("кот")
+    await p.getByRole("searchbox", { name: "Поиск эмодзи" }).fill("кот")
     await p.locator(".panel-list h4", { hasText: "Премиум" }).waitFor()
   },
   async "menu of a chat in the list"(p) {
@@ -1110,7 +1152,10 @@ const scenarios = {
     await row(901).locator("canvas").waitFor()
     await row(901).locator(".present").hover()
     await row(901).locator(".gift-run canvas").waitFor()
+    // The pointer goes away, the gift plays to its end.
     await p.mouse.move(3, 3)
+    await p.waitForTimeout(150)
+    assert.equal(await row(901).locator(".gift-run").count(), 1)
     await row(901).locator(".gift-run").waitFor({ state: "detached" })
     await row(902).getByText("Ваш подарок").waitFor()
     // The number stands across the corner, not beside the name.
@@ -1254,6 +1299,7 @@ const scenarios = {
     assert.equal(await lines.count(), 15)
     await lines.last().scrollIntoViewIfNeeded()
     await p.waitForFunction(() => document.querySelectorAll(".ledger .row").length >= 30)
+    assert.ok(await box.locator(".sheet-body").evaluate((e) => e.scrollWidth <= e.clientWidth), "the window does not move sideways")
     await box.getByRole("tab", { name: "Поступления" }).click()
     await p.waitForFunction(() => { const l = [...document.querySelectorAll(".ledger em")]; return l.length > 3 && l.every((e) => e.innerText.startsWith("+")) })
     await box.getByRole("tab", { name: "Списания" }).click()
@@ -1293,6 +1339,15 @@ const scenarios = {
   async "the menu hangs under its button and leaves the top free"(p) {
     const button = p.locator('aside > header [aria-label="Меню"]')
     const menu = p.locator(".drawer[open]")
+    // In the window as it is after the installation every row is seen, there is nothing to scroll.
+    for (const height of [740, 690]) {
+      await p.setViewportSize({ width: 1080, height })
+      await button.click()
+      await menu.waitFor()
+      assert.deepEqual(await menu.locator(".sheet-body").evaluate((e) => [e.scrollHeight - e.clientHeight, getComputedStyle(e).scrollbarWidth, getComputedStyle(e).getPropertyValue("--more")]), [0, "none", "0px"], String(height))
+      await p.keyboard.press("Escape")
+      await p.locator(".drawer").waitFor({ state: "detached" })
+    }
     for (const [width, height] of [[1000, 740], [900, 430], [420, 700]]) {
       await p.setViewportSize({ width, height })
       if (width === 420) await p.getByLabel("К списку чатов").click()
@@ -1306,7 +1361,13 @@ const scenarios = {
       assert.equal(await button.getAttribute("aria-expanded"), "true")
       if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/menu-" + width + ".png" })
       if (height === 430) {
-        // What does not fit is scrolled.
+        // What does not fit is scrolled, and the last row that is seen melts until the end is reached.
+        const more = () => menu.locator(".sheet-body").evaluate((e) => parseFloat(getComputedStyle(e).getPropertyValue("--more")))
+        assert.ok((await more()) > 40)
+        await menu.locator(".sheet-body").evaluate((e) => (e.scrollTop = e.scrollHeight))
+        await p.waitForTimeout(80)
+        assert.equal(await more(), 0)
+        await menu.locator(".sheet-body").evaluate((e) => (e.scrollTop = 0))
         await menu.getByText("Настройки").scrollIntoViewIfNeeded()
         assert.ok(await menu.locator(".sheet-body").evaluate((e) => e.scrollTop > 0))
       }
@@ -1376,27 +1437,22 @@ const scenarios = {
     await p.locator(".facts").waitFor()
     const look = () => p.evaluate(() => {
       const d = document.querySelector("dialog.profile"), head = d.querySelector("header")
-      return { over: Number(getComputedStyle(head, "::after").opacity), bar: getComputedStyle(head).backgroundColor, title: getComputedStyle(head.querySelector("strong")).opacity, top: d.querySelector(".sheet-body").scrollTop }
+      return { bar: getComputedStyle(head).backgroundColor, title: getComputedStyle(head.querySelector("strong")).visibility, veil: getComputedStyle(head, "::after").content, top: d.querySelector(".sheet-body").scrollTop, face: Number(getComputedStyle(d.querySelector(".portrait-face")).opacity) }
     })
-    // The title of the window that was still empty goes away.
-    await p.waitForFunction(() => getComputedStyle(document.querySelector("dialog.profile header strong")).opacity === "0")
-    assert.deepEqual(await look(), { over: 0, bar: "rgba(0, 0, 0, 0)", title: "0", top: 0 })
+    assert.deepEqual(await look(), { bar: "rgba(0, 0, 0, 0)", title: "hidden", veil: "none", top: 0, face: 1 })
     const to = (y) => body.evaluate((e, y) => (e.scrollTop = y), y)
+    // Half way nothing stays: the top is folded, its name stands in the title.
     await to(80)
-    await p.waitForTimeout(250)
+    await p.waitForFunction(() => { const h = document.querySelector("dialog.profile .hero"); return Math.abs(h.closest(".sheet-body").scrollTop - parseFloat(h.style.getPropertyValue("--fold"))) < 1 })
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/profile-top.png" })
-    // The name is still in the window, so it is not written at the top.
-    assert.deepEqual(await look(), { over: 1, bar: "rgba(0, 0, 0, 0)", title: "0", top: 80 })
-    await to(260)
-    await p.waitForTimeout(250)
-    assert.equal((await look()).title, "1")
-    await to(80)
-    await p.waitForTimeout(100)
+    const folded = await look()
+    assert.deepEqual({ ...folded, top: 0 }, { bar: "rgba(0, 0, 0, 0)", title: "hidden", veil: "none", top: 0, face: 0 })
     await p.evaluate(() => [...document.querySelectorAll("dialog .row")].find((r) => r.innerText.includes("Подар")).click())
     await p.locator("dialog .gifts > button").first().waitFor()
     await p.getByLabel("Назад к профилю").click()
     await p.waitForTimeout(250)
-    assert.deepEqual(await look(), { over: 0, bar: "rgba(0, 0, 0, 0)", title: "0", top: 0 })
+    const back = await look()
+    assert.ok(back.top === folded.top ? back.face === 0 : back.top === 0 && back.face === 1, JSON.stringify(back))
   },
   async "a forwarded message leads to where it was written"(p) {
     await p.evaluate(() => {
@@ -1724,7 +1780,7 @@ const scenarios = {
   async "rare actions of a profile are behind the dots"(p) {
     await p.getByLabel("Открыть профиль").click()
     await p.locator(".facts").waitFor()
-    assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Чат", "Звонок", "Звук", "Ещё"])
+    assert.deepEqual(await sheet(p).locator(".card-actions button").allInnerTexts(), ["Чат", "Звук", "Звонок", "Ещё"])
     await click(p, "Ещё")
     assert.deepEqual(await rows(p), ["Подарить подарок", "Видеозвонок", "Поиск в чате", "Изменить контакт", "Обои чата", "Удалённые сообщения"])
     // The menu does not leave the window.
@@ -2407,7 +2463,7 @@ const scenarios = {
       window.may = { info: true, story: true, stories: true, owner: true, boost: true, poll: true, group: 44, discussion: -5, direct: -6, username: "kanal", about: "О канале", members: 1200, admins: 2, revoke: true }
       bump()
     })
-    assert.deepEqual(await menu(), ["Информация о канале", "Выключить звук", "Управление каналом", "Новая история", "Архив историй", "Забустить канал", "Создать опрос", "Группа обсуждения", "Сообщения каналу", "Автоудаление…", "Удалённые сообщения", "Экспорт истории", "Очистить историю", "Выйти из канала"])
+    assert.deepEqual(await menu(), ["Выключить звук", "Информация о канале", "Управление каналом", "Новая история", "Архив историй", "Забустить канал", "Создать опрос", "Группа обсуждения", "Сообщения каналу", "Экспорт истории", "Автоудаление…", "Удалённые сообщения", "Очистить историю", "Выйти из канала"])
     await pick(p, "Сообщения каналу")
     assert.deepEqual(await last(p), { kind: "visit", chat: -6 })
     await menu()
@@ -2883,6 +2939,7 @@ const scenarios = {
     await line("Часы работы").click()
     await sheet(p).locator(".week").waitFor()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/hours.png" })
+    await sheet(p).getByLabel("Часовой пояс").selectOption("Europe/Zurich")
     await click(p, "Сохранить")
     await p.waitForFunction(() => window.calls.at(-1)?.kind === "set")
     const sent = await last(p)
@@ -3016,13 +3073,14 @@ const scenarios = {
     const card = sheet(p)
     await card.getByText("Restless Jar #21544").waitFor()
     await card.getByLabel("Уровень 3").waitFor()
-    // Black is black: the middle is almost as dark as the edge.
+    // The light has the colour that Telegram gives and ends with the colour of the edge.
     const middle = await p.locator(".hero > .backdrop").evaluate((e) => {
       const c = document.createElement("canvas").getContext("2d")
       const first = getComputedStyle(e).backgroundImage.match(/color\(srgb ([\d.]+)|rgb\((\d+)/)
       return first[1] ? first[1] * 255 : Number(first[2])
     })
-    assert.ok(middle < 30, String(middle))
+    assert.equal(Math.round(middle), 0x36)
+    assert.match(await p.locator(".hero > .backdrop").evaluate((e) => getComputedStyle(e).backgroundImage), /(rgb\(14, 15, 15\)|color\(srgb 0\.054\d* 0\.058\d* 0\.058\d*\)) \d+px\)$/)
     await card.getByText("Утренняя дорога").click()
     const tracks = card.locator(".songs .song")
     assert.equal(await tracks.count(), 2)
@@ -3331,7 +3389,10 @@ const scenarios = {
         })
       },square)
       assert.ok(avatars.length >= 5)
-      for (const item of avatars) assert.deepEqual(item,[true,square ? "26%" : "50%",true])
+      // The photo at the top of a profile is always round, as in Telegram.
+      const round = await p.evaluate(() => [...document.querySelectorAll(".avatar")].map((a) => Boolean(a.closest(".profile .portrait"))))
+      assert.equal(round.filter(Boolean).length, 1)
+      avatars.forEach((item, i) => assert.deepEqual(item,[true,square && !round[i] ? "26%" : "50%",true]))
       assert.equal(await p.locator(".chat-head .person").evaluate(e => getComputedStyle(e).borderTopLeftRadius),square ? "15px" : "24px")
     }
   },
@@ -3414,7 +3475,8 @@ const scenarios = {
     await p.evaluate(() => Object.assign(window.rights, { edit: true }))
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     const menu = await rows(p)
-    assert.equal(menu.indexOf("Статистика"), menu.indexOf("Изменить") + 1)
+    // What a message can do comes first, as in Telegram.
+    assert.ok(menu.indexOf("Статистика") > menu.indexOf("Выбрать"), menu.join())
     await pick(p, "Статистика")
     const tile = (name) => sheet(p).locator(".tiles div", { hasText: name }).locator("b")
     await sheet(p).getByText("Соседний канал").waitFor()
@@ -3919,7 +3981,8 @@ const scenarios = {
         return [el.offsetWidth,el.offsetHeight,rim.borderRadius,rim.maskComposite]
       },square)
       assert.equal(width,height)
-      assert.equal(shape === "50%", !square)
+      // The photo of a profile is round whatever the photos of the chats are.
+      assert.equal(shape, "50%")
       assert.ok(mask.split(", ").every(part => part === "exclude"))
     }
     assert.equal(await ring.getAttribute("data-seen"), null)
@@ -4248,12 +4311,20 @@ const scenarios = {
     assert.equal(await moves(canvas), true)
     await cards.first().hover()
     await cards.first().locator(".gift-run canvas").waitFor()
-    assert.equal(await p.locator(".gift-run").count(), 1)
+    // The first one goes on under no pointer at all, and coming back does not begin it anew.
+    assert.equal(await p.locator(".gift-run").count(), 2)
+    await canvas.evaluate((e) => (e.dataset.same = ""))
     await card.hover()
-    await canvas.waitFor()
     assert.equal(await moves(canvas), true)
+    assert.equal(await card.locator(".gift-run canvas[data-same]").count(), 1)
     await canvas.waitFor({ state: "detached" })
     assert.equal(await moves(poster), false)
+    // Over, it stands even under the pointer and begins only when the pointer comes anew.
+    await p.waitForTimeout(200)
+    assert.equal(await canvas.count(), 0)
+    await p.mouse.move(1, 1)
+    await card.hover()
+    await canvas.waitFor()
     await cards.first().click()
     const stage = sheet(p).locator(".gift-stage")
     await stage.hover()
@@ -4426,11 +4497,14 @@ const scenarios = {
     await row.nth(4).locator("em.new", { hasText: "7" }).waitFor()
     await row.nth(1).locator(".sent .new").waitFor()
     assert.deepEqual(await p.evaluate(() => [...window.touched].sort()), ["Чат 2", "Чат 5"])
-    // The status plays only under a pointer that rests.
+    // The status plays only under a pointer that rests, and then to its end wherever the pointer is.
     await row.first().hover()
     await row.first().locator(".name-badge canvas").waitFor()
     await p.mouse.move(600, 300)
+    await p.waitForTimeout(150)
+    assert.deepEqual([await row.first().locator(".name-badge canvas").count(), await row.first().locator(".name-badge img").count()], [1, 1])
     await row.first().locator(".name-badge canvas").waitFor({ state: "detached" })
+    await row.first().locator(".name-badge img").waitFor()
     await p.mouse.move(100, 300)
     for (let i = 0; i < 12; i++) await p.mouse.wheel(0, 700)
     await p.waitForFunction(() => parseInt(document.querySelector(".dialog-row").innerText.slice(4)) > 60)
@@ -4604,6 +4678,13 @@ const scenarios = {
     assert.deepEqual(await p.evaluate(() => window.calls.findLast((c) => c.kind === "dialog")), { kind: "dialog", chat: 30, action: { kind: "archive", on: false } })
     // The way out looks the same as the way in.
     assert.deepEqual((await line.boundingBox()).height, size.height)
+    // When the last chat leaves the archive, the list of all chats is back by itself.
+    await p.evaluate(() => (dialogs.filter((d) => d.id >= 30).forEach((d) => (d.archived = false)), bump()))
+    await p.locator(".dialog-row", { hasText: "Иван" }).waitFor()
+    await p.evaluate(() => (dialogs.filter((d) => d.id >= 30).forEach((d) => (d.archived = true)), bump()))
+    await line.getByText("5").waitFor()
+    await line.click()
+    await p.locator(".dialog-row", { hasText: "Старое" }).waitFor()
     await line.click()
     await line.getByText("5").waitFor()
     await p.locator(".dialog-row", { hasText: "Иван" }).click({ button: "right" })
@@ -4714,6 +4795,73 @@ const scenarios = {
     assert.equal(await p.locator(".entry.fresh").count(), 1)
     await p.waitForTimeout(500)
     assert.deepEqual((await running()).filter((n) => !/typing|spin/.test(n)), [])
+  },
+  async "what opens goes back the way it came"(p) {
+    await p.evaluate(() => {
+      document.documentElement.removeAttribute("data-still")
+      // The size and the corner a window begins with, and the ones it ends with.
+      window.ways = {}
+      document.addEventListener("animationstart", ({ target, animationName, pseudoElement }) => {
+        if (!window.ways || pseudoElement || !target.matches("dialog, .emoji-panel")) return
+        const move = target.getAnimations().find((a) => a.animationName === animationName)
+        const gone = target.matches(".leaving"), end = move.effect.getComputedTiming().endTime
+        const at = (t) => ((move.currentTime = t), getComputedStyle(target).transform.match(/[\d.-]+/g)?.map((n) => Math.round(n * 100) / 100).join())
+        move.pause()
+        window.ways[gone ? "out" : "in"] = [at(gone ? end - 0.01 : 0), getComputedStyle(target).transformOrigin]
+        if (gone) window.ways.inside = target.getAnimations({ subtree: true }).filter((a) => a.effect.target !== target && a.timeline === document.timeline && a.playState === "running" && Number.isFinite(a.effect.getComputedTiming().endTime)).map((a) => a.animationName)
+        move.currentTime = 0
+        move.play()
+      })
+    })
+    const gone = () => p.waitForFunction(() => window.ways.out && !document.querySelector(".leaving"))
+    const menu = p.locator('aside > header [aria-label="Меню"]')
+    for (const [what, open] of [
+      ["the main menu", () => menu.click()],
+      ["the menu of a chat", () => p.getByLabel("Действия с чатом").click()],
+      ["the menu of a message", () => bubble(p, 1).click({ button: "right", position: { x: 14, y: 12 } })],
+      ["a profile", () => p.getByLabel("Открыть профиль").click()],
+      ["emoji", () => p.getByRole("button", { name: "Эмодзи и стикеры" }).click()],
+    ]) {
+      await p.evaluate(() => (window.ways = {}))
+      await open()
+      await p.waitForFunction(() => window.ways.in)
+      await p.waitForTimeout(650)
+      await p.keyboard.press("Escape")
+      await gone()
+      const ways = await p.evaluate(() => window.ways)
+      assert.ok(ways.in[0], what)
+      assert.deepEqual(ways.out, ways.in, what)
+      // Nothing inside appears once more while the window goes away.
+      assert.deepEqual(ways.inside.filter((n) => n !== "lift-row"), [], what)
+    }
+    // Closed half way it goes back from where it is, opened again it comes from there.
+    const rows = () => p.locator(".drawer nav > *").evaluateAll((all) => all.map((e) => +Number(getComputedStyle(e).opacity).toFixed(2)))
+    const stop = (sel, t) => p.evaluate(([sel, t]) => new Promise((done) => {
+      const go = () => {
+        const el = document.querySelector(sel)
+        if (!el?.getAnimations().length) return requestAnimationFrame(go)
+        for (const a of el.getAnimations({ subtree: true })) if (a.timeline === document.timeline) a.pause(), (a.currentTime = t)
+        done([getComputedStyle(el).transform, ...[...el.querySelectorAll("nav > *")].map((e) => +Number(getComputedStyle(e).opacity).toFixed(2))])
+      }
+      go()
+    }), [sel, t])
+    await p.evaluate(() => (window.ways = null))
+    await menu.click()
+    const half = await stop(".drawer[open]", 120)
+    assert.ok(half[1] > half[5], half.join())
+    await p.keyboard.press("Escape")
+    assert.deepEqual(await stop(".drawer.leaving", 0), half)
+    // The last row leaves first.
+    const going = await stop(".drawer.leaving", 90)
+    assert.ok(going[1] === half[1] && going.at(-1) <= half.at(-1), going.join())
+    await menu.click()
+    assert.deepEqual(await stop(".drawer[open]", 0), going)
+    assert.equal(await p.locator(".drawer").count(), 1)
+    await p.evaluate(() => document.getAnimations().forEach((a) => a.playState === "paused" && a.play()))
+    await p.waitForTimeout(800)
+    assert.deepEqual(await rows(), Array(10).fill(1))
+    await p.keyboard.press("Escape")
+    await p.locator(".drawer").waitFor({ state: "detached" })
   },
   async "incoming call: answer, refuse, end"(p) {
     const call = (state, more = {}) => p.evaluate((c) => ((window.state.call = c), bump()), { id: 5, user: 1, title: "Анна", avatar: 0, out: false, video: false, state, reason: "", emojis: [], ...more })

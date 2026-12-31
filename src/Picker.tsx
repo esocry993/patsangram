@@ -8,6 +8,7 @@ import {
   useLayoutEffect,
 } from "react"
 import { createPortal } from "react-dom"
+import { overPicture } from "./behind"
 import { Icon } from "./icons"
 import { useFarewell } from "./motion"
 
@@ -139,6 +140,8 @@ export function Sheet({
     const before = document.activeElement
     turned = performance.now()
     ref.current?.showModal()
+    if (at && ref.current)
+      ref.current.toggleAttribute("data-bright", overPicture(ref.current))
     return () => {
       turned = performance.now()
       // The keyboard goes on from where the window was opened.
@@ -173,6 +176,8 @@ export function Sheet({
     <dialog
       ref={ref}
       data-behind={behind || undefined}
+      // The title lies on the window itself, not on a picture.
+      data-plain={(cover && !cover.edge) || undefined}
       className={
         "sheet " +
         (at

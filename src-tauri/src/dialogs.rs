@@ -1,3 +1,4 @@
+use crate::words::say;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -18,12 +19,12 @@ pub fn list(v: &Value) -> &[Value] {
 pub fn body(content: &Value) -> String {
     let label = match kind(content) {
         "messageText" => return string(&content["text"]["text"]).to_owned(),
-        "messagePhoto" => "Фото",
-        "messageVideo" => "Видео",
-        "messageVoiceNote" => "Голосовое сообщение",
-        "messageVideoNote" => "Видеосообщение",
+        "messagePhoto" => say("Фото"),
+        "messageVideo" => say("Видео"),
+        "messageVoiceNote" => say("Голосовое сообщение"),
+        "messageVideoNote" => say("Видеосообщение"),
         "messageAnimatedEmoji" => return string(&content["emoji"]).into(),
-        "messageSticker" => "Стикер",
+        "messageSticker" => say("Стикер"),
         "messageAnimation" => "GIF",
         "messageAudio" => {
             let a = &content["audio"];
@@ -33,53 +34,137 @@ pub fn body(content: &Value) -> String {
                 (who, title) => format!("{who} – {title}"),
             };
             return if name.is_empty() {
-                "Аудио".into()
+                say("Аудио").into()
             } else {
                 name
             };
         }
-        "messageDocument" => "Файл",
+        "messageDocument" => say("Файл"),
         "messagePoll" => {
-            return format!("Опрос · {}", string(&content["poll"]["question"]["text"]))
+            return crate::say!("Опрос · {0}", string(&content["poll"]["question"]["text"]))
         }
-        "messageCall" if content["is_video"] == true => "Видеозвонок",
-        "messageCall" => "Звонок",
-        "messageLocation" => "Геопозиция",
-        "messageVenue" => "Место",
-        "messageContact" => "Контакт",
+        "messageCall" if content["is_video"] == true => say("Видеозвонок"),
+        "messageCall" => say("Звонок"),
+        "messageLocation" | "messageLiveLocation" => say("Геопозиция"),
+        "messageVenue" => say("Место"),
+        "messageContact" => say("Контакт"),
         "messageDice" => return string(&content["emoji"]).into(),
-        "messagePinMessage" => "Закреплено сообщение",
-        "messageBasicGroupChatCreate" | "messageSupergroupChatCreate" => "Группа создана",
+        "messageStakeDice" => "🎲",
+        "messagePinMessage" => say("Закреплено сообщение"),
+        "messageBasicGroupChatCreate" | "messageSupergroupChatCreate" => say("Группа создана"),
         "messageChatChangeTitle" => {
-            return format!("Новое название: {}", string(&content["title"]))
+            return crate::say!("Новое название: {0}", string(&content["title"]))
         }
-        "messageChatChangePhoto" => "Обновлено фото чата",
-        "messageChatDeletePhoto" => "Фото чата удалено",
-        "messageChatAddMembers" => "В группе новый участник",
-        "messageChatJoinByLink" | "messageChatJoinByRequest" => "Новый участник по ссылке",
-        "messageChatDeleteMember" => "Участник покинул группу",
-        "messageContactRegistered" => "Теперь в Telegram",
-        "messageScreenshotTaken" => "Сделан снимок экрана",
-        "messageChatSetBackground" => "Изменены обои чата",
-        "messageChatSetTheme" => "Изменена тема чата",
-        "messageChatSetMessageAutoDeleteTime" => "Изменён срок автоудаления",
-        "messageVideoChatStarted" => "Начат видеочат",
-        "messageVideoChatEnded" => "Видеочат завершён",
-        "messageStory" => "История",
-        "messageGift" | "messageUpgradedGift" | "messageRefundedUpgradedGift" => "Подарок",
-        "messageGiftedPremium" | "messagePremiumGiftCode" => "Подарен Telegram Premium",
-        "messageGiftedStars" => "Подарены звёзды",
-        "messagePaidMedia" => "Платное фото или видео",
-        "messageChecklist" => "Список задач",
-        "messageGiveaway" | "messageGiveawayWinners" => "Розыгрыш",
-        "messageGroupCall" => "Групповой звонок",
-        "messageGame" => "Игра",
-        "messageInvoice" => "Счёт",
-        "messageExpiredPhoto" => "Одноразовое фото",
-        "messageExpiredVideo" => "Одноразовое видео",
-        "messageExpiredVoiceNote" => "Одноразовое голосовое",
-        "messageExpiredVideoNote" => "Одноразовый кружок",
-        _ => "Сообщение не поддерживается",
+        "messageChatChangePhoto" => say("Обновлено фото чата"),
+        "messageChatDeletePhoto" => say("Фото чата удалено"),
+        "messageChatAddMembers" => say("В группе новый участник"),
+        "messageChatJoinByLink" | "messageChatJoinByRequest" => say("Новый участник по ссылке"),
+        "messageChatDeleteMember" => say("Участник покинул группу"),
+        "messageContactRegistered" => say("Теперь в Telegram"),
+        "messageScreenshotTaken" => say("Сделан снимок экрана"),
+        "messageChatSetBackground" => say("Изменены обои чата"),
+        "messageChatSetTheme" => say("Изменена тема чата"),
+        "messageChatSetMessageAutoDeleteTime" => match num(&content["message_auto_delete_time"]) {
+            0 => say("Автоудаление выключено"),
+            86400 => say("Автоудаление через день"),
+            604800 => say("Автоудаление через неделю"),
+            2678400 => say("Автоудаление через месяц"),
+            _ => say("Изменён срок автоудаления"),
+        },
+        "messageVideoChatStarted" => say("Начат видеочат"),
+        "messageVideoChatEnded" => say("Видеочат завершён"),
+        "messageVideoChatScheduled" => say("Запланирован видеочат"),
+        "messageInviteVideoChatParticipants" => say("Приглашение в видеочат"),
+        "messageChatBoost" => say("Группа получила буст"),
+        "messageChatOwnerChanged" | "messageChatOwnerLeft" => say("Сменился владелец"),
+        "messageChatUpgradeTo" | "messageChatUpgradeFrom" => say("Группа стала супергруппой"),
+        "messageChatHasProtectedContentToggled" if content["new_has_protected_content"] == true => {
+            say("Копирование запрещено")
+        }
+        "messageChatHasProtectedContentToggled" => say("Копирование разрешено"),
+        "messageChatHasProtectedContentDisableRequested" => say("Просьба разрешить копирование"),
+        "messageForumTopicCreated" => {
+            return crate::say!("Новая тема: {0}", string(&content["name"]))
+        }
+        "messageForumTopicEdited" => say("Тема изменена"),
+        "messageForumTopicIsClosedToggled" if content["is_closed"] == true => say("Тема закрыта"),
+        "messageForumTopicIsClosedToggled" => say("Тема снова открыта"),
+        "messageForumTopicIsHiddenToggled" if content["is_hidden"] == true => say("Тема скрыта"),
+        "messageForumTopicIsHiddenToggled" => say("Тема снова видна"),
+        "messagePaidMessagePriceChanged" | "messageDirectMessagePriceChanged" => {
+            say("Изменена цена сообщений")
+        }
+        "messagePaidMessagesRefunded" => say("Звёзды за сообщения вернулись"),
+        "messagePaymentSuccessful" | "messagePaymentSuccessfulBot" => say("Оплата прошла"),
+        "messagePaymentRefunded" => say("Оплату вернули"),
+        "messagePollOptionAdded" => {
+            return crate::say!(
+                "В опрос добавлен ответ: {0}",
+                string(&content["text"]["text"])
+            )
+        }
+        "messagePollOptionDeleted" => {
+            return crate::say!(
+                "Из опроса убран ответ: {0}",
+                string(&content["text"]["text"])
+            )
+        }
+        "messageSuggestProfilePhoto" => say("Предложено фото профиля"),
+        "messageSuggestBirthdate" => say("Предложена дата рождения"),
+        "messageGameScore" => {
+            let score = content["score"].as_i64().unwrap_or(0);
+            return crate::say!("Счёт в игре: {0}", score);
+        }
+        "messageUsersShared" | "messageChatShared" => say("Боту передан контакт или чат"),
+        "messageBotWriteAccessAllowed" => say("Боту разрешено писать"),
+        "messageWebAppDataSent" | "messageWebAppDataReceived" => {
+            return crate::say!(
+                "Боту отправлены данные: {0}",
+                string(&content["button_text"])
+            )
+        }
+        "messageProximityAlertTriggered" => say("Собеседник рядом"),
+        "messageSuggestedPostApproved" => say("Предложенная публикация принята"),
+        "messageSuggestedPostDeclined" | "messageSuggestedPostApprovalFailed" => {
+            say("Предложенная публикация отклонена")
+        }
+        "messageSuggestedPostPaid" => say("Предложенная публикация оплачена"),
+        "messageSuggestedPostRefunded" => say("Деньги за публикацию вернулись"),
+        "messageUpgradedGiftPurchaseOffer" | "messageUpgradedGiftOnChainPurchaseOffer" => {
+            say("Предложение купить подарок")
+        }
+        "messageUpgradedGiftPurchaseOfferRejected" => say("Предложение купить подарок отклонено"),
+        "messageStory" => say("История"),
+        "messageGift" | "messageUpgradedGift" | "messageRefundedUpgradedGift" => say("Подарок"),
+        "messageGiftedPremium" | "messagePremiumGiftCode" => say("Подарен Telegram Premium"),
+        "messageGiftedStars" => say("Подарены звёзды"),
+        "messagePaidMedia" => say("Платное фото или видео"),
+        "messageChecklist" => {
+            let list = &content["list"];
+            let mut lines = vec![string(&list["title"]["text"]).to_owned()];
+            for task in list["tasks"].as_array().into_iter().flatten() {
+                let mark = if task["completion_date"].as_i64().unwrap_or(0) > 0 {
+                    "☑"
+                } else {
+                    "☐"
+                };
+                lines.push(format!("{mark} {}", string(&task["text"]["text"])));
+            }
+            return lines.join("\n");
+        }
+        "messageChecklistTasksAdded" => say("В список добавлены задачи"),
+        "messageChecklistTasksDone" => say("В списке отмечены задачи"),
+        "messageGiveaway" | "messageGiveawayCreated" => say("Розыгрыш"),
+        "messageGiveawayCompleted" | "messageGiveawayWinners" => say("Розыгрыш завершён"),
+        "messageGiveawayPrizeStars" => say("Приз розыгрыша: звёзды"),
+        "messageGroupCall" => say("Групповой звонок"),
+        "messageGame" => say("Игра"),
+        "messageInvoice" => say("Счёт"),
+        "messageExpiredPhoto" => say("Одноразовое фото"),
+        "messageExpiredVideo" => say("Одноразовое видео"),
+        "messageExpiredVoiceNote" => say("Одноразовое голосовое"),
+        "messageExpiredVideoNote" => say("Одноразовый кружок"),
+        _ => say("Сообщение не поддерживается"),
     };
     let caption = string(&content["caption"]["text"]);
     if caption.is_empty() {
@@ -140,6 +225,31 @@ pub fn service(content: &Value) -> bool {
                 | "messageContactRegistered"
                 | "messageScreenshotTaken"
                 | "messageCustomServiceAction"
+                | "messageInviteVideoChatParticipants"
+                | "messageChecklistTasksAdded"
+                | "messageChecklistTasksDone"
+                | "messageGiveawayCreated"
+                | "messageGiveawayCompleted"
+                | "messagePaidMessagePriceChanged"
+                | "messageDirectMessagePriceChanged"
+                | "messagePaidMessagesRefunded"
+                | "messagePaymentSuccessful"
+                | "messagePaymentSuccessfulBot"
+                | "messagePaymentRefunded"
+                | "messagePollOptionAdded"
+                | "messagePollOptionDeleted"
+                | "messageGameScore"
+                | "messageUsersShared"
+                | "messageBotWriteAccessAllowed"
+                | "messageWebAppDataSent"
+                | "messageWebAppDataReceived"
+                | "messageProximityAlertTriggered"
+                | "messageSuggestedPostApproved"
+                | "messageSuggestedPostDeclined"
+                | "messageSuggestedPostApprovalFailed"
+                | "messageSuggestedPostPaid"
+                | "messageSuggestedPostRefunded"
+                | "messageUpgradedGiftPurchaseOfferRejected"
         )
 }
 
@@ -621,8 +731,6 @@ impl Dialog {
     }
 }
 
-const SAVED: &str = "Избранное";
-
 // A folder of chats, as it is kept in Telegram.
 #[derive(Clone, Default, Serialize)]
 pub struct Folder {
@@ -750,7 +858,7 @@ impl Dialogs {
     pub fn own(&mut self, id: i64) -> Value {
         self.me = id;
         if let Some(d) = self.items.get_mut(&id) {
-            d.title = SAVED.into();
+            d.title = say("Избранное").into();
             d.saved = true;
         }
         json!({"@type":"createPrivateChat","user_id":id,"force":false,"@extra":"saved"})
@@ -909,7 +1017,7 @@ impl Dialogs {
         if d.kind == "group" {
             d.by = match num(&d.from["user_id"]) {
                 0 => self.name(&d.from),
-                id if id == self.me => "Вы".into(),
+                id if id == self.me => say("Вы").into(),
                 _ => self.name(&d.from),
             };
         }
@@ -1214,7 +1322,7 @@ impl Dialogs {
                 "birthdate":full["birthdate"],"common":num(&full["group_in_common_count"]),"members":[],
                 "call":full["can_be_called"]==true,"video":full["supports_video_calls"]==true,
                 "blocked":kind(&full["block_list"])=="blockListMain","gifts":num(&full["gift_count"]),
-                "note":string(&full["note"]["text"]),"business":full["business_info"]});
+                "note":string(&full["note"]["text"]),"sponsored":full["has_sponsored_messages_enabled"],"business":full["business_info"]});
             let rating = |r: &Value| {
                 r["level"].is_number().then(|| json!({"level":r["level"],"last":r["is_maximum_level_reached"]==true,
                     "points":r["rating"],"from":r["current_level_rating"],"to":r["next_level_rating"]}))
@@ -1323,7 +1431,7 @@ impl Dialogs {
                         || u["verification_status"]["is_fake"] == true,
                     gone: deleted,
                     name: if deleted {
-                        "Удалённый аккаунт".into()
+                        say("Удалённый аккаунт").into()
                     } else {
                         name.trim().to_owned()
                     },
@@ -1543,7 +1651,7 @@ impl Dialogs {
                     ..Default::default()
                 };
                 if id == self.me && id != 0 {
-                    d.title = SAVED.into();
+                    d.title = say("Избранное").into();
                     d.saved = true;
                 }
                 d.positions(&c["positions"]);

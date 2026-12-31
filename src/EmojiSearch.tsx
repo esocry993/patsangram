@@ -1,14 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import groups from "./assets/emoji.json"
+import table from "./assets/emoji.json"
 import { still } from "./motion"
 import { Icon } from "./icons"
+import { lang } from "./lang"
 import { onLeave } from "./ipc"
 import { get, quietly } from "./native"
 import { Cover, onlyCustom, sideways, type Sticker } from "./Stickers"
 
-export const all = groups as unknown as [string, string][][]
 // Telegram writes the heart without the sign that asks for a coloured picture.
 export const bare = (emoji: string) => emoji.replaceAll("\ufe0f", "")
+// The table names them in Russian, see scripts/emoji-words.mjs for the others.
+const names: Record<string, string> =
+  lang === "ru" ? {} : (await import(`../words/emoji/${lang}.json`)).default
+export const all = (table as unknown as [string, string][][]).map((group) =>
+  group.map(([e, name]) => [e, names[bare(e)] ?? name] as const),
+)
+// What people here may write in.
+export const spoken = [
+  ...new Set([lang, navigator.language.slice(0, 2).toLowerCase(), "en"]),
+]
 const full = new Map(all.flat().map(([e]) => [bare(e), e]))
 
 export function search(query: string) {
@@ -181,7 +191,7 @@ export function useEmojiSearch(
     const timer = setTimeout(() => {
       get<{ emoji_keywords: { emoji: string }[] }>("searchEmojis", {
         text: word,
-        input_language_codes: ["ru", "en"],
+        input_language_codes: spoken,
       })
         .then((r) => tell(r.emoji_keywords.map((k) => k.emoji)))
         .catch(() => tell([]))
@@ -280,7 +290,8 @@ export function SearchLine({
       <input
         ref={input}
         type="search"
-        placeholder={label}
+        // The moods beside it leave no place for more.
+        placeholder={list.length ? "Поиск" : label}
         aria-label="Поиск эмодзи"
         value={s.text}
         onChange={(e) => s.write(e.target.value)}

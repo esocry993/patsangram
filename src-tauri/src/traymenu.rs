@@ -1,6 +1,7 @@
 // The menu of the icon near the clock. It is drawn by the program itself, without a page: the
 // window, its picture and its thread live only while the menu is on the screen.
 use crate::accounts::{Hub, Order, Roster};
+use crate::words::say;
 use serde::Deserialize;
 use std::{
     cell::RefCell,
@@ -153,7 +154,7 @@ impl Told {
             slot: a.slot,
             id: a.id,
             name: if a.name.trim().is_empty() {
-                "Вход не закончен".into()
+                say("Вход не закончен").into()
             } else {
                 a.name.trim().into()
             },
@@ -201,9 +202,29 @@ impl Area {
 fn clamp(at: f32, size: f32, from: f32, to: f32) -> f32 {
     at.min(to - size).max(from)
 }
+// Other languages are longer. The drawing cuts what does not fit, so the width is taken with a
+// reserve: about seven and a half units for a letter.
+fn wide() -> f32 {
+    let longest = [
+        say("Открыть Поцанграмм"),
+        say("Включить уведомления"),
+        say("Выключить уведомления"),
+        say("Сменить аккаунт"),
+        say("Выйти из Поцанграмма"),
+    ];
+    // The ghost stands beside its words.
+    let marked = [say("Включить невидимку"), say("Выключить невидимку")];
+    let long = |s: &str, more: f32| s.chars().count() as f32 * 7.5 + 38.0 + more;
+    let words = longest.iter().map(|s| long(s, 0.0));
+    words
+        .chain(marked.iter().map(|s| long(s, 26.0)))
+        .fold(WIDE, f32::max)
+        .min(330.0)
+}
 // Where the menu and the list of the accounts stand. The icon and the part of the screen that
 // is free of the taskbar are measured in the same units as the menu.
 fn place(icon: Area, work: Area, people: usize) -> (Area, Area) {
+    let wide = wide();
     let right = work.x + work.w - AWAY;
     let low = work.y + work.h - AWAY;
     let (cx, cy) = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
@@ -219,25 +240,25 @@ fn place(icon: Area, work: Area, people: usize) -> (Area, Area) {
         } else {
             icon.y + icon.h + AWAY
         };
-        (cx - WIDE / 2.0, y)
+        (cx - wide / 2.0, y)
     };
     let mut main = Area {
-        x: clamp(x, WIDE, work.x + AWAY, right),
+        x: clamp(x, wide, work.x + AWAY, right),
         y: clamp(y, HIGH, work.y + AWAY, low),
-        w: WIDE,
+        w: wide,
         h: HIGH,
     };
     let h = PAD * 2.0 + FACE_ROW * people.max(1) as f32;
     // On the side where there is room, with its first line beside the one that opens it. On a
     // narrow screen the menu itself steps aside, so that the list does not lie on it.
     let left = main.x - GAP - SUB_WIDE;
-    let x = if main.x + WIDE + GAP + SUB_WIDE <= right {
-        main.x + WIDE + GAP
+    let x = if main.x + wide + GAP + SUB_WIDE <= right {
+        main.x + wide + GAP
     } else if left >= work.x + AWAY {
         left
     } else {
-        main.x = (right - SUB_WIDE - GAP - WIDE).max(work.x + AWAY);
-        main.x + WIDE + GAP
+        main.x = (right - SUB_WIDE - GAP - wide).max(work.x + AWAY);
+        main.x + wide + GAP
     };
     let sub = Area {
         x: clamp(x, SUB_WIDE, work.x + AWAY, right),
@@ -884,15 +905,15 @@ impl Painter {
             let row = m.row(*act);
             self.lit(row, *glow * k)?;
             let text = match act {
-                Act::Open => "Открыть Поцанграмм",
-                Act::Alerts if m.told.muted => "Включить уведомления",
-                Act::Alerts => "Выключить уведомления",
-                Act::Ghost if m.told.ghost == Some(true) => "Выключить невидимку",
-                Act::Ghost if m.told.ghost == Some(false) => "Включить невидимку",
+                Act::Open => say("Открыть Поцанграмм"),
+                Act::Alerts if m.told.muted => say("Включить уведомления"),
+                Act::Alerts => say("Выключить уведомления"),
+                Act::Ghost if m.told.ghost == Some(true) => say("Выключить невидимку"),
+                Act::Ghost if m.told.ghost == Some(false) => say("Включить невидимку"),
                 // Nobody has entered here, or Telegram has not answered yet.
-                Act::Ghost => "Невидимка",
-                Act::Accounts => "Сменить аккаунт",
-                _ => "Выйти из Поцанграмма",
+                Act::Ghost => say("Невидимка"),
+                Act::Accounts => say("Сменить аккаунт"),
+                _ => say("Выйти из Поцанграмма"),
             };
             let at = Area {
                 x: row.x + 11.0,
@@ -1581,6 +1602,10 @@ mod tests {
     #[test]
     fn it_is_drawn_with_the_own_font() {
         let folder = std::env::var("TRAY_SHOT").ok();
+        // A folder with the file "language": the same pictures in another language.
+        if let Ok(profile) = std::env::var("TRAY_PROFILE") {
+            crate::words::start(std::path::Path::new(&profile));
+        }
         let light = Look {
             menu: [1.0; 4],
             text: [0.051, 0.067, 0.086, 1.0],

@@ -344,6 +344,45 @@ module.exports = {
       await p.close()
     }
   },
+  async "the name of the window is read on any wallpaper"(_p, open) {
+    const names = ["auto", "none", "night", "meadow", "violet", "aurora", "sunset", "forest", "sea", "graphite", "morning", "own:1"]
+    const seen = new Set()
+    for (const [theme, wallpaper, dim, size] of [
+      ...names.flatMap((w) => [["telegram", w, 0], ["light", w, 0]]),
+      ["telegram", "own:1", 70], ["telegram", "morning", 60], ["light", "own:1", 0, [420, 800]], ["telegram", "own:1", 0, [1500, 560]],
+    ]) {
+      const { page: p } = await open([], { settings: { theme, wallpaper, dim, glass: true, glassSide: true, pattern: false } })
+      if (size) await p.setViewportSize({ width: size[0], height: size[1] })
+      await p.waitForFunction(() => document.documentElement.dataset.top)
+      await p.waitForTimeout(size ? 450 : 150)
+      const name = p.locator(".frame b"), box = await name.boundingBox()
+      const colour = await name.evaluate((e) => getComputedStyle(e).color.match(/[\d.]+/g).map(Number))
+      // What is really painted there, without the words.
+      await name.evaluate((e) => (e.style.visibility = "hidden"))
+      const shot = (await p.screenshot({ clip: box })).toString("base64")
+      const contrast = await p.evaluate(async ([shot, [r, g, b, a = 1]]) => {
+        const image = new Image()
+        image.src = "data:image/png;base64," + shot
+        await image.decode()
+        const canvas = new OffscreenCanvas(image.width, image.height), c = canvas.getContext("2d")
+        c.drawImage(image, 0, 0)
+        const { data } = c.getImageData(0, 0, image.width, image.height)
+        const lum = (all) => { const [x, y, z] = all.map((v) => ((v /= 255), v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return x * 0.2126 + y * 0.7152 + z * 0.0722 }
+        const ratios = []
+        for (let i = 0; i < data.length; i += 4) {
+          const under = [data[i], data[i + 1], data[i + 2]], [x, y] = [lum(under), lum([r, g, b].map((v, k) => v * a + under[k] * (1 - a)))]
+          ratios.push((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05))
+        }
+        ratios.sort((x, y) => x - y)
+        return ratios[Math.floor(ratios.length * 0.1)]
+      }, [shot, colour])
+      seen.add(colour[0])
+      if (process.env.SHOTS) console.log(theme, wallpaper, dim, colour.join(), contrast.toFixed(1))
+      assert.ok(contrast >= 4.5, [theme, wallpaper, dim, colour.join(), contrast.toFixed(2)].join(" "))
+      await p.close()
+    }
+    assert.deepEqual([...seen].sort((a, b) => a - b), [0, 255])
+  },
   async "customization: the glass has a slider, the sample shows it and it is kept"(_p, open) {
     const { page: p } = await open([], { settings: { glass: true, glassSide: true } })
     await settings(p, "Кастомизация")
@@ -373,9 +412,10 @@ module.exports = {
     await p.getByRole("button", { name: "Утро" }).click()
     await p.waitForFunction(() => Number(document.documentElement.style.getPropertyValue("--behind")) > 0.8)
     await p.getByRole("tab", { name: "Стекло" }).click()
-    assert.equal((await filter())[1], 1)
+    const usually = (await filter())[1]
     await slider.fill("40")
-    assert.ok((await filter())[1] < 0.6, String(await filter()))
+    // The more of it comes through, the darker it has to be.
+    assert.ok((await filter())[1] < 0.6 && usually < 0.9 && (await filter())[1] < usually, String([usually, await filter()]))
     await shot(p, "look-glass-bright")
     await slider.fill("100")
     assert.ok((await Promise.all(places.map(alpha))).every((x) => x === 1))

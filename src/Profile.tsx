@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react"
 import { Backdrop, type Paint } from "./Backdrop"
+import { useFold } from "./Fold"
 import { Sheet, type Point } from "./Picker"
 import { Icon } from "./icons"
 import { Code } from "./Code"
@@ -18,7 +19,8 @@ import { OwnActions, OwnBadge } from "./Account"
 import { LeaveRow } from "./AccountList"
 import { Menu, type Item } from "./Menu"
 import { Shape } from "./Shapes"
-import type { BusinessInfo } from "./Business"
+import type { BusinessInfo } from "./businessData"
+import { BusinessFacts } from "./BusinessProfile"
 import { Avatar } from "./Avatar"
 import { Crewman, Kick, useFresh, type Rank } from "./Crew"
 import { Badge } from "./Badge"
@@ -67,6 +69,8 @@ export type Card = Person & {
   paint?: Paint | null
   // Hours, address and automatic answers of a business account.
   business?: BusinessInfo | null
+  sponsored?: boolean
+  businessUnavailable?: boolean
   // The name of the gift worn beside the name, the level of the account.
   tag?: string
   rating?: Rating | null
@@ -183,44 +187,62 @@ export function Facts({ card }: { card: Card }) {
   if (card.note) rows.push([card.note, "Заметка, видна только вам"])
   if (card.link) rows.push([card.link, "Ссылка-приглашение"])
   if (ids && !card.me) rows.push([String(card.id), "ID"])
-  if (!rows.length) return null
+  if (card.business?.location)
+    rows.push([card.business.location.address, "Адрес"])
+  if (
+    !rows.length &&
+    !card.business?.opening_hours &&
+    !card.business?.local_opening_hours
+  )
+    return null
   return (
-    <div className="facts">
-      {rows.map(([value, label]) => (
-        <button
-          key={label}
-          title="Скопировать"
-          onClick={() =>
-            void navigator.clipboard
-              .writeText(value)
-              .then(() => setCopied(label))
-              .catch(() => {})
-          }
-        >
-          <b
-            dir="auto"
-            className={label === "Имя пользователя" ? "handle" : undefined}
-          >
-            {value}
-          </b>
-          <small>{copied === label ? "Скопировано" : label}</small>
-        </button>
-      ))}
-      {card.username && (
-        <button
-          className="flat code-button"
-          title="QR-код"
-          aria-label="QR-код"
-          style={{
-            top: `${(100 * (rows.findIndex((r) => r[1] === "Имя пользователя") + 0.5)) / rows.length}%`,
-          }}
-          onClick={() => setCode(true)}
-        >
-          <Icon name="qr" />
-        </button>
+    <>
+      {!!rows.length && (
+        <div className="facts">
+          {rows.map(([value, label]) => (
+            <button
+              key={label}
+              title="Скопировать"
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(value)
+                  .then(() => setCopied(label))
+                  .catch(() => {})
+              }
+            >
+              <b
+                dir="auto"
+                className={label === "Имя пользователя" ? "handle" : undefined}
+              >
+                {value}
+              </b>
+              <small>{copied === label ? "Скопировано" : label}</small>
+            </button>
+          ))}
+          {card.username && (
+            <button
+              className="flat code-button"
+              title="QR-код"
+              aria-label="QR-код"
+              style={{
+                top: `${(100 * (rows.findIndex((r) => r[1] === "Имя пользователя") + 0.5)) / rows.length}%`,
+              }}
+              onClick={() => setCode(true)}
+            >
+              <Icon name="qr" />
+            </button>
+          )}
+          {code && <Code card={card} close={() => setCode(false)} />}
+        </div>
       )}
-      {code && <Code card={card} close={() => setCode(false)} />}
-    </div>
+      {(card.business?.opening_hours ||
+        card.business?.local_opening_hours ||
+        card.business?.location?.location) && (
+        <div className="facts">
+          <BusinessFacts info={card.business} />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -322,19 +344,25 @@ export function Portrait({
 export function Hero({
   paint,
   middle,
+  fold,
   children,
 }: {
   paint?: Paint | null
   // How far the middle of the photo is from the top.
   middle: number
+  // Scrolled, it turns into the title of the window.
+  fold?: boolean
   children: ReactNode
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useFold(ref, fold)
   return (
     <div
-      className={"hero" + (paint ? " painted" : "")}
-      style={paint ? { color: paint.ink } : undefined}
+      ref={ref}
+      className={"hero" + (paint ? " painted" : "") + (fold ? " folds" : "")}
+      style={paint ? { color: paint.ink, background: paint.edge } : undefined}
     >
-      {paint && <Backdrop paint={paint} unit={40} middle={middle} deep />}
+      {paint && <Backdrop paint={paint} unit={40} middle={middle} round />}
       {children}
     </div>
   )
@@ -416,6 +444,8 @@ export function Profile({
   close: () => void
 }) {
   const [card, setCard] = useState(known(id))
+  // The name and the photo are known from the list before anything else.
+  const seed = chat ?? dialogs.find((d) => d.id === id)
   const [failed, setFailed] = useState(false)
   const [counts, setCounts] = useState(totals.get(id))
   const [came, setCame] = useState("")
@@ -438,8 +468,10 @@ export function Profile({
     setCame(next === "main" ? " page-back" : " page-in")
   }
   useLayoutEffect(() => {
-    // Back to the same row, but never to a photo that is cut in half.
-    const top = left.current < 210 ? 0 : left.current
+    // Back to the same row, but never to a top that is folded half way.
+    const hero = body.current?.querySelector<HTMLElement>(".hero")
+    const fold = parseFloat(hero?.style.getPropertyValue("--fold") || "210")
+    const top = left.current < fold ? 0 : left.current
     if (body.current) body.current.scrollTop = place === "main" ? top : 0
   }, [place])
   const load = () =>
@@ -541,12 +573,6 @@ export function Profile({
             label: card.kind === "channel" ? "Открыть канал" : "Открыть группу",
             run: () => go(card.id),
           },
-        callable && {
-          icon: "phone",
-          label: "Звонок",
-          // Telegram says beforehand that the call would be refused.
-          run: () => (card.call ? call(false) : unreachable(card.title)),
-        },
         chat && {
           icon: muted ? "mute" : "bell",
           label: muted ? "Без звука" : "Звук",
@@ -556,6 +582,12 @@ export function Profile({
               chat: chat.id,
               action: { kind: "mute", seconds: muted ? 0 : 2147483647 },
             }),
+        },
+        callable && {
+          icon: "phone",
+          label: "Звонок",
+          // Telegram says beforehand that the call would be refused.
+          run: () => (card.call ? call(false) : unreachable(card.title)),
         },
         card.kind !== "user" &&
           search && { icon: "search", label: "Поиск", run: search },
@@ -617,7 +649,8 @@ export function Profile({
         card.kind !== "user" &&
           card.member && {
             icon: "logout",
-            label: card.kind === "group" ? "Выйти из группы" : "Отписаться",
+            label:
+              card.kind === "group" ? "Выйти из группы" : "Выйти из канала",
             danger: true,
             run: () => setAsk("leave"),
           },
@@ -646,7 +679,9 @@ export function Profile({
     )
   return (
     <Sheet
-      title={place !== "main" ? titles[place] : (card?.title ?? "Профиль")}
+      title={
+        place !== "main" ? titles[place] : (card ?? seed)?.title || "Профиль"
+      }
       close={() =>
         picked.length
           ? cancel()
@@ -681,7 +716,9 @@ export function Profile({
       busy={false}
       body={body}
       cover={
-        place === "main" && !failed && card ? (card.paint ?? {}) : undefined
+        place === "main" && !failed && (card || seed)
+          ? (card?.paint ?? {})
+          : undefined
       }
       kind={"light card profile" + (place === "main" ? "" : " inner")}
     >
@@ -697,6 +734,18 @@ export function Profile({
       <div className={"place" + came} key={place}>
         {failed ? (
           <p role="alert">Профиль сейчас недоступен. Попробуйте ещё раз.</p>
+        ) : !card && seed ? (
+          <Hero middle={64} fold>
+            <div className="portrait" aria-busy="true">
+              <div className="portrait-face">
+                <Avatar large chat={seed} />
+              </div>
+              <h2 dir="auto">
+                <span>{seed.title}</span>
+              </h2>
+              <small>Загрузка…</small>
+            </div>
+          </Hero>
         ) : !card ? (
           <p>Загрузка…</p>
         ) : place === "common" ? (
@@ -734,7 +783,7 @@ export function Profile({
           />
         ) : (
           <>
-            <Hero paint={card.paint} middle={64}>
+            <Hero paint={card.paint} middle={64} fold>
               <Portrait
                 card={card}
                 report={report}

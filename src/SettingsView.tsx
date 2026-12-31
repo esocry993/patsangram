@@ -17,8 +17,16 @@ import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { quietly } from "./native"
 import { Backdrop } from "./Backdrop"
-import { Business } from "./Business"
+import {
+  Business,
+  BusinessPage,
+  businessTitles,
+  type BusinessPart,
+  type Leave,
+} from "./Business"
 import { Folders } from "./Folders"
+import { lang, languages } from "./lang"
+import { Language } from "./Language"
 import { Licenses } from "./Licenses"
 import { Look } from "./Look"
 import { Group, Switch, Text } from "./Options"
@@ -39,7 +47,7 @@ const sections: [Section, string][][] = [
     ["folders", "folder"],
     ["look", "palette"],
     ["devices", "device"],
-    ["kept", "trash"],
+    ["language", "globe"],
   ],
 ]
 // The reaction that is always at hand, and the left button pressed twice.
@@ -114,12 +122,15 @@ const titles: Record<Section, string> = {
   look: "Кастомизация",
   devices: "Устройства",
   kept: "Удалённые сообщения",
+  language: "Язык",
   premium: "Telegram Premium",
   business: "Telegram Бизнес",
+  ...businessTitles,
   about: "О программе",
   licenses: "Лицензии",
 }
 export type Section =
+  | BusinessPart
   | "account"
   | "alerts"
   | "privacy"
@@ -128,6 +139,7 @@ export type Section =
   | "look"
   | "devices"
   | "kept"
+  | "language"
   | "premium"
   | "business"
   | "about"
@@ -206,11 +218,22 @@ export function SettingsView({
     <K extends keyof Settings>(key: K) =>
     (value: Settings[K]) =>
       change({ [key]: value } as Partial<Settings>)
-  const pages: Record<Section, ReactNode> = {
+  const guard = useRef<Leave>(null)
+  const leave = (next: () => void) =>
+    guard.current ? guard.current(next) : next()
+  const pages: Record<Exclude<Section, BusinessPart>, ReactNode> = {
     account: <Account me={me} />,
     look: <Look />,
     chats: (
       <>
+        {/* In Telegram Desktop the themes are looked for here. */}
+        <Group title="Оформление">
+          <button className="row" onClick={() => go("look")}>
+            <Icon name="palette" size={24} />
+            <span>Темы, обои и стекло</span>
+            <Icon name="right" size={17} />
+          </button>
+        </Group>
         <Group title="Сообщения">
           <Switch
             label="Секунды во времени"
@@ -255,6 +278,7 @@ export function SettingsView({
     folders: <Folders folders={folders} dialogs={dialogs} first={folder} />,
     kept: <Kept s={s} set={set} archive={archive} />,
     alerts: <Alerts available={alerts} />,
+    language: <Language />,
     privacy: <Privacy person={person} listed={listed} />,
     premium: (
       <Premium
@@ -265,7 +289,7 @@ export function SettingsView({
         reload={load}
       />
     ),
-    business: <Business card={card} reload={load} />,
+    business: <Business card={card} reload={load} go={go} />,
     devices: <Devices />,
     about: (
       <>
@@ -315,7 +339,7 @@ export function SettingsView({
     <Sheet
       title={at ? titles[at] : "Настройки"}
       busy={false}
-      close={close}
+      close={() => leave(close)}
       body={body}
       kind={"light settings" + (at ? " inner" : "")}
       // The background of the gift goes on behind the title.
@@ -329,14 +353,25 @@ export function SettingsView({
         <button
           className="flat step-back"
           aria-label="Назад к настройкам"
-          onClick={back}
+          onClick={() => leave(back)}
         >
           <Icon name="back" />
         </button>
       )}
       <div className={"settings-page" + came} key={at ?? "all"}>
         {at ? (
-          pages[at]
+          at in businessTitles ? (
+            <BusinessPage
+              part={at as BusinessPart}
+              card={card}
+              dialogs={dialogs}
+              guard={guard}
+              back={back}
+              reload={load}
+            />
+          ) : (
+            pages[at as keyof typeof pages]
+          )
         ) : (
           <>
             <Me id={me} card={card} open={() => person(me)} />
@@ -350,6 +385,9 @@ export function SettingsView({
                     {name === "folders" && folders.length > 0 && (
                       <em>{folders.length}</em>
                     )}
+                    {name === "language" && (
+                      <em>{languages.find((l) => l.id === lang)?.name}</em>
+                    )}
                     <Icon name="right" size={17} />
                   </button>
                 ))}
@@ -361,15 +399,22 @@ export function SettingsView({
                 <span>{titles.premium}</span>
                 <Icon name="right" size={17} />
               </button>
+              <button className="row" onClick={stars}>
+                <Icon name="outline-star" size={24} />
+                <span>Звёзды</span>
+                {balance !== null && <em>{balance.toLocaleString("ru")}</em>}
+                <Icon name="right" size={17} />
+              </button>
               <button className="row" onClick={() => go("business")}>
                 <Icon name="shop" size={24} />
                 <span>{titles.business}</span>
                 <Icon name="right" size={17} />
               </button>
-              <button className="row" onClick={stars}>
-                <Icon name="outline-star" size={24} />
-                <span>Звёзды</span>
-                {balance !== null && <em>{balance.toLocaleString("ru")}</em>}
+            </div>
+            <div className="part">
+              <button className="row" onClick={() => go("kept")}>
+                <Icon name="trash" size={24} />
+                <span>{titles.kept}</span>
                 <Icon name="right" size={17} />
               </button>
               <button className="row" onClick={() => go("about")}>

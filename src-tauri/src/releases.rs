@@ -76,7 +76,8 @@ fn newer(answer: &Value, repo: &str, current: &str) -> Option<Release> {
             .as_str()
             .unwrap_or_default()
             .chars()
-            .take(6000)
+            // As long as GitHub allows: the news of all languages lie one after another.
+            .take(125_000)
             .collect(),
         size,
         path: path.into(),

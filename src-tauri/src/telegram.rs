@@ -84,7 +84,22 @@ impl Telegram {
             if ptr.is_null() {
                 return None;
             }
-            serde_json::from_slice(CStr::from_ptr(ptr).to_bytes()).ok()
+            let (v, cut) = crate::rich::read(CStr::from_ptr(ptr).to_bytes())?;
+            let client = v["@client_id"].as_i64().unwrap_or_default() as i32;
+            for (chat, id) in cut {
+                self.send(
+                    client,
+                    json!({"@type":"getFullRichMessage","chat_id":chat,"message_id":id,
+                        "@extra":{"whole":[chat, id]}}),
+                )
+            }
+            let whose = &v["@extra"]["whole"];
+            match (whose[0].as_i64(), whose[1].as_i64()) {
+                // Refused, its beginning stays.
+                (Some(_), Some(_)) if v["@type"] != "richMessage" => None,
+                (Some(chat), Some(id)) => Some(crate::rich::whole(&v, chat, id)),
+                _ => Some(v),
+            }
         }
     }
 }

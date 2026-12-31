@@ -22,19 +22,33 @@ const box = (l) => l.evaluate((e) => { const { x, y, width, height } = e.getBoun
 const near = (a, b, by = 1.5) => Object.keys(a).every((k) => Math.abs(a[k] - b[k]) <= by)
 
 module.exports = {
-  async "gift shop replays only the hovered tile"(p) {
+  async "a gift in the shop plays to its end wherever the pointer is"(p) {
     await open(p,true)
     const tile = cards(p).first()
     await tile.locator(".figure[data-there]").waitFor()
     await p.mouse.move(4,4)
     assert.equal(await p.locator(".figure .motion").count(),0)
-    for (const button of [tile,cards(p).nth(1),tile]) {
+    const other = cards(p).nth(1)
+    for (const [i, button] of [tile, other].entries()) {
       await button.hover()
       await button.locator(".figure[data-moves]").waitFor()
-      assert.equal(await p.locator(".figure .motion").count(),1)
+      assert.equal(await p.locator(".figure .motion").count(), i + 1)
     }
+    // Coming back while it plays does not begin it anew.
+    await tile.locator(".motion").evaluate((e) => (e.dataset.same = ""))
+    await tile.hover()
+    assert.equal(await tile.locator(".motion[data-same]").count(), 1)
     await p.mouse.move(4,4)
-    await p.locator(".figure .motion").waitFor({state:"detached"})
+    await p.waitForTimeout(150)
+    assert.equal(await p.locator(".figure .motion").count(), 2)
+    await p.locator(".figure .motion").first().waitFor({state:"detached"})
+    await p.waitForFunction(() => !document.querySelector(".figure .motion"))
+    // It is over: only a new arrival begins it again.
+    await tile.hover()
+    await tile.locator(".figure[data-moves]").waitFor()
+    await p.waitForFunction(() => !document.querySelector(".figure .motion"))
+    await p.waitForTimeout(200)
+    assert.equal(await p.locator(".figure .motion").count(), 0)
   },
   async "the chosen gift flies out of its card and back into it"(p) {
     await open(p, true)

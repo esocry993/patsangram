@@ -4,6 +4,8 @@ import { account, onLeave } from "./ipc.ts"
 
 // Everything here stays on this computer. Telegram never receives it.
 export type Settings = {
+  // The dark theme that the switch in the menu comes back to.
+  night: Settings["theme"]
   theme: "telegram" | "violet" | "black" | "light"
   accent: string
   wallpaper: string
@@ -65,6 +67,7 @@ export type Settings = {
 // Below this even a dimmed picture troubles the words over it.
 export const CLEAREST = 40
 export const defaults: Settings = {
+  night: "telegram",
   theme: "telegram",
   accent: "",
   wallpaper: "auto",
@@ -105,7 +108,7 @@ export const defaults: Settings = {
   used: {},
   chatWalls: true,
   round: false,
-  look: 3,
+  look: 4,
   owner: 0,
 }
 // Every account looks and behaves in its own way.
@@ -145,7 +148,9 @@ export function restore(raw: string | null): Settings {
         if (saved.dim === 20) result.dim = defaults.dim
       }
       // Glass is there for everybody now, the list of chats was left out only at first.
-      result.glassSide = defaults.glassSide
+      if (!(saved.look >= 3)) result.glassSide = defaults.glassSide
+      // Since then it is one glass everywhere. Who had almost closed it sees it once as it is meant.
+      if (Number(saved.solid) > 90) result.solid = defaults.solid
       result.look = defaults.look
     }
   } catch {}
@@ -165,6 +170,14 @@ function read(look?: Settings) {
     return { ...defaults }
   }
 }
+const DARK = ["telegram", "violet", "black"] as const
+// The switch of the menu, as in Telegram: the light theme, or the dark one that was there last.
+export const nightly = (on: boolean) =>
+  change(
+    on
+      ? { theme: DARK.find((t) => t === current.night) ?? "telegram" }
+      : { theme: "light", night: current.theme },
+  )
 let current: Settings = typeof localStorage === "undefined" ? defaults : read()
 const listeners = new Set<() => void>()
 export const settings = () => current

@@ -356,6 +356,39 @@ fn one_call_at_a_time() {
 }
 
 #[test]
+fn the_calls_are_listed_with_their_people() {
+    let mut m = model();
+    let (sent, mut answer) = inspect(&mut m, json!({"kind":"calls","offset":""}));
+    assert_eq!(sent[0]["@type"], "searchCallMessages");
+    assert_eq!(sent[0]["only_missed"], false);
+    let made = |id: i64, chat: i64, content: Value| json!({"@type":"message","id":id,"chat_id":chat,"date":100 + id,"is_outgoing":false,"content":content});
+    reply(
+        &mut m,
+        &sent[0],
+        json!({"@type":"foundMessages","next_offset":"n","messages":[
+            made(4, 5, json!({"@type":"messageCall","is_video":true,"duration":0,"discard_reason":{"@type":"callDiscardReasonMissed"}})),
+            made(3, 5, json!({"@type":"messageGroupCall","is_video":false,"was_missed":false,"duration":61})),
+            // A stranger to this list and a person nothing is known about are left out.
+            made(2, 5, json!({"@type":"messageText"})),
+            made(1, 404, json!({"@type":"messageCall","duration":5,"discard_reason":{"@type":"callDiscardReasonHungUp"}})),
+        ]}),
+    );
+    let got = answer.try_recv().unwrap().unwrap();
+    assert_eq!(got["next"], "n");
+    let calls = got["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0]["who"]["id"], 5);
+    assert_eq!(
+        calls[0]["call"],
+        json!({"video":true,"reason":"missed","duration":0})
+    );
+    assert_eq!(
+        calls[1]["call"],
+        json!({"video":false,"reason":"","duration":61,"group":true})
+    );
+}
+
+#[test]
 fn packs_and_statuses() {
     let mut m = model();
     let (sent, mut packs) = inspect(&mut m, json!({"kind":"packs","custom":true}));

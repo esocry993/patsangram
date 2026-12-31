@@ -143,7 +143,8 @@ jobs:
           merge-multiple: true
       - name: Последняя проверка готовых файлов
         run: |
-          rm -f built/SHA256SUMS.txt
+          # Pictures of the check are not for downloading.
+          rm -f built/SHA256SUMS.txt built/*.png
           node scripts/privacy.mjs --files built
           (cd built && sha256sum *) | tee sums && mv sums built/SHA256SUMS.txt
       # The release may be there already: made by hand together with its tag, or an earlier try

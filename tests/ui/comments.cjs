@@ -69,6 +69,45 @@ module.exports = {
     await p.evaluate(() => { chats[1].at(-1).comments.count = 21; bump() })
     await p.getByText("21 комментарий", { exact: true }).waitFor()
   },
+  async "comments: the time stands under a round video, never on the comments"(p) {
+    const round = () => file("round", "video.webm", { width: 384, height: 384, duration: 10 })
+    const face = [{ emoji: "👍", count: 4, chosen: false }]
+    // What is above the screen is not on the page yet.
+    const reach = async (bubble) => {
+      const list = await p.locator("#timeline").boundingBox()
+      await p.mouse.move(list.x + list.width - 30, list.y + 200)
+      for (let i = 0; i < 20 && !(await bubble.count()); i++) await p.mouse.wheel(0, -300), await p.waitForTimeout(60)
+      await bubble.scrollIntoViewIfNeeded()
+    }
+    await prepare(p, [
+      post(7, "Видеосообщение", 0, { plain: false, attachment: round(), comments: undefined }),
+      post(8, "Фото", 2, { plain: false, attachment: file("photo", "photo1.jpg", { width: 1280, height: 860 }), reactions: face }),
+      post(9, "🔥", 2, { reactions: face }),
+      post(10, "Стикер", 2, { plain: false, attachment: file("sticker", "ava1.png", { width: 512, height: 512 }), reactions: face }),
+      post(11, "Видеосообщение", 6, { plain: false, attachment: round(), reactions: face }),
+      post(12, "Видеосообщение", 6, { plain: false, attachment: round() }),
+    ])
+    for (const id of [12, 11, 10, 9, 8]) {
+      const bubble = p.locator('.bubble[data-mid="' + id + '"]')
+      await reach(bubble)
+      await bubble.scrollIntoViewIfNeeded()
+      const found = await bubble.evaluate((b) => {
+        const box = (e) => e?.getBoundingClientRect()
+        const meta = box(b.querySelector(".meta")), rows = [...b.querySelectorAll(":scope > :is(.reaction-row, .comment-link)")]
+        const clear = rows.filter((r) => !r.contains(b.querySelector(".meta"))).every((r) => meta.bottom <= box(r).top + 0.5)
+        const round = box(b.querySelector(".round-video"))
+        return [clear, rows.length, !round || meta.top >= round.bottom, Math.abs(box(b).right - meta.right) < 12]
+      })
+      assert.deepEqual(found, [true, id === 12 ? 1 : 2, true, true], String(id))
+    }
+    // Alone it stays at the corner of the circle, as before.
+    const alone = p.locator('.bubble[data-mid="7"]')
+    await reach(alone)
+    assert.ok(await alone.evaluate((b) => b.querySelector(".meta").getBoundingClientRect().bottom <= b.querySelector(".round-video").getBoundingClientRect().bottom))
+    await p.mouse.wheel(0, 4000)
+    await p.locator('.bubble[data-mid="12"]').waitFor()
+    await capture(p, "round")
+  },
   async "comments: draft, reply, send, reaction, Esc and group isolation"(p) {
     await prepare(p)
     await link(p, 12).click()

@@ -63,8 +63,8 @@ export function bmp({ wide, high, step, data }) {
   return out
 }
 
-for (const scale of fs.readdirSync(from).filter((f) => /^\d+$/.test(f))) {
-  fs.mkdirSync(path.join(to, scale), { recursive: true })
-  for (const name of fs.readdirSync(path.join(from, scale)))
-    fs.writeFileSync(path.join(to, scale, name.replace(".png", ".bmp")), bmp(pixels(fs.readFileSync(path.join(from, scale, name)))))
+for (const name of fs.readdirSync(from, { recursive: true }).filter((f) => f.endsWith(".png"))) {
+  const file = path.join(to, name.replace(".png", ".bmp"))
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, bmp(pixels(fs.readFileSync(path.join(from, name)))))
 }

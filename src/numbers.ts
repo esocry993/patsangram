@@ -3,6 +3,7 @@
 import table from "./countries.json" with { type: "json" }
 // Made by scripts/mobiles.cjs.
 import mobiles from "./mobiles.json" with { type: "json" }
+import { lang, locale, say } from "./lang.ts"
 
 type Table = Record<string, string>
 const TEN = "0123456789"
@@ -16,15 +17,28 @@ export type Country = {
   words: string
 }
 const plain = (s: string) => s.toLowerCase().replaceAll("ё", "е")
+// The table is in Russian, the browser knows the names in other languages. The short ones,
+// but not "UK" and "US".
+const regions = (style: "short" | "long") =>
+  lang === "ru"
+    ? undefined
+    : new Intl.DisplayNames(locale, { type: "region", style })
+const [short, long] = [regions("short"), regions("long")]
+const called = (id: string) => {
+  const name = short?.of(id)
+  return name && name.length > 3 ? name : long?.of(id)
+}
 export const countries: Country[] = (
   table.list as [string, string, string, string, number?][]
 ).map(([id, name, other, codes, hidden]) => ({
   id,
-  name,
+  name: (!hidden && called(id)) || say(name),
   codes: codes.split(" "),
   hidden: !!hidden,
-  words: plain(`${name} ${other}`),
+  words: plain(`${called(id) ?? ""} ${name} ${other}`.trim()),
 }))
+const shown = countries.filter((c) => !c.hidden)
+if (lang !== "ru") shown.sort((a, b) => a.name.localeCompare(b.name, locale))
 const byId = new Map(countries.map((c) => [c.id, c]))
 export const country = (id: string) => byId.get(id)
 const looks: Record<string, string> = table.looks
@@ -138,12 +152,11 @@ export function whole(text: string) {
   if (/^8[3-9]\d{9}$/.test(all)) return { code: "7", rest: all.slice(1) }
 }
 export function find(query: string) {
-  const list = countries.filter((c) => !c.hidden)
   const q = plain(query.trim())
   const n = digits(q)
   if (n && !/\p{L}/u.test(q)) {
     const exact = (c: Country) => (c.codes.includes(n) ? 0 : 1)
-    return list
+    return shown
       .filter((c) => c.codes.some((k) => k.startsWith(n)))
       .sort((a, b) => exact(a) - exact(b))
   }
@@ -154,7 +167,9 @@ export function find(query: string) {
           c.words.includes(" " + q)
         ? 1
         : 2
-  return q ? list.filter((c) => at(c) < 2).sort((a, b) => at(a) - at(b)) : list
+  return q
+    ? shown.filter((c) => at(c) < 2).sort((a, b) => at(a) - at(b))
+    : [...shown]
 }
 // The country of the computer, until Telegram tells where it is. English tells nothing: half
 // of the Windows computers here speak it.

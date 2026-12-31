@@ -21,6 +21,7 @@ import { known, profile } from "./Profile"
 import { openOwn, Ring } from "./Stories"
 import { Update } from "./Update"
 import { quietly } from "./native"
+import { calm } from "./reel"
 import { plural, stamp } from "./when"
 import { change, clean, settings, useSettings } from "./settings"
 
@@ -64,12 +65,11 @@ function Sign({
 }
 
 // Beside a tiny picture nobody has to be told that it is one.
-const words = (chat: Dialog) =>
-  clean(
-    chat.thumb
-      ? chat.preview.replace(/^(Фото|Видео|GIF) · /, "")
-      : chat.preview,
-  ) || "Нет сообщений"
+const pictures = ["Фото", "Видео", "GIF"].map((word) => word + " · ")
+const words = (chat: Dialog) => {
+  const kind = chat.thumb && pictures.find((p) => chat.preview.startsWith(p))
+  return clean(chat.preview.slice(kind ? kind.length : 0)) || "Нет сообщений"
+}
 
 function DocumentName({ name }: { name: string }) {
   // Keep a few characters before the extension when there is room.
@@ -121,9 +121,9 @@ const DialogRow = memo(function DialogRow({
   // Changes at midnight, the times are written anew then.
   today: string
 }) {
-  // The status is animated only under a resting pointer: a long list stays quiet,
-  // and the rows that fly past the pointer start nothing.
-  const [hover, setHover] = useState(false)
+  // The status moves only when the pointer comes to rest here: a long list stays quiet, and
+  // the rows that fly past the pointer start nothing. Once started, it plays to its end.
+  const [lively, setLively] = useState(false)
   const rest = useRef(0)
   const here = useRef(false)
   useEffect(() => {
@@ -176,12 +176,11 @@ const DialogRow = memo(function DialogRow({
         // A chat under a resting pointer is likely to be opened: its end is read beforehand.
         rest.current = window.setTimeout(() => {
           if (!selected) calls.warm(chat.id)
-          if (chat.emoji) setHover(true)
+          if (chat.emoji && !calm()) setLively(true)
         }, REST)
       }}
       onPointerLeave={() => {
         clearTimeout(rest.current)
-        setHover(false)
         release()
       }}
       onContextMenu={(e) => {
@@ -194,7 +193,12 @@ const DialogRow = memo(function DialogRow({
         <span className="row-line">
           <b dir="auto">
             <span>{clean(chat.title) || "Без имени"}</span>
-            <Badge key={String(hover)} who={chat} still={!hover} size={17} />
+            <Badge
+              who={chat}
+              still
+              played={lively ? () => setLively(false) : undefined}
+              size={17}
+            />
             {chat.muted && !chat.saved && <Icon name="mute" size={14} />}
           </b>
           <span className="sent">
@@ -459,6 +463,12 @@ export function Sidebar({
     setArchive(to)
     setCame(to ? " page-in" : " page-back")
   }
+  // The last chat has left the archive: there is nothing to look at any more.
+  const stocked = useRef(false)
+  useEffect(() => {
+    if (inside && stocked.current && !put.length) turn(false)
+    stocked.current = inside && put.length > 0
+  }, [inside, put.length])
   const go = (id: number) => {
     if (id === tab && !archive)
       return void box.current
@@ -692,7 +702,7 @@ export function Sidebar({
         />
       </div>
       {((!list.length && !(text && found.length)) || data?.failed) && (
-        <small className="hint">
+        <small className="hint" data-empty={!list.length || undefined}>
           {data?.failed && !inside ? (
             <button onClick={more}>Не загрузилось. Повторить</button>
           ) : !data || (data.loading && !inside) ? (

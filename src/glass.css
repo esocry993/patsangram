@@ -1,49 +1,109 @@
-/* Glass, as on an iPhone: what lies over a chat lets its background through.
-   Turned on in the settings, without it nothing here works and costs nothing. */
+/* Glass, as on an iPhone: every plate, menu and window lets the wallpaper through.
+   It is there from the start. Turned off in the settings, nothing here works and costs nothing. */
 /* One number rules it all: --solid is what the slider says, 76 is the look it began with and
-   100 lets nothing through. Every thickness is counted from it, so they change together. */
+   100 lets nothing through. It is one material everywhere: the same colour, the same bright
+   edge. Only its share of what lies behind differs a little, windows full of text have less. */
 [data-glass],
-[data-glass-side] :is(aside, .sample-side) {
-  --clear: calc((100 - var(--solid, 76)) * 1%);
+[data-glass-side] {
+  --see: calc((100 - var(--solid, 76)) / 100);
   /* Thinner than usual, it blurs less as well: what is behind is seen, not only its colours. */
   --thin: max(0, 76 - var(--solid, 76));
   --soften: calc(1 - var(--thin) * 0.0195);
-  /* Then words need what lies behind a little darker, but only as far as it is bright: over a
-     dark wallpaper nothing is dimmed, see behind.ts. */
-  --glass-tone: brightness(
-    min(
-      100%,
-      max(166% - var(--clear) * 2.75, 92% - var(--clear) * 0.8) /
-        max(0.44, var(--behind, 1))
-    )
-  );
   --glass-ink: 0 0 4px rgb(0 0 0 / calc(var(--thin) * 1.6%));
-}
-[data-glass] {
-  --glass: rgb(36 42 51 / max(4%, 100% - var(--clear) * 1.75));
+  --tint: rgb(36 42 51);
   --glass-rim:
     inset 0 0 0 0.5px rgb(255 255 255 / 13%),
     inset 0 0.5px 0 rgb(255 255 255 / 16%), 0 2px 14px rgb(0 0 0 / 20%);
-  --glass-blur: blur(calc(14px * var(--soften))) saturate(180%)
-    var(--glass-tone);
 }
-[data-glass][data-theme="violet"] {
-  --glass: rgb(42 39 62 / max(4%, 100% - var(--clear) * 1.6667));
+:is([data-glass], [data-glass-side])[data-theme="violet"] {
+  --tint: rgb(42 39 62);
 }
-[data-glass][data-theme="black"] {
-  --glass: rgb(36 36 40 / max(4%, 100% - var(--clear) * 1.5833));
+:is([data-glass], [data-glass-side])[data-theme="black"] {
+  --tint: rgb(33 33 37);
 }
-[data-glass][data-theme="light"] {
+:is([data-glass], [data-glass-side])[data-theme="light"] {
+  --tint: rgb(255 255 255);
+  --glass-ink: none;
   /* Dark words: here it is a dark wallpaper that keeps the glass thick. */
   --lit: min(0.75, var(--behind, 0));
-  --glass: rgb(
-    255 255 255 / max(60% - var(--lit) * 45%, 100% - var(--clear) * 1.0833)
-  );
-  --glass-tone: brightness(1);
-  --glass-ink: none;
   --glass-rim:
     inset 0 0 0 0.5px rgb(255 255 255 / 70%), 0 0 0 0.5px rgb(20 40 30 / 7%),
     0 2px 12px rgb(20 40 30 / 12%);
+}
+/* --glass-share is how much of what lies behind comes through, from 0 to 1. Pale words need it
+   darker the more of it there is, but only as far as it is bright, see behind.ts. */
+[data-glass]
+  :is(
+    .chat-head > .person,
+    .head-side:last-child,
+    .pinned,
+    .player-bar,
+    .composer .line-pill,
+    .composer .round,
+    .composer > p,
+    .keys button,
+    .read-only,
+    .jump,
+    .day,
+    .pick-bar,
+    .suggest,
+    .sheet,
+    .emoji-panel,
+    .popup,
+    .popups-all,
+    .gift-alert,
+    .graph-tip,
+    .notice,
+    .fresh-news
+  ),
+[data-glass-side] :is(aside, .sample-side) {
+  --glass-share: min(var(--cap, 0.96), var(--see) * var(--by, 1.75));
+  --glass: color-mix(
+    in srgb,
+    var(--tint) calc((1 - var(--glass-share)) * 100%),
+    transparent
+  );
+  --glass-tone: brightness(
+    min(
+      100%,
+      (var(--glass-room, 26%) + 14% * var(--glass-share)) /
+        (max(0.01, var(--glass-share)) * max(0.3, var(--behind, 1)))
+    )
+  );
+  --glass-blur: blur(calc(var(--deep, 14px) * var(--soften)))
+    saturate(var(--vivid, 180%)) var(--glass-tone);
+}
+:is([data-glass], [data-glass-side])[data-theme="light"]
+  :is(
+    .chat-head > .person,
+    .head-side:last-child,
+    .pinned,
+    .player-bar,
+    .composer .line-pill,
+    .composer .round,
+    .composer > p,
+    .keys button,
+    .read-only,
+    .jump,
+    .day,
+    .pick-bar,
+    .suggest,
+    .sheet,
+    .emoji-panel,
+    .popup,
+    .popups-all,
+    .gift-alert,
+    .graph-tip,
+    .notice,
+    .fresh-news,
+    aside,
+    .sample-side
+  ) {
+  --glass-share: min(
+    var(--most, 0.4) + var(--lit) * 0.45,
+    var(--see) * var(--glass-part, 1.0833)
+  );
+  --glass-tone: brightness(1);
 }
 [data-glass]
   :is(
@@ -63,6 +123,18 @@
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-rim);
   text-shadow: var(--glass-ink);
+}
+/* What changes next to a glass plate is drawn anew together with the reach of the blur around it.
+   Where that reach comes to the neighbour, the neighbour is blurred without what is beyond, and
+   a darker strip stays on its edge. So nothing here reaches further than half of the gap. */
+[data-glass] .chat-head > .person {
+  clip-path: inset(-20px -4px -20px -20px);
+}
+[data-glass] .head-side:last-child {
+  clip-path: inset(-20px -20px -20px -4px);
+}
+:is([data-glass], [data-glass-side]) :is(.conversation, .empty) {
+  overflow-x: clip;
 }
 [data-glass] .composer .round:not(.line-pill *, .send):hover:enabled,
 [data-glass] .keys button:not(.primary, .danger, .success):hover:enabled,
@@ -108,14 +180,14 @@
 [data-glass] .sheet[data-deck] {
   background: color-mix(
     in srgb,
-    var(--sheet) max(45%, 100% - var(--clear) * 1.8333),
+    var(--sheet) max(45%, 100% - var(--see) * 183%),
     transparent
   );
   backdrop-filter: blur(34px) saturate(170%);
 }
-/* Three thicknesses. What lies over the messages is thin, menus are read and are thicker, and
-   windows full of text are the thickest. One window is one sheet of glass: the plates and
-   the lines in it are only tinted, nothing in them blurs once more. */
+/* Menus and windows are read more than looked through: a deeper blur and a little less of what
+   is behind. One window is one sheet of glass: the plates and the lines in it are only tinted,
+   nothing in them blurs once more. */
 [data-glass]
   :is(
     .context.sheet,
@@ -128,33 +200,46 @@
     .notice,
     .fresh-news
   ) {
-  background: color-mix(in srgb, var(--menu) var(--middle), transparent);
-  backdrop-filter: blur(calc(24px * var(--soften))) saturate(180%)
-    var(--glass-tone);
+  --cap: 0.9;
+  --by: 1.6;
+  --deep: 30px;
+  /* However thin the glass is, the photos and the rows behind stay only a haze. */
+  --soften: max(0.85, 1 - var(--thin) * 0.0195);
+  --vivid: 145%;
+  --glass-room: 15%;
+  --most: 0.3;
+  --glass-part: 0.96;
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
 }
 [data-glass] :is(.context.sheet, .sheet.drawer, .emoji-panel) {
-  box-shadow: var(--lift-high);
+  box-shadow: var(--glass-rim), var(--lift-high);
 }
 :root[data-glass] .sheet.box:not(.drawer, [data-deck]) {
-  --pane: var(--menu);
-  background: color-mix(in srgb, var(--pane) var(--thick), transparent);
-  backdrop-filter: blur(calc(38px * var(--soften))) saturate(170%)
-    var(--glass-tone);
+  --cap: 0.86;
+  --by: 1.5;
+  --deep: 34px;
+  --glass-room: 15%;
+  --most: 0.26;
+  --glass-part: 0.9;
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim), var(--lift-high);
 }
-:root[data-glass]
-  .sheet.box:is(
-    .settings,
-    .profile,
-    .manage,
-    .gifting,
-    .gift-card,
-    .player-sheet
-  ):not([data-deck]) {
-  --pane: var(--sheet);
+/* A menu over a photo: how bright that is, the wallpaper does not tell. */
+[data-glass] .context.sheet[data-bright] {
+  --behind: 1;
+  --lit: 0;
 }
-[data-glass] {
-  --thick: calc(100% - var(--clear));
-  --middle: calc(100% - var(--clear) * 0.9167);
+/* The window is seen by its edge and its shadow, the chat behind it need not go dark. */
+:root[data-glass] .sheet::backdrop {
+  background: rgb(0 0 0 / 22%);
+}
+:root[data-glass][data-theme="light"] .sheet::backdrop {
+  background: rgb(15 25 35 / 14%);
+}
+:root[data-glass] :is(.context, .drawer).sheet::backdrop {
+  background: none;
 }
 [data-glass] :is(.sheet.box, .context.sheet, .emoji-panel) {
   --card: rgb(255 255 255 / 7%);
@@ -169,11 +254,9 @@
 [data-glass][data-theme="black"] :is(.sheet.box, .context.sheet, .emoji-panel) {
   --dim: #aeaeb6;
 }
-[data-glass][data-theme="light"] {
-  --thick: max(74% - var(--lit) * 40%, 100% - var(--clear) * 0.75);
-  --middle: max(70% - var(--lit) * 40%, 100% - var(--clear) * 0.9167);
-}
 [data-glass][data-theme="light"] :is(.sheet.box, .context.sheet, .emoji-panel) {
+  /* The ground may be of any colour, also green. */
+  --danger: #c8322b;
   --card: rgb(255 255 255 / 66%);
   --field: rgb(30 45 60 / 8%);
   --line: rgb(20 35 50 / 11%);
@@ -183,15 +266,35 @@
 [data-glass] .sheet select::picker(select) {
   --field: var(--menu);
 }
+/* On glass nothing is laid under the title: the rows themselves melt away before it. */
+:root[data-glass] .sheet.covered[data-plain]:not(.stars-home, .profile) {
+  & > header::before,
+  & > header::after {
+    content: none;
+  }
+  & > .sheet-body {
+    mask: linear-gradient(
+      rgb(0 0 0 / calc(1 - var(--over, 0))) 34px,
+      #000 64px
+    );
+  }
+}
+/* Here the tabs stay right under the title, so both have one ground while rows go under them. */
+[data-glass] .stars-home > header {
+  --cover: var(--tint);
+}
+[data-glass] .stars-tabs::before {
+  background: color-mix(in srgb, var(--tint) 94%, transparent);
+}
 /* The parts that stay while the rest goes under them. */
 [data-glass] :is(.manage-save, .gift-foot, .style-save) {
   background: linear-gradient(
     transparent,
-    color-mix(in srgb, var(--sheet) 95%, transparent) 14px
+    color-mix(in srgb, var(--tint) 94%, transparent) 14px
   );
 }
 [data-glass] .gift-own {
-  background: color-mix(in srgb, var(--sheet) 95%, transparent);
+  background: color-mix(in srgb, var(--tint) 94%, transparent);
 }
 [data-glass] .gift-plate {
   background: none;
@@ -229,25 +332,20 @@
   --field: rgb(255 255 255 / 10%);
   --line: rgb(255 255 255 / 10%);
   --dim: #b3bfcb;
-  background: color-mix(
-    in srgb,
-    var(--side) calc(100% - var(--clear) * 0.9167),
-    transparent
-  );
-  backdrop-filter: blur(calc(26px * var(--soften))) saturate(170%)
-    var(--glass-tone);
+  --cap: 0.92;
+  --by: 1.65;
+  --deep: 22px;
+  --glass-room: 17%;
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-rim);
 }
 [data-glass-side][data-theme="light"] :is(aside, .sample-side) {
   --field: rgb(30 45 60 / 8%);
   --line: rgb(20 35 50 / 11%);
   --dim: #535e69;
-  background: color-mix(
-    in srgb,
-    var(--side)
-      max(70% - min(0.75, var(--behind, 0)) * 40%, 100% - var(--clear) * 0.8333),
-    transparent
-  );
-  backdrop-filter: blur(calc(26px * var(--soften))) saturate(170%);
+  --most: 0.3;
+  --glass-part: 1;
 }
 [data-glass-side] .dialog-list > [data-virtuoso-scroller] {
   background: none;

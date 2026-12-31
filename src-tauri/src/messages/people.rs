@@ -369,6 +369,10 @@ impl Model {
                 Step::Chats,
             ),
             Inspect::Contacts => ask(json!({"@type":"getContacts"}), Step::People),
+            Inspect::Calls { offset } => ask(
+                json!({"@type":"searchCallMessages","offset":offset,"limit":50,"only_missed":false}),
+                Step::Calls,
+            ),
             Inspect::Moods => ask(
                 json!({"@type":"getEmojiCategories","type":{"@type":"emojiCategoryTypeDefault"}}),
                 Step::Moods,
@@ -395,7 +399,7 @@ impl Model {
                 // A sticker without a set is shown alone.
                 let item = self.sticker(&seen?.as_sticker())?;
                 Some(Query::Ready(
-                    json!({"id":"","title":"Стикер","stickers":[item],"installed":false,"custom":false}),
+                    json!({"id":"","title":say("Стикер"),"stickers":[item],"installed":false,"custom":false}),
                 ))
             }
             Inspect::Posts { chat, ids }
@@ -769,6 +773,17 @@ impl Model {
                     .collect();
                 people.sort_by_key(|p| string(&p["title"]).to_lowercase());
                 ready(people.into())
+            }
+            Step::Calls => {
+                let calls: Vec<_> = list(&v["messages"])
+                    .iter()
+                    .filter_map(|m| {
+                        let who = self.dialogs.person(num(&m["chat_id"]))?;
+                        let call = calls::Past::any(&m["content"])?;
+                        Some(json!({"who":who,"id":m["id"],"date":m["date"],"out":m["is_outgoing"],"call":call}))
+                    })
+                    .collect();
+                ready(json!({"calls":calls,"next":v["next_offset"]}))
             }
             Step::Moods => ready(self.moods(v).into()),
             Step::Packs => ready(self.packs(v).into()),

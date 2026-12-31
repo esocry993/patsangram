@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { behind } from "./behind"
+import { behind, title } from "./behind"
 import { ChatWall } from "./ChatWall"
 import type { Wall } from "./inbox"
 import { still } from "./motion"
@@ -19,17 +19,36 @@ export function Walls({ own, edge }: { own?: Wall; edge?: boolean }) {
   useEffect(() => {
     if (edge) return
     let live = true
-    void behind(s, own).then((bright) => {
-      if (live)
-        document.documentElement.style.setProperty(
-          "--behind",
-          bright.toFixed(2),
-        )
-    })
+    let later = 0
+    const look = () =>
+      void behind(s, own).then(({ all, under }) => {
+        if (!live) return
+        const root = document.documentElement
+        const { top, strength } = title(under)
+        root.style.setProperty("--behind", all.toFixed(2))
+        root.style.setProperty("--title", strength + "%")
+        root.dataset.top = top
+      })
+    // Another part of a photo comes under the title of a window of another size.
+    const again = () => {
+      clearTimeout(later)
+      later = window.setTimeout(look, 160)
+    }
+    look()
+    window.addEventListener("resize", again)
     return () => {
       live = false
+      clearTimeout(later)
+      window.removeEventListener("resize", again)
     }
-  }, [edge, name, own?.ready, s.wallpaper, s.theme, s.dim])
+  }, [edge, name, own?.ready, s.wallpaper, s.theme, s.dim, s.blur])
+  // Without the wallpaper, as before the login, the title is what the theme says.
+  useEffect(() => {
+    if (edge) return
+    return () => {
+      delete document.documentElement.dataset.top
+    }
+  }, [edge])
   // Another chat has another background: it comes over the old one, which then goes.
   const [shown, setShown] = useState<{
     name: string

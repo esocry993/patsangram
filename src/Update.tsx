@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Channel, invoke } from "@tauri-apps/api/core"
 import { NAME } from "./brand"
 import { Icon } from "./icons"
-import { chapters, notes, type Line } from "./notes"
+import { lang } from "./lang"
+import { chapters, told, type Line } from "./notes"
 import { Sheet } from "./Picker"
 import { called, version } from "./version"
 import { size } from "./when"
@@ -29,7 +30,11 @@ export function isRenewed() {
   }
   return renewed
 }
-const log = () => import("../CHANGELOG.md?raw").then((m) => chapters(m.default))
+const log = () =>
+  (lang === "ru"
+    ? import("../CHANGELOG.md?raw")
+    : import(`../words/news/${lang}.md?raw`)
+  ).then((m) => chapters(m.default))
 const SHOWN = 5000
 
 // Below, for five seconds after the first start of a new version.
@@ -296,7 +301,7 @@ function News({
 }) {
   const [part, setPart] = useState<number>()
   const [error, setError] = useState("")
-  const lines = notes(release.notes)
+  const lines = told(release.notes, lang)
   const start = () => {
     setError("")
     setPart(0)

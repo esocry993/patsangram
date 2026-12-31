@@ -78,15 +78,19 @@ test("damaged settings fall back to the defaults field by field", () => {
     const s = restore(JSON.stringify({ wallpaper, dim }))
     return [s.wallpaper, s.dim, s.look]
   }
-  assert.deepEqual(older("night", 20), ["auto", 0, 3])
-  assert.deepEqual(older("sea", 20), ["sea", 20, 3])
+  assert.deepEqual(older("night", 20), ["auto", 0, 4])
+  assert.deepEqual(older("sea", 20), ["sea", 20, 4])
   assert.equal(restore('{"wallpaper":"night","look":2}').wallpaper, "night")
   // The glass of the list of chats came later than the rest, once it is turned on for everybody.
   assert.equal(restore('{"glassSide":false,"look":2}').glassSide, true)
   assert.equal(restore('{"glassSide":false,"look":3}').glassSide, false)
   assert.equal(restore('{"solid":3}').solid, 40)
-  assert.equal(restore('{"solid":400}').solid, 100)
+  assert.equal(restore('{"solid":400,"look":4}').solid, 100)
   assert.equal(restore('{"solid":88}').solid, 88)
+  // One glass everywhere: whoever had almost closed it sees it once, and may close it again.
+  assert.equal(restore('{"solid":99,"look":3}').solid, 76)
+  assert.equal(restore('{"solid":99,"look":4}').solid, 99)
+  assert.equal(restore('{"glass":false,"look":3}').glass, false)
   const s = restore(
     JSON.stringify({
       theme: "light",

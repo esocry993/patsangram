@@ -1,6 +1,7 @@
 // The history of a chat as a page that opens in any browser. The interface makes the text,
 // here it is only written into the folder that the user has chosen.
 use crate::downloads::{copy_to, filename, resolve};
+use crate::words::say;
 use std::{
     collections::HashMap,
     io::Write,
@@ -17,7 +18,7 @@ impl Exports {
 }
 // A new folder, nothing that is already there is touched.
 fn create(parent: &Path, name: &str) -> Option<PathBuf> {
-    let name = filename(name, "Чат");
+    let name = filename(name, say("Чат"));
     (1..100).find_map(|n| {
         let title = match n {
             1 => name.clone(),
@@ -48,7 +49,7 @@ pub async fn export_start(
 ) -> Result<Option<Started>, ()> {
     let path = tauri::async_runtime::spawn_blocking(move || {
         rfd::FileDialog::new()
-            .set_title("Куда сохранить историю")
+            .set_title(say("Куда сохранить историю"))
             .pick_folder()
             .map(|parent| create(&parent, &name).ok_or(()))
             .transpose()

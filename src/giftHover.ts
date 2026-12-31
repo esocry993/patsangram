@@ -1,8 +1,8 @@
 import { useLayoutEffect, useState, type RefObject } from "react"
 import { calm } from "./reel"
 
-// A keyboard focus and a pointer can be on different gifts at the same time.
-let stopCurrent: (() => void) | undefined
+// What the pointer or the keyboard has started plays to its end, wherever they are by then.
+// It begins again only when they come anew after that.
 export function useGiftHover(
   box: RefObject<HTMLElement | null>,
   enabled = true,
@@ -19,15 +19,10 @@ export function useGiftHover(
       ) ??
       art.closest(".gift-scene")?.querySelector<HTMLElement>(".gift-show") ??
       art
-    const stop = () => {
-      if (stopCurrent === stop) stopCurrent = undefined
-      setLive(false)
-    }
+    const stop = () => setLive(false)
     const play = () => {
       if (target.matches(":disabled, [data-away]") || calm() || document.hidden)
         return
-      stopCurrent?.()
-      stopCurrent = stop
       setLive(true)
     }
     const focus = () => {
@@ -36,11 +31,11 @@ export function useGiftHover(
     const controller = new AbortController()
     const { signal } = controller
     target.addEventListener("pointerenter", play, { signal })
-    target.addEventListener("pointerleave", stop, { signal })
-    target.addEventListener("pointercancel", stop, { signal })
-    target.addEventListener("click", stop, { signal })
     target.addEventListener("focus", focus, { signal })
-    target.addEventListener("blur", stop, { signal })
+    // A pressed gift flies into its window and has to be the picture that flies. In the window
+    // itself a press does nothing.
+    if (!target.matches(".gift-stage, .gift-show"))
+      target.addEventListener("click", stop, { signal })
     if (target.matches(":hover, :focus-visible")) play()
     return () => {
       controller.abort()

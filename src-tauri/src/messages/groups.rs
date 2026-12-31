@@ -1,4 +1,5 @@
 use super::*;
+use crate::words::say;
 
 // Who is in a group or a channel, what they may do and what was done lately.
 const LISTS: &[&str] = &["Recent", "Administrators", "Banned", "Restricted", "Bots"];
@@ -118,9 +119,12 @@ impl Model {
         };
         let plain = |s: &str| (s.to_owned(), String::new());
         match kind(a).trim_start_matches("chatEvent") {
-            "MessageDeleted" => ("Убрано сообщение".into(), body(&a["message"]["content"])),
+            "MessageDeleted" => (
+                say("Убрано сообщение").into(),
+                body(&a["message"]["content"]),
+            ),
             "MessageEdited" => (
-                "Изменено сообщение".into(),
+                say("Изменено сообщение").into(),
                 format!(
                     "{}\n→ {}",
                     body(&a["old_message"]["content"]),
@@ -128,80 +132,83 @@ impl Model {
                 ),
             ),
             "MessagePinned" => (
-                "Закреплено сообщение".into(),
+                say("Закреплено сообщение").into(),
                 body(&a["message"]["content"]),
             ),
             "MessageUnpinned" => (
-                "Откреплено сообщение".into(),
+                say("Откреплено сообщение").into(),
                 body(&a["message"]["content"]),
             ),
-            "PollStopped" => ("Остановлен опрос".into(), body(&a["message"]["content"])),
-            "MemberJoined" => plain("Теперь здесь"),
+            "PollStopped" => (
+                say("Остановлен опрос").into(),
+                body(&a["message"]["content"]),
+            ),
+            "MemberJoined" => plain(say("Теперь здесь")),
             "MemberJoinedByInviteLink" => (
-                "Теперь здесь по ссылке".into(),
+                say("Теперь здесь по ссылке").into(),
                 string(&a["invite_link"]["name"]).into(),
             ),
-            "MemberJoinedByRequest" => plain("Заявка принята"),
-            "MemberInvited" => ("Добавлен участник".into(), user()),
-            "MemberLeft" => plain("Больше не участник"),
+            "MemberJoinedByRequest" => plain(say("Заявка принята")),
+            "MemberInvited" => (say("Добавлен участник").into(), user()),
+            "MemberLeft" => plain(say("Больше не участник")),
             "MemberPromoted" => {
                 let up = kind(&a["new_status"]) == "chatMemberStatusAdministrator";
                 let word = if up {
-                    "Права администратора"
+                    say("Права администратора")
                 } else {
-                    "Больше не администратор"
+                    say("Больше не администратор")
                 };
                 (word.into(), user())
             }
             "MemberRestricted" => {
                 let word = match kind(&a["new_status"]) {
-                    "chatMemberStatusBanned" => "Заблокирован",
-                    "chatMemberStatusRestricted" => "Ограничен",
-                    "chatMemberStatusLeft" => "Удалён из участников",
-                    _ => "Ограничения сняты",
+                    "chatMemberStatusBanned" => say("Заблокирован"),
+                    "chatMemberStatusRestricted" => say("Ограничен"),
+                    "chatMemberStatusLeft" => say("Удалён из участников"),
+                    _ => say("Ограничения сняты"),
                 };
                 (word.into(), self.dialogs.name(&a["member_id"]))
             }
-            "TitleChanged" => ("Новое название".into(), string(&a["new_title"]).into()),
+            "TitleChanged" => (say("Новое название").into(), string(&a["new_title"]).into()),
             "DescriptionChanged" => (
-                "Новое описание".into(),
+                say("Новое описание").into(),
                 string(&a["new_description"]).into(),
             ),
             "UsernameChanged" => (
-                "Новая публичная ссылка".into(),
+                say("Новая публичная ссылка").into(),
                 string(&a["new_username"]).into(),
             ),
-            "PhotoChanged" => plain("Новое фото"),
-            "PermissionsChanged" => plain("Изменены разрешения участников"),
-            "SlowModeDelayChanged" => plain("Изменён медленный режим"),
-            "LinkedChatChanged" => plain("Изменена связанная группа"),
-            "AvailableReactionsChanged" => plain("Изменены доступные реакции"),
-            "InviteLinkEdited" => plain("Изменена ссылка-приглашение"),
-            "InviteLinkRevoked" => plain("Отозвана ссылка-приглашение"),
-            "InviteLinkDeleted" => plain("Убрана ссылка-приглашение"),
+            "PhotoChanged" => plain(say("Новое фото")),
+            "PermissionsChanged" => plain(say("Изменены разрешения участников")),
+            "SlowModeDelayChanged" => plain(say("Изменён медленный режим")),
+            "LinkedChatChanged" => plain(say("Изменена связанная группа")),
+            "AvailableReactionsChanged" => plain(say("Изменены доступные реакции")),
+            "InviteLinkEdited" => plain(say("Изменена ссылка-приглашение")),
+            "InviteLinkRevoked" => plain(say("Отозвана ссылка-приглашение")),
+            "InviteLinkDeleted" => plain(say("Убрана ссылка-приглашение")),
             "SignMessagesToggled" => on(
                 "sign_messages",
-                "Подписи авторов включены",
-                "Подписи авторов выключены",
+                say("Подписи авторов включены"),
+                say("Подписи авторов выключены"),
             ),
             "HasProtectedContentToggled" => on(
                 "has_protected_content",
-                "Копирование запрещено",
-                "Копирование разрешено",
+                say("Копирование запрещено"),
+                say("Копирование разрешено"),
             ),
             "IsAllHistoryAvailableToggled" => on(
                 "is_all_history_available",
-                "История видна новым участникам",
-                "История скрыта от новых участников",
+                say("История видна новым участникам"),
+                say("История скрыта от новых участников"),
             ),
             "InvitesToggled" => on(
                 "can_invite_users",
-                "Приглашать могут все",
-                "Приглашают администраторы",
+                say("Приглашать могут все"),
+                say("Приглашают администраторы"),
             ),
-            "VideoChatCreated" => plain("Начат видеочат"),
-            "VideoChatEnded" => plain("Видеочат закончен"),
-            _ => plain("Изменены настройки"),
+            "VideoChatCreated" => plain(say("Начат видеочат")),
+            "VideoChatEnded" => plain(say("Видеочат закончен")),
+            _ => plain(say("Изменены настройки")),
         }
     }
 }

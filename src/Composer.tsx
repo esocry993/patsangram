@@ -605,9 +605,31 @@ export function Composer({
           text={text}
           caret={caret}
           keys={keysOf}
-          choose={(row) =>
-            editor.current?.complete(row.from, row.text, row.entity)
-          }
+          choose={(row) => {
+            if (!row.shortcut)
+              return editor.current?.complete(row.from, row.text, row.entity)
+            if (busy) return
+            setBusy(true)
+            setIssue("")
+            command({
+              kind: "set",
+              name: "sendQuickReplyShortcutMessages",
+              args: {
+                chat_id: chat.id,
+                shortcut_id: row.shortcut,
+                sending_id: 0,
+              },
+            })
+              .then(() => {
+                change((old) => (old.draft.text === text ? blank : old))
+                sent()
+              })
+              .catch((e) => setIssue(explain(e)))
+              .finally(() => {
+                setBusy(false)
+                editor.current?.focus()
+              })
+          }}
         />
       )}
       <DropArea count={carried} held={files.length} />
@@ -716,6 +738,7 @@ export function Composer({
                       m.out &&
                       !m.deleted &&
                       m.state === "sent" &&
+                      !m.rich &&
                       (m.plain || m.caption),
                   )
                   if (mine && !files.length)
@@ -885,7 +908,18 @@ function useDraft(
   }
   // What Telegram knows about it for sure.
   const known = useRef(theirs)
+  // What was saved and has not come back yet. The echoes come late and one by one, and none
+  // of them may bring back words that are changed or sent by now.
+  const told = useRef<{ draft: typeof mine; at: number }[]>([])
   useEffect(() => {
+    const now = Date.now()
+    told.current = told.current.filter((t) => now - t.at < 20000)
+    const place = told.current.findIndex((t) => same(t.draft, theirs))
+    if (place >= 0) {
+      told.current.splice(0, place + 1)
+      if (!told.current.length) known.current = theirs
+      return
+    }
     const untouched = same(mine, known.current) || (!mine.text && !mine.answer)
     known.current = theirs
     if (untouched && !same(mine, theirs))
@@ -901,6 +935,7 @@ function useDraft(
   save.current = () => {
     if (same(mine, known.current)) return
     known.current = mine
+    told.current.push({ draft: mine, at: Date.now() })
     command({
       kind: "draft",
       thread: chat.thread,

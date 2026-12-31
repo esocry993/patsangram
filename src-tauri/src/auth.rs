@@ -198,8 +198,13 @@ pub fn parameters(s: &Session, dir: &Path) -> Value {
         "database_encryption_key":s.key,"database_directory":dir.join("td"),
         "files_directory":dir.join("files"),"use_test_dc":TEST_SERVER,"use_secret_chats":false,
         "use_file_database":false,"use_chat_info_database":false,"use_message_database":false,
-        "system_language_code":"ru","device_model":"Potsangram Desktop",
+        "system_language_code":crate::words::lang(),"device_model":"Potsangram Desktop",
         "system_version":std::env::consts::OS,"application_version":crate::releases::called(env!("CARGO_PKG_VERSION"))})
+}
+// What Telegram itself says, its notices and the terms of a subscription, comes in this language.
+pub fn language() -> Value {
+    json!({"@type":"setOption","name":"language_pack_id",
+        "value":{"@type":"optionValueString","value":crate::words::lang()}})
 }
 // `others` are the accounts that are entered already: their phones do not have to be asked.
 pub fn request(

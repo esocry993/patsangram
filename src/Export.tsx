@@ -126,7 +126,7 @@ export function Export({
       {state === "run" && (
         <>
           <p role="status">
-            Сохранено {plural(count, "сообщение", "сообщения", "сообщений")}…
+            {`Сохранено ${plural(count, "сообщение", "сообщения", "сообщений")}…`}
           </p>
           <div className="buttons">
             <button onClick={() => (stop.current = true)}>

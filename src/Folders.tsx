@@ -144,7 +144,7 @@ const takes = [
   ["include_bots", "Боты"],
 ]
 const leaves = [
-  ["exclude_muted", "Без звука"],
+  ["exclude_muted", "Без звука¦чаты"],
   ["exclude_read", "Прочитанные"],
   ["exclude_archived", "Из архива"],
 ]

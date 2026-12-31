@@ -5,6 +5,7 @@ import { Icon } from "./icons"
 export function Badge({
   who,
   still,
+  played,
   size = 18,
 }: {
   who: {
@@ -14,6 +15,8 @@ export function Badge({
     verified?: boolean
   }
   still?: boolean
+  // The still status moves one time.
+  played?: () => void
   size?: number
 }) {
   if (!who.verified && !who.emoji && !who.premium) return null
@@ -21,7 +24,13 @@ export function Badge({
     <span className="name-badge" style={{ fontSize: size }}>
       {who.verified && <Icon name="verified" size={size} />}
       {who.emoji ? (
-        <CustomEmoji id={who.emoji} gift={!!who.tag} alt="" still={still} />
+        <CustomEmoji
+          id={who.emoji}
+          gift={!!who.tag}
+          alt=""
+          still={still}
+          played={played}
+        />
       ) : (
         who.premium && <Icon name="star" size={size - 1} />
       )}

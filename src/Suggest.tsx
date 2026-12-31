@@ -6,10 +6,12 @@ import {
   type ReactNode,
   type RefObject,
 } from "react"
+import { regular, replies } from "./businessData"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import type { Entity } from "./format"
 import type { Dialog } from "./inbox"
+import { spoken } from "./EmojiSearch"
 import { useFarewell } from "./motion"
 import { get, quietly } from "./native"
 import { clean } from "./settings"
@@ -24,6 +26,7 @@ type Person = {
 }
 type Command = { name: string; about: string; bot?: string }
 type Row = {
+  shortcut?: number
   key: string
   text: string
   entity?: Entity["type"]
@@ -37,7 +40,7 @@ type Wish = { sort: "@" | "#" | ":" | "/"; word: string; from: number }
 // What is being written before the caret: a name, a tag, an emoji or a command.
 export function wish(text: string, caret: number): Wish | undefined {
   const before = text.slice(0, caret)
-  const command = /^\/([a-z0-9_]*)$/i.exec(before)
+  const command = /^\/([\p{L}\p{N}_]*)$/u.exec(before)
   if (command) return { sort: "/", word: command[1], from: 0 }
   const found = /(?:^|[\s(])([@#:])([\p{L}\p{N}_+-]*)$/u.exec(before)
   if (!found) return
@@ -51,7 +54,7 @@ export function wish(text: string, caret: number): Wish | undefined {
     from: caret - word.length - 1,
   }
 }
-const ask = async (w: Wish, chat: Dialog): Promise<Row[]> => {
+const ask = async (w: Wish, chat: Dialog, quick: boolean): Promise<Row[]> => {
   const word = w.word.toLowerCase()
   if (w.sort === "@") {
     const people = await quietly<Person[]>({
@@ -81,7 +84,7 @@ const ask = async (w: Wish, chat: Dialog): Promise<Row[]> => {
   if (w.sort === ":") {
     const r = await get<{
       emoji_keywords: { emoji: string; keyword: string }[]
-    }>("searchEmojis", { text: w.word, input_language_codes: ["ru", "en"] })
+    }>("searchEmojis", { text: w.word, input_language_codes: spoken })
     const seen = new Set<string>()
     return r.emoji_keywords
       .filter((k) => !seen.has(k.emoji) && seen.add(k.emoji))
@@ -93,6 +96,16 @@ const ask = async (w: Wish, chat: Dialog): Promise<Row[]> => {
         title: k.keyword,
       }))
   }
+  if (quick)
+    return (await replies())
+      .filter((r) => regular(r) && r.name.toLowerCase().startsWith(word))
+      .map((r) => ({
+        key: "quick" + r.id,
+        shortcut: r.id,
+        text: "",
+        title: "/" + r.name,
+        note: r.text,
+      }))
   const r = await quietly<{ commands: Command[] }>({
     kind: "commands",
     id: chat.id,
@@ -107,7 +120,12 @@ const ask = async (w: Wish, chat: Dialog): Promise<Row[]> => {
     }))
 }
 
-export type Chosen = { from: number; text: string; entity?: Entity["type"] }
+export type Chosen = {
+  shortcut?: number
+  from: number
+  text: string
+  entity?: Entity["type"]
+}
 // The list over the message line. It takes the arrows, Enter and Tab from the field.
 export function Suggest({
   chat,
@@ -124,27 +142,38 @@ export function Suggest({
   keys: React.RefObject<((e: React.KeyboardEvent) => boolean) | undefined>
   choose: (row: Chosen) => void
 }) {
+  const quick =
+    chat.kind === "user" &&
+    !bot &&
+    !chat.saved &&
+    chat.write &&
+    caret === text.length
   const now = wish(text, caret)
   const useful =
     now &&
     (now.sort === "@"
       ? chat.kind === "group"
       : now.sort === "/"
-        ? bot || chat.kind === "group"
+        ? quick || bot || chat.kind === "group"
         : true)
       ? now
       : undefined
-  const id = useful && useful.sort + useful.word + "/" + useful.from
+  const id =
+    useful &&
+    chat.id + ":" + quick + useful.sort + useful.word + "/" + useful.from
   const [found, setFound] = useState<{ id: string; rows: Row[] }>()
   const [at, setAt] = useState(0)
   const [shut, setShut] = useState("")
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!useful || !id) return setFound(undefined)
+    if (!useful || !id) {
+      setShut("")
+      return setFound(undefined)
+    }
     let live = true
     const timer = setTimeout(
       () =>
-        ask(useful, chat)
+        ask(useful, chat, quick)
           .then((rows) => {
             if (!live) return
             setFound({ id, rows })
@@ -159,9 +188,16 @@ export function Suggest({
     }
   }, [id])
   const rows =
-    useful && found && shut !== useful.sort + useful.from ? found.rows : []
+    useful && found && found.id === id && shut !== useful.sort + useful.from
+      ? found.rows
+      : []
   const pick = (row: Row) =>
-    choose({ from: useful!.from, text: row.text, entity: row.entity })
+    choose({
+      shortcut: row.shortcut,
+      from: useful!.from,
+      text: row.text,
+      entity: row.entity,
+    })
   keys.current = rows.length
     ? (e) => {
         const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]

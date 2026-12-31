@@ -1,3 +1,4 @@
+use crate::words::say;
 use crate::{
     accounts::{Hub, Mine, Service},
     guard, handed,
@@ -17,6 +18,7 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::from_config(app, &config)?
         .title(NAME)
         .data_directory(profile(app)?)
+        .initialization_script(crate::words::script())
         .enable_clipboard_access()
         .build()?;
     dress(&window);
@@ -212,7 +214,10 @@ pub async fn viewer(
     .transparent(true)
     .background_color(tauri::window::Color(0, 0, 0, 0))
     // The album first: whatever happens after it, the page has what to show.
-    .initialization_script(format!("window.album={album};{CLEAR}"))
+    .initialization_script(format!(
+        "{}window.album={album};{CLEAR}",
+        crate::words::script()
+    ))
     .min_inner_size(SMALLEST.width, SMALLEST.height)
     .theme(Some(tauri::Theme::Dark))
     .enable_clipboard_access();
@@ -425,8 +430,8 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(not(windows))]
     {
         use tauri::menu::{Menu, MenuItem};
-        let open = MenuItem::with_id(app, "open", "Открыть", true, None::<&str>)?;
-        let exit = MenuItem::with_id(app, "exit", "Выйти", true, None::<&str>)?;
+        let open = MenuItem::with_id(app, "open", say("Открыть Поцанграмм"), true, None::<&str>)?;
+        let exit = MenuItem::with_id(app, "exit", say("Выйти из Поцанграмма"), true, None::<&str>)?;
         icon = icon
             .menu(&Menu::with_items(app, &[&open, &exit])?)
             .show_menu_on_left_click(false)
@@ -519,7 +524,7 @@ pub async fn wallpaper(service: Mine) -> Result<bool, ()> {
     let target = service.dir.join("wallpaper");
     tauri::async_runtime::spawn_blocking(move || {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Картинка", &["jpg", "jpeg", "png", "webp"])
+            .add_filter(say("Картинка"), &["jpg", "jpeg", "png", "webp"])
             .pick_file()
         else {
             return Ok(false);

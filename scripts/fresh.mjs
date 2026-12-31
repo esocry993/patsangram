@@ -153,8 +153,20 @@ async function quit(exe) {
   await browser?.close().catch(() => {})
   browser = undefined
 }
-const title = (p, text) =>
-  p.locator("h1", { hasText: text }).waitFor({ timeout: 60_000 })
+// A new profile speaks the language of Windows, on GitHub that is English. Versions before
+// 0.9.3 know only Russian.
+const words = JSON.parse(
+  fs.readFileSync(new URL("../words/en.json", import.meta.url), "utf8"),
+)
+const told = async (p, text) =>
+  (await p.evaluate(() => window.words)) === "en" ? words[text] : text
+const title = async (p, text) => {
+  await p.locator("h1").first().waitFor({ timeout: 60_000 })
+  const hasText = await told(p, text)
+  await p.locator("h1", { hasText }).waitFor({ timeout: 60_000 })
+}
+const button = async (p, text) =>
+  p.getByRole("button", { name: await told(p, text) })
 const say = (text) => console.log("ok  " + text)
 
 // A picture of the screen where nothing secret can be: before any code or number.
@@ -166,12 +178,12 @@ async function shot(p, name) {
 async function greeted(p) {
   await title(p, "Ну, здарова")
   await shot(p, "1-welcome")
-  await p.getByRole("button", { name: "Начать общение" }).click()
+  await (await button(p, "Начать общение")).click()
 }
 async function number(p) {
   await title(p, "Ваш номер телефона")
-  const words = await p.locator("main").innerText()
-  assert.doesNotMatch(words, /API|my\.telegram\.org/)
+  const said = await p.locator("main").innerText()
+  assert.doesNotMatch(said, /API|my\.telegram\.org/)
 }
 
 // The photo window is a page of its own and gets from the program what it has to show. The photo
@@ -194,15 +206,16 @@ async function photo(p) {
     const all = browser.contexts().flatMap((c) => c.pages())
     for (const v of all) if (v.url().includes("view=" + key)) return v
   })
-  await view.locator(".viewer-who b", { hasText: "Фото" }).waitFor()
-  await view.getByRole("button", { name: "Повторить" }).waitFor()
+  const hasText = await told(view, "Фото")
+  await view.locator(".viewer-who b", { hasText }).waitFor()
+  await (await button(view, "Повторить")).waitFor()
   // Playwright considers a fully transparent element visible. WebView2 can
   // still discard input then. Press once on the first visible frame.
   await view.waitForFunction(() => {
     const frame = document.querySelector(".viewer")
     return frame && Number(getComputedStyle(frame).opacity) > 0
   })
-  await view.getByRole("button", { name: "Закрыть" }).click()
+  await (await button(view, "Закрыть")).click()
   await until("закрытие окна фото", () => view.isClosed())
 }
 
@@ -212,6 +225,7 @@ try {
   assert.equal(path.basename(exe), "Potsangram.exe")
   launch(exe)
   let p = await page()
+  if (clean) assert.equal(await p.evaluate(() => window.words), "en")
   await greeted(p)
   await number(p)
   await shot(p, "2-phone")
@@ -220,7 +234,7 @@ try {
   say("окно фото получает то, что показывать")
   if (process.env.NO_TELEGRAM) say("ответ Telegram не проверялся")
   else {
-    await p.getByRole("button", { name: "Войти по QR-коду" }).click()
+    await (await button(p, "Войти по QR-коду")).click()
     const answer = p.locator(".login-qr, .login-error:not(.none)")
     await answer.first().waitFor({ timeout: 60_000 })
     const error = p.locator(".login-error:not(.none)")
@@ -250,13 +264,13 @@ try {
     await p.evaluate(() => localStorage.setItem("fresh", "kept"))
     const home = fs.existsSync(former) ? former : profile
     fs.writeFileSync(path.join(home, "kept.txt"), "kept")
-    const button = p.locator("button.update")
-    const seen = await button.waitFor({ timeout: 40_000 }).then(
+    const renew = p.locator("button.update")
+    const seen = await renew.waitFor({ timeout: 40_000 }).then(
       () => true,
       () => false,
     )
     if (seen) {
-      await button.click()
+      await renew.click()
       await p.locator("dialog.news .news-go").click()
       say("кнопка «Обновить» появилась и нажата")
     } else {

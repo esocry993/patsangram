@@ -18,6 +18,20 @@ export type Invited = { link: string; to?: { id: number; title: string } }
 let quit: (() => Promise<unknown>) | undefined
 export const leaveRoom = async () => void (await quit?.())
 
+// Makes a call by a link and gives the link back.
+export async function newRoom() {
+  const made = await inspect<{ link?: string; refused?: string }>({
+    kind: "room",
+    attempt: 0,
+    link: "",
+    payload: "",
+    source: 0,
+    muted: false,
+  })
+  if (!made.link) throw made.refused ?? "invalid"
+  return made.link
+}
+
 // In place of a call to somebody who does not take them.
 export function Unreachable({
   title,
@@ -46,18 +60,8 @@ export function Unreachable({
           onClick={() => {
             setBusy(true)
             setError("")
-            inspect<{ link?: string; refused?: string }>({
-              kind: "room",
-              attempt: 0,
-              link: "",
-              payload: "",
-              source: 0,
-              muted: false,
-            })
-              .then((made) => {
-                if (!made.link) throw made.refused ?? "invalid"
-                begin(made.link)
-              })
+            newRoom()
+              .then(begin)
               .catch((e) => {
                 setError(
                   typeof e === "string"
@@ -202,8 +206,9 @@ export function RoomView({
   // An invitation is closed like any window, and the field below has the cursor again.
   useEffect(() => {
     if (inside || small) return
+    const place = panel.current
     const before = document.activeElement as HTMLElement | null
-    panel.current?.focus()
+    place?.focus()
     const keys = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || document.querySelector("dialog[open]")) return
       e.preventDefault()
@@ -212,9 +217,29 @@ export function RoomView({
     window.addEventListener("keydown", keys, true)
     return () => {
       window.removeEventListener("keydown", keys, true)
-      if (before?.isConnected) before.focus()
+      // Unless the cursor has a new place already.
+      const now = document.activeElement
+      if (now && now !== document.body && !place?.contains(now)) return
+      if (before?.isConnected && !place?.contains(before)) before.focus()
     }
   }, [inside || small])
+  // Folded before anybody has entered, it lies beside the chat: whatever is open there hears
+  // the key first.
+  useEffect(() => {
+    if (inside || !small) return
+    const keys = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        document.querySelector("dialog[open]")
+      )
+        return
+      e.preventDefault()
+      close()
+    }
+    document.addEventListener("keydown", keys)
+    return () => document.removeEventListener("keydown", keys)
+  }, [inside, small])
   // Telegram learns about the microphone from here only, also when it was turned off early.
   const me = room?.state === "joined" && room.people.find((p) => p.me)
   const known = me ? me.muted : undefined
@@ -347,7 +372,7 @@ export function RoomView({
               onClick={() => (room?.owned ? setAsking(true) : void leave())}
             >
               <Icon name="hang" size={28} />
-              Выйти
+              {"Выйти¦звонок"}
             </button>
           </>
         ) : (
@@ -370,7 +395,7 @@ export function RoomView({
               Завершить для всех
             </button>
             <button className="primary" onClick={() => leave()}>
-              Выйти
+              {"Выйти¦звонок"}
             </button>
           </div>
         </Sheet>

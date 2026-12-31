@@ -17,6 +17,9 @@ LoadLanguageFile "${NSISDIR}\Contrib\Language files\Russian.nlf"
 !define DARK 0x13212F
 ; The size of the pictures: 100, 125, 150 or 200 percent.
 Var Scale
+; ru, en or de, as in words.rs, and what is said in it.
+Var Tongue
+Var Said
 ; The library that talks to Windows. It is taken once: again for every call would leave the
 ; window empty for a third of a second between the pages.
 Var Held
@@ -75,6 +78,39 @@ Var Run
   System::Call 'user32::SetWindowPos(p R9, p 1, i 0, i 0, i 0, i 0, i 0x13)'
 !macroend
 
+!macro Pictures PERCENT
+  StrCpy $Scale ${PERCENT}
+  File "${ART}\${PERCENT}\*.bmp"
+  ${If} $Tongue == ru
+    File "${ART}\${PERCENT}\ru\*.bmp"
+  ${ElseIf} $Tongue == de
+    File "${ART}\${PERCENT}\de\*.bmp"
+  ${Else}
+    File "${ART}\${PERCENT}\en\*.bmp"
+  ${EndIf}
+!macroend
+!macro Say RU EN DE
+  ${If} $Tongue == ru
+    StrCpy $Said "${RU}"
+  ${ElseIf} $Tongue == de
+    StrCpy $Said "${DE}"
+  ${Else}
+    StrCpy $Said "${EN}"
+  ${EndIf}
+!macroend
+; The language chosen in the program. Who had it before there was a choice has Russian.
+!macro Chosen FOLDER
+  ${If} ${FileExists} "$LOCALAPPDATA\${FOLDER}\*.*"
+    StrCpy $Tongue ru
+    ClearErrors
+    FileOpen $0 "$LOCALAPPDATA\${FOLDER}\language" r
+    ${IfNot} ${Errors}
+      FileRead $0 $Tongue
+      FileClose $0
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 !macro Quiet WINDOW
   System::Call 'user32::GetWindowLong(p ${WINDOW}, i -16) i.r0'
   IntOp $0 $0 | 0x02000000
@@ -93,22 +129,49 @@ Function ${UN}Open
   InitPluginsDir
   System::Call 'kernel32::LoadLibrary(t "$PLUGINSDIR\System.dll") p.r0'
   StrCpy $Held $0
+  ; The low ten bits are the language of Windows. Russian and its neighbours, German, others.
+  ; The same as in words.rs: a Russian keyboard counts too.
+  System::Call 'kernel32::GetUserDefaultUILanguage() i.r0'
+  IntOp $0 $0 & 0x3FF
+  ${Select} $0
+    ${Case5} 25 34 35 63 64
+      StrCpy $Tongue ru
+    ${Case3} 40 67 43
+      StrCpy $Tongue ru
+    ${Case} 7
+      StrCpy $Tongue de
+    ${Default}
+      StrCpy $Tongue en
+  ${EndSelect}
+  System::Alloc 128
+  Pop $1
+  System::Call 'user32::GetKeyboardLayoutList(i 32, p r1) i.r2'
+  StrCpy $3 0
+  ${DoWhile} $3 < $2
+    IntOp $4 $3 * ${NSIS_PTR_SIZE}
+    IntPtrOp $4 $1 + $4
+    System::Call '*$4(p .r5)'
+    IntOp $5 $5 & 0x3FF
+    ${If} $5 == 25
+      StrCpy $Tongue ru
+    ${EndIf}
+    IntOp $3 $3 + 1
+  ${Loop}
+  System::Free $1
+  !insertmacro Chosen "dev.rustgram.desktop"
+  !insertmacro Chosen "dev.potsangram.desktop"
   System::Call 'user32::GetDC(p 0) p.r0'
   System::Call 'gdi32::GetDeviceCaps(p r0, i 88) i.r1'
   System::Call 'user32::ReleaseDC(p 0, p r0)'
   SetOutPath $PLUGINSDIR
   ${If} $1 >= 192
-    StrCpy $Scale 200
-    File "${ART}\200\*.bmp"
+    !insertmacro Pictures 200
   ${ElseIf} $1 >= 144
-    StrCpy $Scale 150
-    File "${ART}\150\*.bmp"
+    !insertmacro Pictures 150
   ${ElseIf} $1 >= 120
-    StrCpy $Scale 125
-    File "${ART}\125\*.bmp"
+    !insertmacro Pictures 125
   ${Else}
-    StrCpy $Scale 100
-    File "${ART}\100\*.bmp"
+    !insertmacro Pictures 100
   ${EndIf}
   SetOutPath $TEMP
   !insertmacro Load back $Back

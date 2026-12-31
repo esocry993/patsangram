@@ -4,6 +4,7 @@
 use super::actions::{Inspect, Query, Step};
 use super::*;
 use crate::telegram::Telegram;
+use crate::words::say;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Mutex,
@@ -264,7 +265,7 @@ impl Model {
                     room.people.push(Guest {
                         id: who,
                         title: match string(&known["title"]) {
-                            "" => "Участник".into(),
+                            "" => say("Участник").into(),
                             name => name.into(),
                         },
                         avatar: num(&known["avatar"]),

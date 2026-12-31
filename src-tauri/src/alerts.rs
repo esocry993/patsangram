@@ -1,4 +1,5 @@
 use crate::dialogs::{body, kind, list, num, Dialogs};
+use crate::words::say;
 use serde_json::{json, Value};
 #[cfg(desktop)]
 use std::sync::{
@@ -142,7 +143,7 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .resizable(false)
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
-        .initialization_script(crate::desktop::CLEAR)
+        .initialization_script(crate::words::script() + crate::desktop::CLEAR)
         .always_on_top(true)
         .skip_taskbar(true)
         // What the user is typing elsewhere is not interrupted.
@@ -257,7 +258,7 @@ pub async fn sample_popup(app: AppHandle, service: crate::accounts::Mine) {
     let state = app.state::<Popups>();
     state.waiting.lock().unwrap().push(
         json!({"id":"sample","account":service.slot,"chat":0,"title":crate::desktop::NAME,"avatar":0,"sender":"",
-        "text":"Так выглядят новые сообщения. Нажатие открывает чат."}),
+        "text":say("Так выглядят новые сообщения. Нажатие открывает чат.")}),
     );
     raise(&app).await
 }
@@ -426,7 +427,7 @@ impl Listener {
             let one = json!({
                 "id":from.id(id),"account":from.slot,"owner":from.name,"chat":user,"secret":false,"call":true,
                 "title":person.map_or("", |u| u.name.as_str()),"avatar":person.map_or(0, |u| u.photo),"sender":"",
-                "text":if c["is_video"] == true { "Входящий видеозвонок" } else { "Входящий звонок" },
+                "text":if c["is_video"] == true { say("Входящий видеозвонок") } else { say("Входящий звонок") },
             });
             self.came(from, 0, 0, vec![one])
         }
@@ -455,7 +456,7 @@ fn popup(from: Origin, n: &Value, chat: i64, dialogs: &Dialogs) -> Value {
     let m = &t["message"];
     let group = d.as_ref().is_some_and(|d| d.kind == "group");
     let text = if t["show_preview"] == false {
-        "Новое сообщение".into()
+        say("Новое сообщение").into()
     } else {
         body(&m["content"])
     };

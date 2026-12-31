@@ -100,6 +100,16 @@ export function ChatMenu({
   const items: Item[] = [
     { icon: "chat", label: "Открыть", run: open },
     !chat.saved && {
+      icon: "box",
+      label: chat.archived ? "Вернуть из архива" : "В архив",
+      run: () => act({ kind: "archive", on: !chat.archived }),
+    },
+    {
+      icon: "pin",
+      label: pinned ? "Открепить" : "Закрепить",
+      run: () => act({ kind: "pin", on: !pinned, folder: folder || undefined }),
+    },
+    !chat.saved && {
       icon: chat.kind === "user" ? "user" : "info",
       label:
         chat.kind === "user"
@@ -108,24 +118,6 @@ export function ChatMenu({
             ? "О группе"
             : "О канале",
       run: profile,
-    },
-    person && { icon: "phone", label: "Позвонить", run: () => call(false) },
-    person && { icon: "video", label: "Видеозвонок", run: () => call(true) },
-    "line",
-    {
-      icon: "pin",
-      label: pinned ? "Открепить" : "Закрепить",
-      run: () => act({ kind: "pin", on: !pinned, folder: folder || undefined }),
-    },
-    folders.length > 0 && {
-      icon: "folder",
-      label: "В папку",
-      ...step("folders"),
-    },
-    !chat.saved && {
-      icon: "box",
-      label: chat.archived ? "Вернуть из архива" : "В архив",
-      run: () => act({ kind: "archive", on: !chat.archived }),
     },
     !chat.saved &&
       (chat.muted
@@ -137,10 +129,17 @@ export function ChatMenu({
         : { icon: "mute", label: "Без звука", ...step("mute") }),
     {
       icon: unread ? "checks" : "chat",
-      label: unread ? "Прочитано" : "Пометить непрочитанным",
+      label: unread ? "Прочитано¦отметить" : "Пометить непрочитанным",
       run: () => act({ kind: "read", on: unread }),
     },
+    folders.length > 0 && {
+      icon: "folder",
+      label: "В папку",
+      ...step("folders"),
+    },
     person && "line",
+    person && { icon: "phone", label: "Позвонить", run: () => call(false) },
+    person && { icon: "video", label: "Видеозвонок", run: () => call(true) },
     person && {
       icon: chat.contact ? "edit" : "user",
       label: chat.contact ? "Изменить контакт" : "Добавить в контакты",
@@ -149,16 +148,16 @@ export function ChatMenu({
     person && { icon: "gift", label: "Отправить подарок", run: gift },
     user && { icon: "photo", label: "Обои чата", run: wall },
     "line",
-    chat.kind !== "channel" && {
-      icon: "broom",
-      label: "Очистить историю",
-      ...step("clear"),
-    },
     person && {
       icon: "block",
       label: chat.blocked ? "Разблокировать" : "Заблокировать",
       danger: !chat.blocked,
       ...step("block"),
+    },
+    chat.kind !== "channel" && {
+      icon: "broom",
+      label: "Очистить историю",
+      ...step("clear"),
     },
     !chat.saved &&
       (chat.kind === "user"
@@ -170,7 +169,8 @@ export function ChatMenu({
           }
         : {
             icon: "logout",
-            label: chat.kind === "group" ? "Выйти из группы" : "Отписаться",
+            label:
+              chat.kind === "group" ? "Выйти из группы" : "Выйти из канала",
             danger: true,
             ...step("leave"),
           }),
@@ -198,7 +198,7 @@ export function Confirm({
   const text = {
     clear: "Очистить историю",
     delete: "Удалить чат",
-    leave: chat.kind === "group" ? "Выйти из группы" : "Отписаться",
+    leave: chat.kind === "group" ? "Выйти из группы" : "Выйти из канала",
     block: chat.blocked ? "Разблокировать" : "Заблокировать",
     uncontact: "Удалить из контактов",
   }[ask]

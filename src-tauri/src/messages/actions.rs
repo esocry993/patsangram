@@ -190,6 +190,11 @@ pub enum Inspect {
         id: i64,
     },
     Contacts,
+    // The calls of the account, the newest first.
+    Calls {
+        #[serde(default)]
+        offset: String,
+    },
     // The kinds of emoji that Telegram offers beside a search.
     Moods,
     Packs {
@@ -296,6 +301,11 @@ pub(super) enum Step {
     Follow,
     // What is written beforehand for the chat behind a link.
     Behind(Value),
+    BusinessLink,
+    BusinessSearch,
+    BusinessUser,
+    ConnectedBot,
+    ReplyMessages(i64),
     Invite(String),
     Preload,
     Find(String, Vec<Value>),
@@ -348,6 +358,7 @@ pub(super) enum Step {
     Ledger,
     Chats,
     People,
+    Calls,
     Moods,
     Packs,
     Gifts,
@@ -668,7 +679,30 @@ impl Model {
                     Step::Members(id, v.clone()),
                 ))
             }
-            Step::Card(id) => ready(self.dialogs.profile(id, v)?),
+            Step::Card(id) => {
+                let mut card = self.dialogs.profile(id, v)?;
+                if kind(v) == "error" {
+                    card["businessUnavailable"] = json!(true);
+                }
+                if card["business"]["start_page"].is_object() {
+                    let page = &mut card["business"]["start_page"];
+                    page["sticker"] = self.sticker(&page["sticker"]).unwrap_or(Value::Null);
+                }
+                ready(card)
+            }
+            Step::BusinessSearch if kind(&v["type"]) == "chatTypePrivate" => Some(Query::Ask(
+                json!({"@type":"getUser","user_id":v["type"]["user_id"]}),
+                Step::BusinessUser,
+            )),
+            Step::BusinessUser if kind(v) == "user" => ready(json!({
+                "id":v["id"],"name":v["first_name"],"username":v["usernames"]["active_usernames"][0],
+                "allowed":kind(&v["type"])=="userTypeBot" && v["type"]["can_connect_to_business"]==true
+            })),
+            Step::ConnectedBot if kind(v) == "businessConnectedBotInfo" => ready(v["bot"].clone()),
+            Step::ConnectedBot if kind(v) == "error" && v["code"] == 404 => ready(json!({})),
+            Step::ReplyMessages(id) if kind(v) == "ok" => {
+                ready(self.reply_messages.get(&id)?.clone())
+            }
             Step::Commands => ready(bots::commands(v, &self.dialogs)),
             Step::Callback if kind(v) == "callbackQueryAnswer" => {
                 ready(json!({"text":v["text"],"alert":v["show_alert"],"url":v["url"]}))
@@ -740,6 +774,7 @@ impl Model {
             step @ (Step::Crowd(..) | Step::Events) => self.crowd_result(step, v),
             step @ (Step::Gifs | Step::Hunter(_) | Step::Found) => self.gif_result(step, v),
             step @ (Step::Follow
+            | Step::BusinessLink
             | Step::Behind(_)
             | Step::Invite(_)
             | Step::Preload
@@ -798,7 +833,8 @@ impl Model {
             return None;
         }
         Some(match action {
-            Action::Edit { text, entities } if !text.contains('\0') => {
+            // A message of blocks would lose what a text cannot tell.
+            Action::Edit { text, entities } if !text.contains('\0') && !m.rich => {
                 let n = text.encode_utf16().count();
                 let formatted = format::formatted(&text, entities)?;
                 if m.plain && n <= 4096 && !text.trim().is_empty() {

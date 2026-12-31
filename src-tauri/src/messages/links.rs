@@ -108,6 +108,10 @@ impl Model {
         let ask = |q: Value, step: Step| Some(Query::Ask(q, step));
         match step {
             Step::Follow => match kind(v) {
+                "internalLinkTypeBusinessChat" => ask(
+                    json!({"@type":"getBusinessChatLinkInfo","link_name":v["link_name"]}),
+                    Step::BusinessLink,
+                ),
                 "internalLinkTypePublicChat" => ask(
                     json!({"@type":"searchPublicChat","username":v["chat_username"]}),
                     Step::Behind(v["draft_text"].clone()),
@@ -140,6 +144,13 @@ impl Model {
                 // Not a link of Telegram at all.
                 _ => ready(json!({"kind":"web"})),
             },
+            Step::BusinessLink => ready(
+                if kind(v) == "businessChatLinkInfo" && num(&v["chat_id"]) > 0 {
+                    json!({"kind":"business","chat":v["chat_id"],"draft":v["text"]["text"],"entities":v["text"]["entities"]})
+                } else {
+                    json!({"kind":"none"})
+                },
+            ),
             Step::Behind(draft) => ready(match kind(v) {
                 "chat" => json!({"kind":"chat","chat":v["id"],"draft":draft}),
                 "user" => json!({"kind":"user","user":v["id"],"draft":draft}),
@@ -233,6 +244,28 @@ fn answer(m: &mut Model, request: Value, answers: &[Value]) -> (Vec<Value>, Opti
     }
     m.published();
     (sent, result.try_recv().ok().flatten())
+}
+#[test]
+fn business_link_resolves_the_chat_and_the_draft() {
+    let mut m = Model::default();
+    let link = json!({"kind":"follow","url":"https://t.me/m/example"});
+    let kind = json!({"@type":"internalLinkTypeBusinessChat","link_name":"example"});
+    let (sent, found) = answer(
+        &mut m,
+        link.clone(),
+        &[
+            kind.clone(),
+            json!({"@type":"businessChatLinkInfo","chat_id":42,"text":{"text":"Заказ","entities":[]}}),
+        ],
+    );
+    assert_eq!(sent[1]["@type"], "getBusinessChatLinkInfo");
+    assert_eq!(sent[1]["link_name"], "example");
+    assert_eq!(
+        found.unwrap(),
+        json!({"kind":"business","chat":42,"draft":"Заказ","entities":[]})
+    );
+    let (_, gone) = answer(&mut m, link, &[kind, json!({"@type":"error"})]);
+    assert_eq!(gone.unwrap()["kind"], "none");
 }
 #[test]
 fn links_open_inside_the_program() {

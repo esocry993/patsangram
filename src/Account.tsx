@@ -442,7 +442,7 @@ export function Account({ me }: { me: number }) {
     <>
       <div className={"own-photo" + (card.paint ? " painted" : "")}>
         {card.paint && (
-          <Backdrop paint={card.paint} unit={58} middle={128} deep />
+          <Backdrop paint={card.paint} unit={58} middle={128} round />
         )}
         <button
           aria-label="Новое фото"

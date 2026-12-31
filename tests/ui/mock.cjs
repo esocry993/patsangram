@@ -61,7 +61,8 @@ exports.start = async (messages, options = {}, hash = "", saved = {}) => {
   }
 }
 async function prepare(browser, messages, options, hash, saved) {
-  saved = { version: require("../../scripts/version.mjs").called(require("../../package.json").version), ...saved }
+  // WORDS=en: the same page in another language, see src/lang.ts.
+  saved = { words: process.env.WORDS, version: require("../../scripts/version.mjs").called(require("../../package.json").version), ...saved }
   const page = await browser.newPage({
     viewport: { width: 1080, height: 740 },
     locale: "ru-RU",
@@ -120,6 +121,7 @@ exports.installFixtures = async (page, messages, saved) => {
   if (process.env.MOVE) saved = { ...saved, settings: { animations: true, ...saved.settings } }
   await page.addInitScript(
     ({ messages, fixtures, avatars, saved, bound }) => {
+      window.words = sessionStorage.getItem("words") ?? saved.words
       // The bang of the start would shake everything that is measured.
       if (!saved.bang) sessionStorage.setItem("potsangram.bang", "1")
       // It is over in a moment, so its pushes are kept to be looked at one by one.
@@ -130,7 +132,7 @@ exports.installFixtures = async (page, messages, saved) => {
       }
       // Without movement the checks do not have to wait for it.
       if (!localStorage.getItem("potsangram.settings"))
-        localStorage.setItem("potsangram.settings", JSON.stringify({ look: 3, animations: false, glass: false, glassSide: false, ...saved.settings }))
+        localStorage.setItem("potsangram.settings", JSON.stringify({ look: 4, animations: false, glass: false, glassSide: false, ...saved.settings }))
         if (!saved.before) localStorage.setItem("potsangram.version", saved.version)
         else if (!localStorage.getItem("potsangram.version")) localStorage.setItem("potsangram.version", saved.before)
       const now = Math.floor(Date.now() / 1000)
@@ -345,7 +347,12 @@ exports.installFixtures = async (page, messages, saved) => {
           if (cmd === "close_popups") return true
           if (cmd === "rest") return window.away ?? 0
           if (["place_popups", "chime", "own_chime", "front", "sample_popup"].includes(cmd)) return
-          if (cmd === "wallpaper") return true
+          if (cmd === "speak") {
+          if (window.mute) throw "restart"
+          sessionStorage.setItem("words", o.language)
+          return void setTimeout(() => location.reload(), 50)
+        }
+        if (cmd === "wallpaper") return true
           if (cmd === "save_picture") return true
           if (cmd === "watch") return window.invoked.length
           if (cmd === "active_chat") return state.active
@@ -456,6 +463,20 @@ exports.installFixtures = async (page, messages, saved) => {
             if (r.kind === "counts") return [23, 4, 12, 31, 8, 2, 0]
             if (r.kind === "photos") return saved.shots.slice(0, 3).map((f, i) => ({ ...f, id: String(i), date: now - 864000 * i }))
             if (r.kind === "common") return [{ id: 3, title: "Поход", avatar: 502, status: { kind: "group", members: 12, online: 3, at: 0 } }]
+            if (r.kind === "calls") {
+              const who = (id, title, avatar) => ({ id, title, avatar, emoji: "", premium: false, username: "", status: { kind: "recently", at: 0 } })
+              const made = (id, person, ago, out, reason, duration, video = false) => ({ who: person, id, date: Math.floor(Date.now() / 1000) - ago, out, call: { video, reason, duration } })
+              const [ivan, maria] = [who(2, "Иван", 502), who(5, "Мария", 0)]
+              if (window.noCalls) throw "failed"
+              // Many of them: every part has fifty.
+              if (window.callParts) {
+                const at = Number(r.offset || 0)
+                return { calls: Array.from({ length: 50 }, (_, i) => ({ ...made(5000 - at * 50 - i, i % 2 ? ivan : maria, 60 * (at * 50 + i), true, "", 5, i % 4 > 1), ...(at + i ? {} : { call: { video: false, reason: "", duration: 0, group: true } }) })), next: at + 1 < window.callParts ? String(at + 1) : "" }
+              }
+              return r.offset
+                ? { calls: [made(1, maria, 9e5, true, "", 3700, true)], next: "" }
+                : { calls: [made(9, ivan, 60, false, "missed", 0), made(8, ivan, 120, false, "missed", 0), made(7, maria, 9e4, true, "", 245), made(6, ivan, 2e5, false, "", 61)], next: "2" }
+            }
             if (r.kind === "contacts") return [{ id: 2, title: "Иван", avatar: 502, emoji: "77", premium: true, username: "ivan", status: { kind: "online", at: 0 } }, { id: 5, title: "Мария", avatar: 0, emoji: "", premium: false, username: "", status: { kind: "recently", at: 0 } }]
             if (r.kind === "username") return r.name === "busy1" ? "occupied" : "ok"
             if (r.kind === "gifts") return [15, 25, 50, 100, 350, 200].map((stars, i) => ({ id: String(i), stars, sticker: { file: 700 + i, emoji: "🎁" }, premium: false, birthday: false, total: i > 3 ? 1000 : 0, left: 0, direct: i < 4, resale: i === 5 ? 12345 : 0, floor: i === 5 ? 90 : 0, title: i === 5 ? "Мишка" : "" }))
@@ -512,6 +533,8 @@ exports.installFixtures = async (page, messages, saved) => {
                 { id: "22", current: false, app: "Telegram iOS 11", device: "iPhone", system: "iOS 19", active: now - 90000, place: "Zurich" },
               ]
             if (r.kind === "profile") {
+              // The answer is on its way until window.late is called.
+              if (window.slow) return new Promise((f) => (window.late = () => ((window.slow = false), f(window.__TAURI_INTERNALS__.invoke(cmd, o, options)))))
               const d = dialogs.find((x) => x.id === r.id)
               const kind = d?.kind ?? "user"
               return { kind, id: r.id, title: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), username: "name" + Math.abs(r.id), phone: kind === "user" ? "79000000000" : "", contact: r.id !== window.stranger, premium: r.id === 1 || r.id === 7, verified: false, status: kind === "user" ? { kind: "online", at: 0, members: 0, online: 0 } : state.presence, avatar: d?.avatar ?? 0, big: d?.avatar ?? 0, me: r.id === 7, first: r.id === 7 ? "Лёша" : (d?.title ?? "Пётр"), last: "", emoji: d?.emoji ?? "", paint: window.paint ?? null, call: true, video: true, blocked: !!d?.blocked, gifts: 2, member: true, note: "",  about: "Люблю горы и кофе ☕️", birthdate: kind === "user" ? { day: 5, month: 6, year: 0 } : null, common: 2, personal: window.personal ?? null, ...window.card, business: window.business ?? null, members: window.crowd ?? (kind === "group" ? [{ id: 31, title: "Аня", avatar: 501, status: { kind: "online", at: 0 } }, { id: 32, title: "Пётр", avatar: 0, status: { kind: "recently", at: 0 } }] : []) }
