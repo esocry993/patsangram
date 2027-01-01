@@ -8,6 +8,7 @@ mod desktop;
 mod dialogs;
 mod dispatcher;
 mod downloads;
+mod emoji;
 mod export;
 mod film;
 mod ghost;
@@ -117,12 +118,15 @@ fn main() {
             "--disable-features=HideCursorWhileTyping --disable-accelerated-video-encode",
         );
     }
+    let mut context = tauri::generate_context!();
+    emoji::Pages::over(&mut context);
     tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("rgmedia", downloads::stream)
         .setup(|app| {
             let dir = desktop::profile(app.handle())?;
             words::start(&dir);
             tally::start(app.handle(), &dir);
+            emoji::start(app.handle(), &dir);
             desktop::main_window(app.handle())?;
             desktop::listen_for_exit(app.handle().clone());
             let listener = alerts::setup(app.handle());
@@ -174,6 +178,7 @@ fn main() {
             pay::card_token,
             pay::pay_page,
             words::speak,
+            emoji::emoji,
             update::update_ready,
             update::update,
             releases::release,
@@ -227,7 +232,7 @@ fn main() {
                 window.app_handle().exit(0)
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Tauri startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {

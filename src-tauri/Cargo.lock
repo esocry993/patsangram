@@ -2357,7 +2357,7 @@ dependencies = [
 
 [[package]]
 name = "potsangram"
-version = "0.9.301"
+version = "0.9.302"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",

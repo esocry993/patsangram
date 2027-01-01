@@ -373,7 +373,9 @@ window.said = (e) => e.textContent.trim() || e.querySelector("img")?.alt || ""
           if (cmd === "dock_viewer" || cmd === "ready_viewer") return
           if (cmd === "viewer_album") return window.given ?? null
           if (cmd === "close_viewer") return o?.turn === window.turn
-          if (cmd === "release") return window.release ?? null
+          // The answer comes when the font is ready, see emoji.rs.
+  if (cmd === "emoji") return new Promise((f) => (window.freshEmoji = f))
+  if (cmd === "release") return window.release ?? null
           if (cmd === "fetch_release") {
             const tell = window.callbacks[o.progress.id]
             tell({ index: 0, message: 40 })

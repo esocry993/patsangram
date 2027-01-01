@@ -13,6 +13,7 @@ import "./flow.css"
 import { App } from "./App"
 import { Frame } from "./Frame"
 import { Popups } from "./Popups"
+import { freshEmoji } from "./freshEmoji"
 import { Gallery } from "./Viewer"
 import { locale } from "./lang"
 import { native } from "./native"
@@ -24,6 +25,7 @@ document.documentElement.lang = locale
 start()
 native()
 smoothWheel()
+void freshEmoji().catch(() => {})
 const view = location.hash.match(/^#view=([0-9a-f]{32})&account=\d+$/)
 // The window of the notifications, see alerts.rs.
 const popups = location.hash === "#popups"

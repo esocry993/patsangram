@@ -96,6 +96,7 @@ const scenarios = {
   ...require("./edits16.cjs"),
   ...require("./edits18.cjs"),
  ...require("./edits19.cjs"),
+  ...require("./edits20.cjs"),
   ...require("./once.cjs"),
   ...require("./kept.cjs"),
   ...require("./media18.cjs"),

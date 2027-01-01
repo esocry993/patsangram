@@ -23,7 +23,9 @@ module.exports = {
     const card = p.locator(".fresh-news")
     await card.waitFor()
     await card.getByText(/Potsangram \d+\.\d+\.\d+/).waitFor()
-    assert.equal(await card.locator("li").count(), 3)
+    // A small version has fewer news than there is room for.
+    const told = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../CHANGELOG.md"), "utf8").split(/^## /m)[1].match(/^- /gm).length
+    assert.equal(await card.locator("li").count(), Math.min(3, told))
     await p.waitForTimeout(600)
     await shot(p, "fresh")
     // Nobody has come to the window yet, so it waits.

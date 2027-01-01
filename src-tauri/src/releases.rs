@@ -24,6 +24,10 @@ pub struct Release {
     #[serde(skip)]
     sum: String,
 }
+// Whether this build may ask GitHub for anything at all.
+pub fn asks() -> bool {
+    REPO.is_some_and(|repo| !repo.is_empty())
+}
 // The last answer, so that many looks are one request.
 static KNOWN: Mutex<Option<(Instant, Option<Release>)>> = Mutex::new(None);
 

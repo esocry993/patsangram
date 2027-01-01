@@ -300,6 +300,38 @@ try {
     await title(p, "Вход по QR-коду")
     say("Telegram принял ключи и прислал QR-код")
   }
+  // The pictures of the emoji are not in the release, the program takes them by itself.
+  const pictures = await Promise.race([
+    p.evaluate(() => window.__TAURI_INTERNALS__.invoke("emoji")),
+    new Promise((late) => setTimeout(late, 240_000).unref()),
+  ])
+  if (!clean && pictures === null)
+    say("эта сборка в сеть за картинками эмодзи не ходит")
+  else {
+    assert.ok(pictures, "Картинки эмодзи скачаны")
+    assert.equal(fs.readdirSync(path.join(profile, "emoji")).length, 1)
+    await until("новые эмодзи на странице", () =>
+      p.evaluate(
+        () =>
+          [...document.fonts].filter((f) =>
+            /Potsangram (Emoji|Keycaps)/.test(f.family),
+          ).length === 4,
+      ),
+    )
+    // The next start has them from the first moment: the page gets the long font at once.
+    await quit(exe)
+    launch(exe)
+    p = await page()
+    await until("те же эмодзи после запуска", () =>
+      p.evaluate(async () => {
+        await document.fonts.load("20px 'Potsangram Emoji'", "🙂")
+        return performance
+          .getEntriesByType("resource")
+          .some((e) => /emoji-.*ttf$/.test(e.name) && e.decodedBodySize > 15e6)
+      }),
+    )
+    say("картинки эмодзи скачаны, стоят на странице и остались после запуска")
+  }
   assert.ok(copy || !fs.existsSync(former), "Папка с прежним именем не нужна")
   await quit(exe)
 

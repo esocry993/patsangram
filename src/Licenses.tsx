@@ -25,14 +25,7 @@ export function Licenses() {
     void import("../docs/components.json").then(({ default: parts }) => {
       if (!live) return
       const own = OWN_EMOJI
-        ? parts
-            .filter((p) => !p.name.startsWith("Noto Emoji"))
-            .concat({
-              name: "Рисунки эмодзи",
-              version: "",
-              license: "Apple",
-              text: "Рисунки принадлежат Apple Inc., взяты из набора emoji-datasource-apple.",
-            })
+        ? parts.filter((p) => !p.name.startsWith("Noto Emoji"))
         : parts
       setList(
         [...own, ...page].sort((a, b) => a.name.localeCompare(b.name, "en")),

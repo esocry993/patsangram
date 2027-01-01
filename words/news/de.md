@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.9.3.2 · 01.01.2027
+
+### Neu
+
+- Emojis in Nachrichten, Namen und in der Auswahl sehen jetzt aus wie in Telegram und auf dem iPhone. Das Programm lädt die Bilder einmal selbst herunter, 20 MB, und tauscht sie direkt auf dem Bildschirm aus.
+
+### Behoben
+
+- Emojis in der Auswahl und in Nachrichten sind nicht mehr am Rand abgeschnitten.
+
 ## 0.9.3.1 · 01.01.2027
 
 ### Neu

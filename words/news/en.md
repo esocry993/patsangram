@@ -1,5 +1,15 @@
 # Changes
 
+## 0.9.3.2 · 01/01/2027
+
+### New
+
+- Emoji in messages, names and the panel now look the same as in Telegram and on an iPhone. The app downloads the pictures by itself, once, 20 MB, and changes them right on the screen.
+
+### Fixed
+
+- Emoji in the panel and in messages are no longer cut off at the edge.
+
 ## 0.9.3.1 · 01/01/2027
 
 ### New
