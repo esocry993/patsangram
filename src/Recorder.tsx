@@ -147,6 +147,8 @@ export function Recorder({
   const live = useRef(true)
   // The button may be released before the microphone is on.
   const early = useRef(false)
+  // And the one that sends, while the recording is still being made ready.
+  const asked = useRef(false)
   const limit = mode === "round" ? 60 : 300
   // One recording is sent once, however often the button is pressed until the answer.
   const sending = useRef(false)
@@ -172,6 +174,7 @@ export function Recorder({
   }
   async function finish(now: boolean) {
     const current = take.current
+    if (now) asked.current = true
     if (!current) {
       early.current = true
       return
@@ -184,7 +187,7 @@ export function Recorder({
       const ready = await current.finish()
       if (!live.current) return ready && URL.revokeObjectURL(ready.url)
       if (!ready && held) return cancel()
-      if (ready && now) return await deliver(ready)
+      if (ready && asked.current) return await deliver(ready)
       rest()
       if (ready) setPreview(ready)
       else setError("Слишком короткая запись.")

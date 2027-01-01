@@ -54,6 +54,25 @@ module.exports = {
     await p.getByLabel("Отправить запись").click()
     await p.waitForFunction(() => calls.some((c) => c.kind === "voice"))
   },
+  async "once: the button pressed while the recording is made ready sends it"(p) {
+    await p.evaluate(() => {
+      const real = OfflineAudioContext.prototype.decodeAudioData
+      OfflineAudioContext.prototype.decodeAudioData = async function (...a) {
+        await new Promise((r) => setTimeout(r, 250))
+        return real.apply(this, a)
+      }
+    })
+    await p.getByLabel("Записать голосовое").press("Enter")
+    await p.getByLabel("Остановить и посмотреть").waitFor()
+    await p.waitForTimeout(1300)
+    await p.evaluate(() => {
+      document.querySelector('[aria-label="Остановить и посмотреть"]').click()
+      setTimeout(() => document.querySelector('[aria-label="Отправить запись"]').click(), 60)
+    })
+    await p.waitForFunction(() => calls.some((c) => c.kind === "voice"))
+    await p.waitForTimeout(500)
+    assert.equal(await p.evaluate(() => calls.filter((c) => c.kind === "voice").length), 1)
+  },
   async "once: the settings that are reset take the own sound back too"(p) {
     await settings(p, "Уведомления")
     await ownSound(p)
