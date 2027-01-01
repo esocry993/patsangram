@@ -5,6 +5,7 @@ use crate::words::say;
 use serde::Deserialize;
 use std::{
     cell::RefCell,
+    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Mutex,
@@ -13,7 +14,7 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 use windows::{
-    core::{w, Interface, Result, PCWSTR},
+    core::{w, Interface, Result, HSTRING, PCWSTR},
     Win32::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM},
         Graphics::{
@@ -499,7 +500,7 @@ const INTER: [&[u8]; 2] = [
     include_bytes!("../../src/assets/inter/cyrillic.woff2"),
 ];
 impl Fonts {
-    fn new() -> Result<Self> {
+    fn new(pictures: Option<&Path>) -> Result<Self> {
         unsafe {
             let make: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let mut loaders = Loaders::default();
@@ -508,7 +509,7 @@ impl Fonts {
                 .cast::<IDWriteFactory5>()
                 .and_then(|f| {
                     let latin = collection(&f, INTER[0], &mut loaders)?;
-                    Ok((latin, fallback(&f, &mut loaders)?))
+                    Ok((latin, fallback(&f, &mut loaders, pictures)?))
                 })
                 .ok();
             let format = |size: f32, weight: DWRITE_FONT_WEIGHT| -> Result<IDWriteTextFormat> {
@@ -577,10 +578,62 @@ unsafe fn collection(
     set.AddFontFile(&file?)?;
     make.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)
 }
-// The Cyrillic letters lie in a file of their own.
-unsafe fn fallback(make: &IDWriteFactory5, loaders: &mut Loaders) -> Result<IDWriteFontFallback> {
+// The signs the page draws with the font of the emoji, see style.css.
+const SIGNS: [(u32, u32); 17] = [
+    (0x200d, 0x200d),
+    (0x203c, 0x203c),
+    (0x2049, 0x2049),
+    (0x20e3, 0x20e3),
+    (0x2139, 0x2139),
+    (0x2194, 0x2199),
+    (0x21a9, 0x21aa),
+    (0x2300, 0x27bf),
+    (0x2934, 0x2935),
+    (0x2b00, 0x2bff),
+    (0x3030, 0x3030),
+    (0x303d, 0x303d),
+    (0x3297, 0x3297),
+    (0x3299, 0x3299),
+    (0xfe0f, 0xfe0f),
+    (0x1f000, 0x1faff),
+    (0xe0020, 0xe007f),
+];
+// The font is long, so Windows reads from the file what it needs and nothing is copied.
+unsafe fn emoji(
+    make: &IDWriteFactory5,
+    file: &Path,
+) -> Result<(IDWriteFontCollection, Vec<u16>)> {
+    let file = make.CreateFontFileReference(&HSTRING::from(file), None)?;
+    let set = make.CreateFontSetBuilder()?;
+    set.AddFontFile(&file)?;
+    let font: IDWriteFontCollection = make
+        .CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?
+        .cast()?;
+    // The name inside of the file is an old one.
+    let mut name = vec![0; 64];
+    let names = font.GetFontFamily(0)?.GetFamilyNames()?;
+    names.GetString(0, &mut name)?;
+    Ok((font, name))
+}
+// The Cyrillic letters lie in a file of their own, and so do the emoji.
+unsafe fn fallback(
+    make: &IDWriteFactory5,
+    loaders: &mut Loaders,
+    pictures: Option<&Path>,
+) -> Result<IDWriteFontFallback> {
     let letters = collection(make, INTER[1], loaders)?;
     let builder = make.CreateFontFallbackBuilder()?;
+    // Without them Windows draws its own.
+    if let Some((font, name)) = pictures.and_then(|file| emoji(make, file).ok()) {
+        builder.AddMapping(
+            &SIGNS.map(|(first, last)| DWRITE_UNICODE_RANGE { first, last }),
+            &[name.as_ptr()],
+            &font,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            1.0,
+        )?;
+    }
     let range = DWRITE_UNICODE_RANGE {
         first: 0x400,
         last: 0x45f,
@@ -775,7 +828,7 @@ impl Painter {
             });
             Ok(Self {
                 line: make.CreateStrokeStyle(&round, None)?,
-                fonts: Fonts::new()?,
+                fonts: Fonts::new(crate::emoji::file().as_deref())?,
                 sheet,
                 target,
                 back,
@@ -1668,8 +1721,42 @@ mod tests {
                     .unwrap();
                 assert!(known.as_bool());
             }
-            fallback(&make, &mut loaders).unwrap();
+            fallback(&make, &mut loaders, None).unwrap();
         }
+    }
+    // The signs of Windows are plain or of another colour, this one is the tile of scripts/signs.
+    #[test]
+    fn a_name_has_the_emoji_of_the_page() {
+        let font = Path::new("../src/assets/emoji.ttf");
+        let mut painter = Painter::new((240, 40), 1.0, PLAIN, None).unwrap();
+        let mut red = |name: &str, fonts: Option<&Path>| unsafe {
+            painter.fonts = Fonts::new(fonts).unwrap();
+            painter.target.BeginDraw();
+            painter.target.Clear(Some(&colour([0.0; 4], 1.0)));
+            let at = Area {
+                x: 0.0,
+                y: 0.0,
+                w: 240.0,
+                h: 40.0,
+            };
+            painter
+                .words(name, &painter.fonts.name, at, [1.0; 4], 1.0)
+                .unwrap();
+            painter.target.EndDraw(None, None).unwrap();
+            if let (Ok(folder), Some(_)) = (std::env::var("TRAY_SHOT"), fonts) {
+                save(&mut painter.sheet, &format!("{folder}/tray-emoji.bmp"));
+            }
+            let dots = painter.sheet.data().chunks_exact(4);
+            dots.filter(|p| p[2] > 200 && p[1] < 140 && p[0] < 170 && p[3] == 255)
+                .count()
+        };
+        // A file that is no font, or is not there, leaves the menu as it was.
+        for none in [None, Some(Path::new("Cargo.toml")), Some(Path::new("none"))] {
+            assert!(red("Имя ♀ ★", none) < 20);
+        }
+        assert!(red("Имя ♀ ★", Some(font)) > 80);
+        // For the eyes, with TRAY_SHOT.
+        red("Имя ♀ 🐱👍🏽🇷🇺👨‍👩‍👧❤️ ★ 1️⃣", Some(font));
     }
     // Over a grey ground, as an old plain picture that every program opens.
     fn save(sheet: &mut Sheet, file: &str) {

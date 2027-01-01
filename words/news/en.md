@@ -4,7 +4,7 @@
 
 ### New
 
-- Emoji in messages, names and the panel now look the same as in Telegram and on an iPhone. The app downloads the pictures by itself, once, 20 MB, and changes them right on the screen.
+- Emoji now look the same as in Telegram and on an iPhone everywhere: in messages, names, the panel and the menu near the clock. The app downloads the pictures by itself, once, 25 MB.
 
 ### Fixed
 

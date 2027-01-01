@@ -301,15 +301,20 @@ try {
     say("Telegram принял ключи и прислал QR-код")
   }
   // The pictures of the emoji are not in the release, the program takes them by itself.
-  const pictures = await Promise.race([
-    p.evaluate(() => window.__TAURI_INTERNALS__.invoke("emoji")),
-    new Promise((late) => setTimeout(late, 240_000).unref()),
-  ])
-  if (!clean && pictures === null)
+  const fonts = () => {
+    const place = path.join(profile, "emoji")
+    return fs.existsSync(place) ? fs.readdirSync(place) : []
+  }
+  await until("шрифт эмодзи", () => fonts().length)
+  if (!clean && fonts()[0].startsWith("own-"))
     say("эта сборка в сеть за картинками эмодзи не ходит")
   else {
-    assert.ok(pictures, "Картинки эмодзи скачаны")
-    assert.equal(fs.readdirSync(path.join(profile, "emoji")).length, 1)
+    // First those with few colours, then the whole ones instead of them.
+    await until(
+      "картинки эмодзи",
+      () => fonts().length === 1 && fonts()[0].startsWith("22f08351-"),
+      240,
+    )
     await until("новые эмодзи на странице", () =>
       p.evaluate(
         () =>

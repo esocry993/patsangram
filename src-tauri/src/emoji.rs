@@ -17,19 +17,47 @@ use tauri::{
 };
 use tokio::sync::watch;
 
-// The same file in both places. Whatever does not have this sum is thrown away.
-const FROM: [(&str, &str); 2] = [
-    (
-        "raw.githubusercontent.com",
-        "/iamcal/emoji-data/v16.0.0/sheet_apple_64.png",
-    ),
-    (
-        "cdn.jsdelivr.net",
-        "/npm/emoji-datasource-apple@16.0.0/img/apple/sheets/64.png",
-    ),
+// One set of pictures. The same file lies in both places, and whatever does not have this sum is
+// thrown away.
+struct Set {
+    from: [(&'static str, &'static str); 2],
+    sum: &'static str,
+    size: usize,
+}
+// The first is here in a moment, but all of it has only 256 colours. The second takes its place.
+const SETS: [Set; 2] = [
+    Set {
+        from: [
+            (
+                "raw.githubusercontent.com",
+                "/iamcal/emoji-data/v16.0.0/sheets-indexed-256/sheet_apple_64_indexed_256.png",
+            ),
+            (
+                "cdn.jsdelivr.net",
+                "/npm/emoji-datasource-apple@16.0.0/img/apple/sheets-256/64.png",
+            ),
+        ],
+        sum: "a2acf99bd9c60654458aa5c4068037dbed1fe4fa33641cfcab8abeff8664f483",
+        size: 4_514_893,
+    },
+    Set {
+        from: [
+            (
+                "raw.githubusercontent.com",
+                "/iamcal/emoji-data/v16.0.0/sheet_apple_64.png",
+            ),
+            (
+                "cdn.jsdelivr.net",
+                "/npm/emoji-datasource-apple@16.0.0/img/apple/sheets/64.png",
+            ),
+        ],
+        sum: "22f08351cbdbf86192388411df64fa2044027a47fbe31db3f0dace39fb52c639",
+        size: 19_999_794,
+    },
 ];
-const SUM: &str = "22f08351cbdbf86192388411df64fa2044027a47fbe31db3f0dace39fb52c639";
-const SIZE: usize = 19_999_794;
+// The font of the page as it is. It is put on the disk where nothing is taken from the network:
+// the menu near the clock is no page and needs a file.
+const OWN: &str = "own";
 const HALF: &str = "half-";
 // For every glyph of the font its column and row on the sheet, see scripts/emoji_map.mjs.
 const MAP: &[u8] = include_bytes!("emoji.map");
@@ -39,25 +67,30 @@ const SIDE: usize = 64;
 const STEP: usize = SIDE + 2;
 
 static PLACE: OnceLock<PathBuf> = OnceLock::new();
-// What the open pages wait for: the address of the font once it has other pictures, or nothing
-// if it will not get them while the program runs.
-static NEWS: LazyLock<watch::Sender<Option<Option<String>>>> =
-    LazyLock::new(|| watch::channel(None).0);
+static KEY: OnceLock<String> = OnceLock::new();
+// What the open pages wait for: how many times the font has changed, and whether it was the last.
+#[derive(Clone, Default)]
+struct News {
+    count: u32,
+    last: bool,
+}
+static NEWS: LazyLock<watch::Sender<News>> = LazyLock::new(|| watch::channel(News::default()).0);
 
 // The name of the font changes with its content, so a new one never gets the pictures that
 // were put into the former.
-fn kept(key: &str) -> Option<PathBuf> {
+fn kept(key: &str, set: &str) -> Option<PathBuf> {
     let name = key.trim_start_matches('/').strip_prefix("assets/")?;
     if !name.starts_with("emoji-") || !name.ends_with(".ttf") || name.contains(['/', '\\']) {
         return None;
     }
-    Some(PLACE.get()?.join(format!("{}-{name}", &SUM[..8])))
+    let set = set.get(..8).unwrap_or(set);
+    Some(PLACE.get()?.join(format!("{set}-{name}")))
 }
 // A spoilt font would leave the page without any emoji, so its sum is written behind it. It is
 // counted once: several windows ask for the font, and it is long.
 static WHOLE: Mutex<Option<(PathBuf, [u8; 32])>> = Mutex::new(None);
-fn read(key: &str) -> Option<Vec<u8>> {
-    let file = kept(key)?;
+fn read(key: &str, set: &str) -> Option<Vec<u8>> {
+    let file = kept(key, set)?;
     let mut font = std::fs::read(&file).ok()?;
     let sum: [u8; 32] = font
         .split_off(font.len().checked_sub(32)?)
@@ -72,6 +105,16 @@ fn read(key: &str) -> Option<Vec<u8>> {
         *whole = known;
     }
     Some(font)
+}
+fn best(key: &str) -> Option<Vec<u8>> {
+    let [light, whole] = &SETS;
+    [whole.sum, light.sum, OWN]
+        .iter()
+        .find_map(|set| read(key, set))
+}
+// The font the pages have now, for what is drawn without a page.
+pub fn file() -> Option<PathBuf> {
+    Some(WHOLE.lock().ok()?.as_ref()?.0.clone()).filter(|file| file.is_file())
 }
 
 // The files of the page. Only the font of the emoji may come from the disk.
@@ -89,7 +132,7 @@ impl Assets<Wry> for Pages {
         }
     }
     fn get(&self, key: &AssetKey) -> Option<Cow<'_, [u8]>> {
-        match read(key.as_ref()) {
+        match best(key.as_ref()) {
             Some(font) => Some(Cow::Owned(font)),
             None => self.0.as_ref()?.get(key),
         }
@@ -112,37 +155,51 @@ pub fn start(app: &tauri::AppHandle, dir: &Path) {
     let _ = PLACE.set(dir.join("emoji"));
     let app = app.clone();
     std::thread::spawn(move || {
-        let key = app
-            .asset_resolver()
+        let pages = app.asset_resolver();
+        let found = pages
             .iter()
             .map(|(key, _)| key.into_owned())
-            .find(|key| kept(key).is_some());
-        let news = key.filter(|key| read(key).is_none() && releases::asks());
-        let news = news.filter(|key| {
-            // The first seconds belong to the chats.
-            std::thread::sleep(Duration::from_secs(5));
-            app.asset_resolver()
-                .get(key.clone())
-                .is_some_and(|font| fetched(key, &font.bytes))
-        });
-        NEWS.send_replace(Some(news));
+            .find(|key| kept(key, OWN).is_some())
+            .and_then(|key| Some((pages.get(key.clone())?.bytes, key)));
+        if let Some((font, key)) = found {
+            complete(&key, &font);
+        }
+        NEWS.send_modify(|news| news.last = true);
     });
 }
-fn fetched(key: &str, font: &[u8]) -> bool {
-    let mut pause = Duration::from_secs(60);
-    let sheet = loop {
-        if let Some(sheet) = FROM.iter().find_map(|(host, path)| fetch(host, path)) {
-            break sheet;
+fn complete(key: &str, font: &[u8]) {
+    let [light, whole] = &SETS;
+    if read(key, whole.sum).is_some() {
+        return sweep(key, whole.sum);
+    }
+    if !releases::asks() {
+        if read(key, OWN).is_none() && keep(key, OWN, font).is_some() {
+            read(key, OWN);
         }
-        std::thread::sleep(pause);
-        pause = (pause * 4).min(Duration::from_secs(6 * 3600));
-    };
-    Sheet::open(&sheet)
-        .and_then(|sheet| dress(font, MAP, &sheet))
-        .is_some_and(|font| keep(key, &font).is_some())
+        return;
+    }
+    let mut pause = Duration::from_secs(60);
+    for set in [light, whole] {
+        if read(key, set.sum).is_some() {
+            continue;
+        }
+        let sheet = loop {
+            if let Some(sheet) = set.from.iter().find_map(|from| fetch(set, from)) {
+                break sheet;
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 4).min(Duration::from_secs(6 * 3600));
+        };
+        let new = Sheet::open(&sheet).and_then(|sheet| dress(font, MAP, &sheet));
+        if new.and_then(|new| keep(key, set.sum, &new)).is_none() {
+            return;
+        }
+        let _ = KEY.set(key.into());
+        NEWS.send_modify(|news| news.count += 1);
+    }
 }
-fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
-    let mut body = Vec::with_capacity(SIZE);
+fn fetch(set: &Set, (host, path): &(&str, &str)) -> Option<Vec<u8>> {
+    let mut body = Vec::with_capacity(set.size);
     let status = web::send(
         &web::Ask {
             method: "GET",
@@ -154,17 +211,17 @@ fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
         },
         &mut |part| {
             body.extend_from_slice(part);
-            body.len() <= SIZE
+            body.len() <= set.size
         },
     );
     let sum = Sha256::digest(&body)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
-    (status == Some(200) && sum == SUM).then_some(body)
+    (status == Some(200) && sum == set.sum).then_some(body)
 }
-fn keep(key: &str, font: &[u8]) -> Option<()> {
-    let (place, file) = (PLACE.get()?, kept(key)?);
+fn keep(key: &str, set: &str, font: &[u8]) -> Option<()> {
+    let (place, file) = (PLACE.get()?, kept(key, set)?);
     std::fs::create_dir_all(place).ok()?;
     // Without room on the disk the half of it goes by itself.
     let mut half = tempfile::Builder::new()
@@ -174,22 +231,32 @@ fn keep(key: &str, font: &[u8]) -> Option<()> {
     half.write_all(font).ok()?;
     half.write_all(&Sha256::digest(font)).ok()?;
     half.persist(&file).ok()?;
-    // The fonts of former versions, and what was left when the program was closed half-way.
-    for old in std::fs::read_dir(place).ok()?.flatten() {
+    sweep(key, set);
+    Some(())
+}
+// The fonts of former versions, and what was left when the program was closed half-way. One that
+// the menu near the clock is reading stays until the next start.
+fn sweep(key: &str, set: &str) {
+    let (Some(place), Some(file)) = (PLACE.get(), kept(key, set)) else {
+        return;
+    };
+    for old in std::fs::read_dir(place).into_iter().flatten().flatten() {
         let name = old.file_name().to_string_lossy().into_owned();
         let own = name.starts_with(HALF) || (name.contains("-emoji-") && name.ends_with(".ttf"));
         if own && old.path() != file {
             let _ = std::fs::remove_file(old.path());
         }
     }
-    Some(())
 }
-// Answers when the font has got its pictures while the page was open.
+// Answers when the font has changed since the page has read it, with the count of that and its
+// address, or that it will not change any more.
 #[tauri::command]
-pub async fn emoji() -> Option<String> {
+pub async fn emoji(after: u32) -> Option<(u32, String)> {
     let mut news = NEWS.subscribe();
-    let told = news.wait_for(Option::is_some).await.ok()?.clone();
-    told.flatten()
+    let now = news.wait_for(|n| n.count > after || n.last).await.ok()?;
+    let count = now.count;
+    drop(now);
+    (count > after).then(|| Some((count, KEY.get()?.clone())))?
 }
 
 fn two(from: &[u8], at: usize) -> Option<usize> {
@@ -236,22 +303,22 @@ fn dress(font: &[u8], map: &[u8], sheet: &Sheet) -> Option<Vec<u8>> {
         return None;
     }
     let base = four(&places, list + 4)?;
+    let pictured = drawn(first..last + 1, map, sheet)?;
     let mut new = pictures.get(..base)?.to_vec();
     let mut from = base + four(&places, list + 8)?;
-    for glyph in first..=last {
-        let line = list + 12 + (glyph - first) * 4;
+    for (i, picture) in pictured.iter().enumerate() {
+        let line = list + 12 + i * 4;
         let to = base + four(&places, line)?;
         let own = pictures.get(from..to)?;
         from = to;
         // Five bytes of measures, the length, the picture.
-        let place = u16::from_le_bytes(map.get(glyph * 2..glyph * 2 + 2)?.try_into().ok()?);
-        if place == NONE {
-            new.extend_from_slice(own);
-        } else {
-            let picture = sheet.picture((place & 255) as usize, (place >> 8) as usize)?;
-            new.extend_from_slice(own.get(..5)?);
-            new.extend_from_slice(&(picture.len() as u32).to_be_bytes());
-            new.extend_from_slice(&picture);
+        match picture {
+            None => new.extend_from_slice(own),
+            Some(picture) => {
+                new.extend_from_slice(own.get(..5)?);
+                new.extend_from_slice(&(picture.len() as u32).to_be_bytes());
+                new.extend_from_slice(picture);
+            }
         }
         let end = ((new.len() - base) as u32).to_be_bytes();
         places.get_mut(line..line + 4)?.copy_from_slice(&end);
@@ -273,10 +340,40 @@ fn dress(font: &[u8], map: &[u8], sheet: &Sheet) -> Option<Vec<u8>> {
     Some(out)
 }
 
-// A PNG of four bytes a dot, the only kind that is needed here.
+// The pictures of these glyphs, if the sheet has them. Packing takes some seconds, so several
+// threads share it.
+fn drawn(
+    glyphs: std::ops::Range<usize>,
+    map: &[u8],
+    sheet: &Sheet,
+) -> Option<Vec<Option<Vec<u8>>>> {
+    let count = glyphs.len();
+    let places = map.get(glyphs.start * 2..glyphs.end * 2)?;
+    let hands = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let one = |place: &[u8]| match u16::from_le_bytes([place[0], place[1]]) {
+        NONE => Some(None),
+        at => Some(Some(sheet.picture(at as usize & 255, at as usize >> 8)?)),
+    };
+    let all: Vec<_> = std::thread::scope(|scope| {
+        let works: Vec<_> = places
+            .chunks(count.div_ceil(hands).max(1) * 2)
+            .map(|part| {
+                scope.spawn(move || part.chunks_exact(2).map(one).collect::<Option<Vec<_>>>())
+            })
+            .collect();
+        works.into_iter().map(|w| w.join().ok().flatten()).collect()
+    });
+    Some(all.into_iter().collect::<Option<Vec<_>>>()?.concat())
+}
+
+// A PNG of four bytes a dot, or of one byte that chooses among 256 colours.
 struct Sheet {
     wide: usize,
+    // How many bytes a dot has.
+    each: usize,
     dots: Vec<u8>,
+    colours: Vec<u8>,
+    clear: Vec<u8>,
 }
 const HEAD: &[u8] = b"\x89PNG\r\n\x1a\n";
 // How a byte is foretold by the ones to the left, above and between them.
@@ -302,6 +399,7 @@ fn foretold(kind: u8, left: u8, up: u8, corner: u8) -> u8 {
 impl Sheet {
     fn open(png: &[u8]) -> Option<Self> {
         let (mut at, mut packed, mut size) = (HEAD.len(), vec![], None);
+        let (mut colours, mut clear): (&[u8], &[u8]) = (&[], &[]);
         if !png.starts_with(HEAD) {
             return None;
         }
@@ -309,18 +407,24 @@ impl Sheet {
             let long = four(png, at)?;
             let body = png.get(at + 8..at + 8 + long)?;
             match &png[at + 4..at + 8] {
-                b"IHDR" if body.get(8..)? == [8, 6, 0, 0, 0] => {
-                    size = Some((four(body, 0)?, four(body, 4)?))
+                b"IHDR" => {
+                    let each = match body.get(8..)? {
+                        [8, 6, 0, 0, 0] => 4,
+                        [8, 3, 0, 0, 0] => 1,
+                        _ => return None,
+                    };
+                    size = Some((four(body, 0)?, four(body, 4)?, each))
                 }
-                b"IHDR" => return None,
+                b"PLTE" => colours = body,
+                b"tRNS" => clear = body,
                 b"IDAT" => packed.extend_from_slice(body),
                 b"IEND" => break,
                 _ => {}
             }
             at += 12 + long;
         }
-        let (wide, high) = size.filter(|(w, h)| *w <= 8192 && *h <= 8192)?;
-        let line = wide * 4;
+        let (wide, high, each) = size.filter(|(w, h, _)| *w <= 8192 && *h <= 8192)?;
+        let line = wide * each;
         let raw =
             miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&packed, (line + 1) * high)
                 .ok()?;
@@ -332,82 +436,97 @@ impl Sheet {
             let (kind, from) = (raw[y * (line + 1)], y * (line + 1) + 1);
             for x in 0..line {
                 let here = y * line + x;
-                let left = if x < 4 { 0 } else { dots[here - 4] };
+                let left = if x < each { 0 } else { dots[here - each] };
                 let up = if y == 0 { 0 } else { dots[here - line] };
-                let corner = if x < 4 || y == 0 {
+                let corner = if x < each || y == 0 {
                     0
                 } else {
-                    dots[here - line - 4]
+                    dots[here - line - each]
                 };
                 dots[here] = raw[from + x].wrapping_add(foretold(kind, left, up, corner));
             }
         }
-        Some(Self { wide, dots })
+        Some(Self {
+            wide,
+            each,
+            dots,
+            colours: colours.to_vec(),
+            clear: clear.to_vec(),
+        })
     }
     fn picture(&self, column: usize, row: usize) -> Option<Vec<u8>> {
         let (x, y) = (column * STEP + 1, row * STEP + 1);
         if x + SIDE > self.wide {
             return None;
         }
-        let mut dots = Vec::with_capacity(SIDE * SIDE * 4);
+        let mut dots = Vec::with_capacity(SIDE * SIDE * self.each);
         for line in y..y + SIDE {
-            let from = (line * self.wide + x) * 4;
-            dots.extend_from_slice(self.dots.get(from..from + SIDE * 4)?);
+            let from = (line * self.wide + x) * self.each;
+            dots.extend_from_slice(self.dots.get(from..from + SIDE * self.each)?);
         }
-        Some(png(SIDE, &mut dots))
+        Some(self.png(SIDE, dots))
     }
-}
-fn png(wide: usize, dots: &mut [u8]) -> Vec<u8> {
-    // The colour of a dot nobody sees only takes room.
-    for dot in dots.chunks_exact_mut(4).filter(|dot| dot[3] == 0) {
-        dot.fill(0);
-    }
-    let line = wide * 4;
-    let high = dots.len() / line;
-    let mut raw = Vec::with_capacity(dots.len() + high);
-    for y in 0..high {
-        // Of all ways to tell a line the one with the smallest numbers is packed best.
-        let told = (0..5u8).map(|kind| {
-            let mut told = vec![kind];
-            told.extend((0..line).map(|x| {
-                let here = y * line + x;
-                let left = if x < 4 { 0 } else { dots[here - 4] };
-                let up = if y == 0 { 0 } else { dots[here - line] };
-                let corner = if x < 4 || y == 0 {
-                    0
-                } else {
-                    dots[here - line - 4]
-                };
-                dots[here].wrapping_sub(foretold(kind, left, up, corner))
-            }));
-            told
-        });
-        let weight = |told: &Vec<u8>| -> u32 {
-            let far = |b: &u8| (*b as i8).unsigned_abs() as u32;
-            told[1..].iter().map(far).sum()
+    // With the colours of the sheet, if it has them.
+    fn png(&self, wide: usize, mut dots: Vec<u8>) -> Vec<u8> {
+        let each = self.each;
+        // The colour of a dot nobody sees only takes room.
+        if each == 4 {
+            for dot in dots.chunks_exact_mut(4).filter(|dot| dot[3] == 0) {
+                dot.fill(0);
+            }
+        }
+        let line = wide * each;
+        let high = dots.len() / line;
+        let mut raw = Vec::with_capacity(dots.len() + high);
+        for y in 0..high {
+            // Of all ways to tell a line the one with the smallest numbers is packed best. The
+            // numbers of colours are not near each other, they are told as they are.
+            let told = (0..if each == 4 { 5u8 } else { 1 }).map(|kind| {
+                let mut told = vec![kind];
+                told.extend((0..line).map(|x| {
+                    let here = y * line + x;
+                    let left = if x < each { 0 } else { dots[here - each] };
+                    let up = if y == 0 { 0 } else { dots[here - line] };
+                    let corner = if x < each || y == 0 {
+                        0
+                    } else {
+                        dots[here - line - each]
+                    };
+                    dots[here].wrapping_sub(foretold(kind, left, up, corner))
+                }));
+                told
+            });
+            let weight = |told: &Vec<u8>| -> u32 {
+                let far = |b: &u8| (*b as i8).unsigned_abs() as u32;
+                told[1..].iter().map(far).sum()
+            };
+            raw.extend(told.min_by_key(weight).unwrap_or_default());
+        }
+        let mut out = HEAD.to_vec();
+        let mut part = |tag: &[u8; 4], body: &[u8]| {
+            out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+            let from = out.len();
+            out.extend_from_slice(tag);
+            out.extend_from_slice(body);
+            let sum = crc(&out[from..]);
+            out.extend_from_slice(&sum.to_be_bytes());
         };
-        raw.extend(told.min_by_key(weight).unwrap_or_default());
+        let mut size = vec![];
+        size.extend_from_slice(&(wide as u32).to_be_bytes());
+        size.extend_from_slice(&(high as u32).to_be_bytes());
+        size.extend_from_slice(&[8, if each == 4 { 6 } else { 3 }, 0, 0, 0]);
+        part(b"IHDR", &size);
+        if each == 1 {
+            part(b"PLTE", &self.colours);
+            part(b"tRNS", &self.clear);
+        }
+        part(
+            b"IDAT",
+            &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 9),
+        );
+        part(b"IEND", &[]);
+        out
     }
-    let mut out = HEAD.to_vec();
-    let mut part = |tag: &[u8; 4], body: &[u8]| {
-        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-        let from = out.len();
-        out.extend_from_slice(tag);
-        out.extend_from_slice(body);
-        let sum = crc(&out[from..]);
-        out.extend_from_slice(&sum.to_be_bytes());
-    };
-    let mut size = vec![];
-    size.extend_from_slice(&(wide as u32).to_be_bytes());
-    size.extend_from_slice(&(high as u32).to_be_bytes());
-    size.extend_from_slice(&[8, 6, 0, 0, 0]);
-    part(b"IHDR", &size);
-    part(
-        b"IDAT",
-        &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 9),
-    );
-    part(b"IEND", &[]);
-    out
 }
 fn crc(of: &[u8]) -> u32 {
     !of.iter().fold(!0, |sum, byte| {
@@ -469,7 +588,13 @@ mod tests {
             let (x, y) = (i % wide, i / wide);
             dot.copy_from_slice(&[(x / STEP) as u8, (y / STEP) as u8, (x + y) as u8, 255]);
         }
-        let sheet = Sheet { wide, dots };
+        let sheet = Sheet {
+            wide,
+            each: 4,
+            dots,
+            colours: vec![],
+            clear: vec![],
+        };
         let new = dress(FONT, &map, &sheet).unwrap();
         for tag in [b"cmap", b"GSUB", b"glyf", b"hmtx", b"post"] {
             assert!(table(&new, tag) == table(FONT, tag));
@@ -488,10 +613,10 @@ mod tests {
             assert!(one.dots.chunks_exact(4).all(|d| d[..2] == colour));
         }
         // What is written is read back the same, whatever the lines were told by.
-        let mut dots: Vec<u8> = (0..40 * 30u32)
+        let dots: Vec<u8> = (0..40 * 30u32)
             .flat_map(|i| [i * i, i * 7, i / 40, i * 13 | 1].map(|n| n as u8))
             .collect();
-        let png = png(40, &mut dots);
+        let png = sheet.png(40, dots.clone());
         assert!(Sheet::open(&png).unwrap().dots == dots);
         assert!(Sheet::open(&png[..png.len() / 2]).is_none());
     }
@@ -500,7 +625,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _ = PLACE.set(dir.path().join("emoji"));
         let key = "/assets/emoji-DnmYV8DP.ttf";
-        assert!(read(key).is_none());
+        assert!(read(key, OWN).is_none());
         for other in [
             "/index.html",
             "/assets/emoji-a.js",
@@ -508,7 +633,7 @@ mod tests {
             "/assets/emoji-/../../a.ttf",
             "/assets/emoji-\\..\\a.ttf",
         ] {
-            assert!(kept(other).is_none(), "{other}");
+            assert!(kept(other, OWN).is_none(), "{other}");
         }
         std::fs::create_dir_all(PLACE.get().unwrap()).unwrap();
         let other = |name: &str| {
@@ -518,21 +643,52 @@ mod tests {
         };
         let old = [other("11111111-emoji-a.ttf"), other("half-abc")];
         let foreign = other("kept.txt");
-        keep(key, FONT).unwrap();
-        assert!(read(key).unwrap() == FONT && read(key).unwrap() == FONT);
+        keep(key, OWN, FONT).unwrap();
+        assert!(read(key, OWN).unwrap() == FONT && read(key, OWN).unwrap() == FONT);
         assert!(!old.iter().any(|f| f.exists()) && foreign.exists());
         // Cut short, empty, or of the right length with something else inside.
-        let whole = std::fs::read(kept(key).unwrap()).unwrap();
+        let whole = std::fs::read(kept(key, OWN).unwrap()).unwrap();
         let mut spoilt = whole.clone();
         spoilt[5_000_000] ^= 1;
         for wrong in [&whole[..whole.len() / 2], b"", &[0; 32], &spoilt] {
-            std::fs::write(kept(key).unwrap(), wrong).unwrap();
+            std::fs::write(kept(key, OWN).unwrap(), wrong).unwrap();
             *WHOLE.lock().unwrap() = None;
-            assert!(read(key).is_none());
+            assert!(read(key, OWN).is_none());
         }
         // The next download puts it right.
-        keep(key, FONT).unwrap();
-        assert!(read(key).unwrap() == FONT);
+        keep(key, OWN, FONT).unwrap();
+        assert!(read(key, OWN).unwrap() == FONT);
+    }
+    #[test]
+    fn a_picture_of_chosen_colours_is_read() {
+        // Three dots and two lines, the second is told by its neighbours.
+        let mut all = HEAD.to_vec();
+        let raw = [0, 0, 1, 2, 1, 2, 0, 255];
+        let size = [0, 0, 0, 3, 0, 0, 0, 2, 8, 3, 0, 0, 0];
+        let colours = [255, 0, 0, 0, 255, 0, 0, 0, 255];
+        let packed = miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6);
+        for (tag, body) in [
+            (b"IHDR", &size[..]),
+            (b"PLTE", &colours),
+            (b"tRNS", &[255, 128]),
+            (b"IDAT", &packed),
+            (b"IEND", &[]),
+        ] {
+            all.extend((body.len() as u32).to_be_bytes());
+            all.extend(tag);
+            all.extend(body);
+            all.extend([0; 4]);
+        }
+        let sheet = Sheet::open(&all).unwrap();
+        let again = Sheet::open(&sheet.png(3, sheet.dots.clone())).unwrap();
+        for sheet in [sheet, again] {
+            assert_eq!((sheet.wide, sheet.each), (3, 1));
+            assert_eq!(sheet.dots, [0, 1, 2, 2, 2, 1]);
+            assert_eq!(
+                (&sheet.colours[..], &sheet.clear[..]),
+                (&colours[..], &[255, 128][..])
+            );
+        }
     }
     // With the real sheet: SHEET=path FONT_OUT=path cargo test --release real_sheet -- --ignored
     #[test]

@@ -450,8 +450,10 @@ module.exports = {
     await q.waitFor({ state: "hidden" })
     const level = p.locator(".controls input[aria-label='Громкость']")
     await level.fill("0.4")
-    await level.press("ArrowRight")
     // The slider follows the sound, and the sound tells about itself a moment later.
+    await p.waitForFunction(() => document.querySelector(".stage video").volume === 0.4 && document.querySelector(".controls input[aria-label='Громкость']")?.value === "0.4")
+    await p.waitForTimeout(100)
+    await level.press("ArrowRight")
     await p.waitForFunction(
       () =>
         document.querySelector(".controls input[aria-label='Громкость']")

@@ -4,7 +4,7 @@
 
 ### Neu
 
-- Emojis in Nachrichten, Namen und in der Auswahl sehen jetzt aus wie in Telegram und auf dem iPhone. Das Programm lädt die Bilder einmal selbst herunter, 20 MB, und tauscht sie direkt auf dem Bildschirm aus.
+- Emojis sehen jetzt überall aus wie in Telegram und auf dem iPhone: in Nachrichten, Namen, in der Auswahl und im Menü neben der Uhr. Das Programm lädt die Bilder einmal selbst herunter, 25 MB.
 
 ### Behoben
 
