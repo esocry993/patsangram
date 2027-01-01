@@ -1,0 +1,1122 @@
+diff --git a/td/generate/scheme/td_api.tl b/td/generate/scheme/td_api.tl
+index ae29821..0a4c3db 100644
+--- a/td/generate/scheme/td_api.tl
++++ b/td/generate/scheme/td_api.tl
+@@ -659,7 +659,8 @@ video duration:int32 width:int32 height:int32 file_name:string mime_type:string
+ //@thumbnail Video thumbnail in JPEG format; as defined by the sender; may be null
+ //@speech_recognition_result Result of speech recognition in the video note; may be null
+ //@video File containing the video
+-videoNote duration:int32 waveform:bytes length:int32 minithumbnail:minithumbnail thumbnail:thumbnail speech_recognition_result:SpeechRecognitionResult video:file = VideoNote;
++//@display JSON-encoded list of changes of the shape and of the cameras of the video; empty if the video must be cropped to a circle
++videoNote duration:int32 waveform:bytes length:int32 minithumbnail:minithumbnail thumbnail:thumbnail speech_recognition_result:SpeechRecognitionResult video:file display:string = VideoNote;
+ 
+ //@description Describes a voice note
+ //@duration Duration of the voice note, in seconds; as defined by the sender
+@@ -7008,7 +7009,8 @@ inputVideo video:InputFile thumbnail:inputThumbnail cover:InputFile start_timest
+ //@thumbnail Video thumbnail; may be null if empty; pass null to skip thumbnail uploading
+ //@duration Duration of the video, in seconds; 0-60
+ //@length Video width and height; must be positive and not greater than 640
+-inputVideoNote video_note:InputFile thumbnail:inputThumbnail duration:int32 length:int32 = InputVideoNote;
++//@shape Shape of the video; one of "heart", "hexagon", "squircle", or empty for a circle; for Telegram Premium users only
++inputVideoNote video_note:InputFile thumbnail:inputThumbnail duration:int32 length:int32 shape:string = InputVideoNote;
+ 
+ //@description A voice note to be sent
+ //@voice_note Voice note file to be sent.
+diff --git a/td/generate/scheme/telegram_api.tl b/td/generate/scheme/telegram_api.tl
+index 0f6fb72..b572351 100644
+--- a/td/generate/scheme/telegram_api.tl
++++ b/td/generate/scheme/telegram_api.tl
+@@ -23,6 +23,37 @@ help.configSimple#5a592a6c date:int expires:int rules:vector<AccessPointRule> =
+ inputPeerPhotoFileLocationLegacy#27d69997 flags:# big:flags.0?true peer:InputPeer volume_id:long local_id:int = InputFileLocation;
+ inputStickerSetThumbLegacy#dbaeae9 stickerset:InputStickerSet volume_id:long local_id:int = InputFileLocation;
+ 
++updateDeleteMessagesUpTo#a1e909fc flags:# peer:Peer top_msg_id:flags.0?int max_id:int pts:int pts_count:int = Update;
++updateAgentSettings#ba97db77 settings:agent.Settings = Update;
++rect#2dc04837 x:int y:int w:int h:int = Rect;
++videoMessageMappedTrack#c5f46c2a rect:Rect = VideoMessageMappedTrack;
++videoMessageShapeCircle#eb155c78 = VideoMessageShape;
++videoMessageShapeHeart#db716a17 = VideoMessageShape;
++videoMessageShapeHexagon#3f7eac83 = VideoMessageShape;
++videoMessageShapeSquircle#e7d6141a = VideoMessageShape;
++videoMessageTrackEventDataTrackMap#eca706e7 flags:# primary:VideoMessageMappedTrack secondary:flags.0?VideoMessageMappedTrack = VideoMessageTrackEventData;
++videoMessageTrackEventDataLayout#5617ad8a flags:# swapped:flags.0?true pip:flags.1?true = VideoMessageTrackEventData;
++videoMessageTrackEventDataShape#1792bf72 shape:VideoMessageShape = VideoMessageTrackEventData;
++videoMessageTrackEventDataPipMove#d0f23e7c x:int y:int = VideoMessageTrackEventData;
++videoMessageTrackEventDataPipCorner#2423aeb9 flags:# left:flags.0?true bottom:flags.1?true = VideoMessageTrackEventData;
++videoMessageTrackEvent#bf7291fb flags:# instant:flags.0?true pts:long data:VideoMessageTrackEventData = VideoMessageTrackEvent;
++videoMessageDisplayMetadata#d42e08eb events:Vector<VideoMessageTrackEvent> = VideoMessageDisplayMetadata;
++transcriptionTimestamp#c1032f2 offset:int time_ms:int = TranscriptionTimestamp;
++simMatchStatusMatched#52a9fe38 = SimMatchStatus;
++simMatchStatusNoNumberOnSim#2f20488 = SimMatchStatus;
++simMatchStatusNoPermission#bdca781 = SimMatchStatus;
++simMatchStatusNumberMismatch#6441a024 = SimMatchStatus;
++simMatchStatusSimMissing#82b28db6 = SimMatchStatus;
++simMatchStatusUnsupported#371baa0c = SimMatchStatus;
++inputSimSlot#7af0f2ff flags:# embedded:flags.1?true number_readable:flags.4?true number_matches:flags.5?true data_default:flags.6?true slot_index:int sim_state:flags.7?int subscription_id:flags.0?int home_mcc_mnc:flags.2?string carrier:flags.3?string = InputSimSlot;
++inputSimEnvironment#6b3c7f34 flags:# wifi:flags.0?true cellular:flags.1?true vpn:flags.2?true roaming:flags.3?true airplane:flags.4?true network_mcc_mnc:flags.5?string = InputSimEnvironment;
++inputSimStatus#becc02d8 flags:# fresh:flags.0?true ambiguous:flags.2?true permission_prompted:flags.8?true status:SimMatchStatus trigger:string seq:long check_date:int matched_subscription_id:flags.1?int slots:flags.3?Vector<InputSimSlot> active_subscription_count:flags.4?int env:flags.5?InputSimEnvironment ios_auth_status:flags.6?string ios_hint:flags.7?string = InputSimStatus;
++simBindPromptPermission#22e0aff0 = SimBindPrompt;
++simBindPromptWarning#dd3bb089 = SimBindPrompt;
++simBindPromptBind#6c329f87 = SimBindPrompt;
++agent.providerKey#784d7e10 provider:string key_last4:string date_connected:int = agent.ProviderKey;
++agent.settings#41ff3dd7 flags:# effort_supported:flags.4?true keys:Vector<agent.ProviderKey> active_provider:flags.0?string model:flags.1?string model_name:flags.2?string effort:flags.3?string = agent.Settings;
++
+ ---functions---
+ 
+ test.useConfigSimple = help.ConfigSimple;
+@@ -149,7 +180,7 @@ chatPhotoEmpty#37c1011c = ChatPhoto;
+ chatPhoto#1c6e1c11 flags:# has_video:flags.0?true photo_id:long stripped_thumb:flags.1?bytes dc_id:int = ChatPhoto;
+ 
+ messageEmpty#90a6ca84 flags:# id:int peer_id:flags.0?Peer = Message;
+-message#7600b9d3 flags:# out:flags.1?true mentioned:flags.4?true media_unread:flags.5?true silent:flags.13?true post:flags.14?true from_scheduled:flags.18?true legacy:flags.19?true edit_hide:flags.21?true pinned:flags.24?true noforwards:flags.26?true invert_media:flags.27?true flags2:# offline:flags2.1?true video_processing_pending:flags2.4?true paid_suggested_post_stars:flags2.8?true paid_suggested_post_ton:flags2.9?true id:int from_id:flags.8?Peer from_boosts_applied:flags.29?int from_rank:flags2.12?string peer_id:Peer saved_peer_id:flags.28?Peer fwd_from:flags.2?MessageFwdHeader via_bot_id:flags.11?long via_business_bot_id:flags2.0?long guestchat_via_from:flags2.19?Peer reply_to:flags.3?MessageReplyHeader date:int message:string media:flags.9?MessageMedia reply_markup:flags.6?ReplyMarkup entities:flags.7?Vector<MessageEntity> views:flags.10?int forwards:flags.10?int replies:flags.23?MessageReplies edit_date:flags.15?int post_author:flags.16?string grouped_id:flags.17?long reactions:flags.20?MessageReactions restriction_reason:flags.22?Vector<RestrictionReason> ttl_period:flags.25?int quick_reply_shortcut_id:flags.30?int effect:flags2.2?long factcheck:flags2.3?FactCheck report_delivery_until_date:flags2.5?int paid_message_stars:flags2.6?long suggested_post:flags2.7?SuggestedPost schedule_repeat_period:flags2.10?int summary_from_language:flags2.11?string rich_message:flags2.13?RichMessage = Message;
++message#f901a47e flags:# out:flags.1?true mentioned:flags.4?true media_unread:flags.5?true silent:flags.13?true post:flags.14?true from_scheduled:flags.18?true legacy:flags.19?true edit_hide:flags.21?true pinned:flags.24?true noforwards:flags.26?true invert_media:flags.27?true flags2:# offline:flags2.1?true video_processing_pending:flags2.4?true paid_suggested_post_stars:flags2.8?true paid_suggested_post_ton:flags2.9?true transcribed:flags2.14?true id:int from_id:flags.8?Peer from_boosts_applied:flags.29?int from_rank:flags2.12?string peer_id:Peer saved_peer_id:flags.28?Peer fwd_from:flags.2?MessageFwdHeader via_bot_id:flags.11?long via_business_bot_id:flags2.0?long guestchat_via_from:flags2.19?Peer reply_to:flags.3?MessageReplyHeader date:int message:string transcription_timestamps:flags2.15?Vector<TranscriptionTimestamp> media:flags.9?MessageMedia reply_markup:flags.6?ReplyMarkup entities:flags.7?Vector<MessageEntity> views:flags.10?int forwards:flags.10?int replies:flags.23?MessageReplies edit_date:flags.15?int post_author:flags.16?string grouped_id:flags.17?long reactions:flags.20?MessageReactions restriction_reason:flags.22?Vector<RestrictionReason> ttl_period:flags.25?int quick_reply_shortcut_id:flags.30?int effect:flags2.2?long factcheck:flags2.3?FactCheck report_delivery_until_date:flags2.5?int paid_message_stars:flags2.6?long suggested_post:flags2.7?SuggestedPost schedule_repeat_period:flags2.10?int summary_from_language:flags2.11?string rich_message:flags2.13?RichMessage = Message;
+ messageService#7a800e0a flags:# out:flags.1?true mentioned:flags.4?true media_unread:flags.5?true reactions_are_possible:flags.9?true silent:flags.13?true post:flags.14?true legacy:flags.19?true id:int from_id:flags.8?Peer peer_id:Peer saved_peer_id:flags.28?Peer reply_to:flags.3?MessageReplyHeader date:int action:MessageAction reactions:flags.20?MessageReactions ttl_period:flags.25?int = Message;
+ 
+ messageMediaEmpty#3ded6320 = MessageMedia;
+@@ -376,7 +407,7 @@ updateReadHistoryInbox#9e84bc99 flags:# folder_id:flags.0?int peer:Peer top_msg_
+ updateReadHistoryOutbox#2f2f21bf peer:Peer max_id:int pts:int pts_count:int = Update;
+ updateWebPage#7f891213 webpage:WebPage pts:int pts_count:int = Update;
+ updateReadMessagesContents#f8227181 flags:# messages:Vector<int> pts:int pts_count:int date:flags.0?int = Update;
+-updateChannelTooLong#97926e24 flags:# channel_id:long pts:flags.0?int last_msg_id:flags.1?int last_msg_date:flags.1?int last_message:flags.2?Message = Update;
++updateChannelTooLong#54dec275 flags:# channel_id:long pts:flags.0?int last_msg_id:flags.1?int last_msg_date:flags.1?int last_message:flags.2?Message read_inbox_max_id:flags.3?int read_outbox_max_id:flags.3?int = Update;
+ updateChannel#635b4c09 channel_id:long = Update;
+ updateNewChannelMessage#62ba04d9 message:Message pts:int pts_count:int = Update;
+ updateReadChannelInbox#922e6e10 flags:# folder_id:flags.0?int channel_id:long max_id:int still_unread_count:int pts:int = Update;
+@@ -452,7 +483,7 @@ updateAttachMenuBots#17b7a20b = Update;
+ updateWebViewResultSent#1592b79d query_id:long = Update;
+ updateBotMenuButton#14b85813 bot_id:long button:BotMenuButton = Update;
+ updateSavedRingtones#74d8be99 = Update;
+-updateTranscribedAudio#84cd5a flags:# pending:flags.0?true peer:Peer msg_id:int transcription_id:long text:string = Update;
++updateTranscribedAudio#efbae50e flags:# pending:flags.0?true peer:Peer msg_id:int transcription_id:long text:string timestamps:flags.1?Vector<TranscriptionTimestamp> = Update;
+ updateReadFeaturedEmojiStickers#fb4c496c = Update;
+ updateUserEmojiStatus#28373599 user_id:long emoji_status:EmojiStatus = Update;
+ updateRecentEmojiStatuses#30f443db = Update;
+@@ -527,7 +558,7 @@ updateBotWidgetQuery#b373fe68 flags:# query_id:long query_type:WidgetQueryType u
+ updateInlineBotWidgetQuery#a5f07e08 flags:# query_id:long query_type:WidgetQueryType user_id:long inline_message_id:InputBotInlineMessageID chat_instance:long chat_type:string data:bytes widget_id:flags.0?long wallet_card:flags.1?wallet.Card = Update;
+ updateBotWidgetCopyQuery#fa89bef7 flags:# query_id:long query_type:WidgetQueryType user_id:long data:bytes widget_id:long wallet_card:flags.1?wallet.Card = Update;
+ updateMessageWidgetData#bbb078dd flags:# peer:Peer msg_id:int public_data:flags.0?string public_data_hash:flags.0?long chat_data:flags.1?string pts:int pts_count:int = Update;
+-updateTranscribedAudioFile#734c2e7b flags:# pending:flags.0?true transcription_id:long text:string = Update;
++updateTranscribedAudioFile#c989bb31 flags:# pending:flags.0?true transcription_id:long text:string timestamps:flags.1?Vector<TranscriptionTimestamp> = Update;
+ updateBotProfileWidgetQuery#a9e0f526 flags:# query_id:long query_type:WidgetQueryType user_id:long data:bytes wallet_card:flags.0?wallet.Card = Update;
+ updateBotProfileWidgetData#e8c61aa8 bot_id:long chat_data:string = Update;
+ updateBotProfileWidget#8ecbfbed flags:# bot_id:long widget:flags.0?BotProfileWidget = Update;
+@@ -697,7 +728,7 @@ accountDaysTTL#b8d0afdf days:int = AccountDaysTTL;
+ documentAttributeImageSize#6c37c15c w:int h:int = DocumentAttribute;
+ documentAttributeAnimated#11b58939 = DocumentAttribute;
+ documentAttributeSticker#6319d612 flags:# mask:flags.1?true alt:string stickerset:InputStickerSet mask_coords:flags.0?MaskCoords = DocumentAttribute;
+-documentAttributeVideo#43c57c48 flags:# round_message:flags.0?true supports_streaming:flags.1?true nosound:flags.3?true duration:double w:int h:int preload_prefix_size:flags.2?int video_start_ts:flags.4?double video_codec:flags.5?string = DocumentAttribute;
++documentAttributeVideo#34b22519 flags:# round_message:flags.0?true supports_streaming:flags.1?true nosound:flags.3?true duration:double w:int h:int preload_prefix_size:flags.2?int video_start_ts:flags.4?double video_codec:flags.5?string display_metadata:flags.6?VideoMessageDisplayMetadata = DocumentAttribute;
+ documentAttributeAudio#9852f9c6 flags:# voice:flags.10?true duration:int title:flags.0?string performer:flags.1?string waveform:flags.2?bytes = DocumentAttribute;
+ documentAttributeFilename#15590068 file_name:string = DocumentAttribute;
+ documentAttributeHasStickers#9801d2f7 = DocumentAttribute;
+@@ -852,7 +883,7 @@ inputBotInlineMessageWidgetId#fe8b792b flags:# invert_media:flags.3?true widget_
+ 
+ inputBotInlineResult#88bf9319 flags:# id:string type:string title:flags.1?string description:flags.2?string url:flags.3?string thumb:flags.4?InputWebDocument content:flags.5?InputWebDocument send_message:InputBotInlineMessage = InputBotInlineResult;
+ inputBotInlineResultPhoto#a8d864a7 id:string type:string photo:InputPhoto send_message:InputBotInlineMessage = InputBotInlineResult;
+-inputBotInlineResultDocument#fff8fdc4 flags:# id:string type:string title:flags.1?string description:flags.2?string document:InputDocument send_message:InputBotInlineMessage = InputBotInlineResult;
++inputBotInlineResultDocument#61fe255a flags:# transcribed:flags.3?true id:string type:string title:flags.1?string description:flags.2?string transcription_timestamps:flags.4?Vector<TranscriptionTimestamp> document:InputDocument send_message:InputBotInlineMessage = InputBotInlineResult;
+ inputBotInlineResultGame#4fa417f2 id:string short_name:string send_message:InputBotInlineMessage = InputBotInlineResult;
+ 
+ botInlineMessageMediaAuto#764cf810 flags:# invert_media:flags.3?true message:string entities:flags.1?Vector<MessageEntity> reply_markup:flags.2?ReplyMarkup = BotInlineMessage;
+@@ -866,7 +897,7 @@ botInlineMessageRichMessage#a617e7b flags:# reply_markup:flags.2?ReplyMarkup ric
+ botInlineMessageWidget#baa17834 flags:# invert_media:flags.5?true width:int height:int payload:bytes public_data:flags.0?string public_data_hash:flags.0?long chat_data:flags.1?string reply_markup:flags.2?ReplyMarkup widget_id:flags.3?long message:string entities:flags.4?Vector<MessageEntity> = BotInlineMessage;
+ 
+ botInlineResult#11965f3a flags:# id:string type:string title:flags.1?string description:flags.2?string url:flags.3?string thumb:flags.4?WebDocument content:flags.5?WebDocument send_message:BotInlineMessage = BotInlineResult;
+-botInlineMediaResult#17db940b flags:# id:string type:string photo:flags.0?Photo document:flags.1?Document title:flags.2?string description:flags.3?string send_message:BotInlineMessage = BotInlineResult;
++botInlineMediaResult#92c86cf3 flags:# transcribed:flags.4?true id:string type:string photo:flags.0?Photo document:flags.1?Document title:flags.2?string description:flags.3?string transcription_timestamps:flags.5?Vector<TranscriptionTimestamp> send_message:BotInlineMessage = BotInlineResult;
+ 
+ messages.botResults#e021f2f6 flags:# gallery:flags.0?true query_id:long next_offset:flags.1?string switch_pm:flags.2?InlineBotSwitchPM switch_webview:flags.3?InlineBotWebView results:Vector<BotInlineResult> cache_time:int users:Vector<User> = messages.BotResults;
+ 
+@@ -1346,7 +1377,7 @@ inputWallPaperNoFile#967a462e id:long = InputWallPaper;
+ account.wallPapersNotModified#1c199183 = account.WallPapers;
+ account.wallPapers#cdc3858c hash:long wallpapers:Vector<WallPaper> = account.WallPapers;
+ 
+-codeSettings#ad253d78 flags:# allow_flashcall:flags.0?true current_number:flags.1?true allow_app_hash:flags.4?true allow_missed_call:flags.5?true allow_firebase:flags.7?true unknown_number:flags.9?true logout_tokens:flags.6?Vector<bytes> token:flags.8?string app_sandbox:flags.8?Bool = CodeSettings;
++codeSettings#f1313709 flags:# allow_flashcall:flags.0?true current_number:flags.1?true allow_app_hash:flags.4?true allow_missed_call:flags.5?true allow_firebase:flags.7?true unknown_number:flags.9?true logout_tokens:flags.6?Vector<bytes> token:flags.8?string app_sandbox:flags.8?Bool sim_status:flags.10?InputSimStatus = CodeSettings;
+ 
+ wallPaperSettings#372efcd0 flags:# blur:flags.1?true motion:flags.2?true background_color:flags.0?int second_background_color:flags.4?int third_background_color:flags.5?int fourth_background_color:flags.6?int intensity:flags.3?int rotation:flags.4?int emoticon:flags.7?string = WallPaperSettings;
+ 
+@@ -1643,7 +1674,7 @@ inputInvoiceStarGiftAuctionBid#1ecafa10 flags:# hide_name:flags.0?true update_bi
+ 
+ payments.exportedInvoice#aed0cbd9 url:string = payments.ExportedInvoice;
+ 
+-messages.transcribedAudio#cfb9d957 flags:# pending:flags.0?true transcription_id:long text:string trial_remains_num:flags.1?int trial_remains_until_date:flags.1?int = messages.TranscribedAudio;
++messages.transcribedAudio#1f38da69 flags:# pending:flags.0?true transcription_id:long text:string trial_remains_num:flags.1?int trial_remains_until_date:flags.1?int timestamps:flags.2?Vector<TranscriptionTimestamp> = messages.TranscribedAudio;
+ 
+ help.premiumPromo#5334759c status_text:string status_entities:Vector<MessageEntity> video_sections:Vector<string> videos:Vector<Document> period_options:Vector<PremiumSubscriptionOption> users:Vector<User> = help.PremiumPromo;
+ 
+@@ -1938,7 +1969,7 @@ messages.myStickers#faff629d count:int sets:Vector<StickerSetCovered> = messages
+ inputCollectibleUsername#e39460a9 username:string = InputCollectible;
+ inputCollectiblePhone#a2e214a4 phone:string = InputCollectible;
+ 
+-fragment.collectibleInfo#6ebdff91 purchase_date:int currency:string amount:long crypto_currency:string crypto_amount:long url:string = fragment.CollectibleInfo;
++fragment.collectibleInfo#6269af9f flags:# bot_allowed:flags.0?true is_assigned_to_my_wallet:flags.4?true backdrop:flags.1?ShareThemeBackdropOption assigned_to:flags.2?Peer owner_address:flags.3?string purchase_date:int currency:string amount:long crypto_currency:string crypto_amount:long url:string chats:Vector<Chat> users:Vector<User> = fragment.CollectibleInfo;
+ 
+ inputBusinessBotRecipients#c4e5921e flags:# existing_chats:flags.0?true new_chats:flags.1?true contacts:flags.2?true non_contacts:flags.3?true exclude_selected:flags.5?true users:flags.4?Vector<InputUser> exclude_users:flags.6?Vector<InputUser> = InputBusinessBotRecipients;
+ 
+@@ -2032,7 +2063,7 @@ starsGiveawayOption#94ce852a flags:# extended:flags.0?true default:flags.1?true
+ starsGiveawayWinnersOption#54236209 flags:# default:flags.0?true users:int per_user_stars:long = StarsGiveawayWinnersOption;
+ 
+ starGift#313a9547 flags:# limited:flags.0?true sold_out:flags.1?true birthday:flags.2?true require_premium:flags.7?true limited_per_user:flags.8?true peer_color_available:flags.10?true auction:flags.11?true new:flags.14?true id:long sticker:Document stars:long availability_remains:flags.0?int availability_total:flags.0?int availability_resale:flags.4?long convert_stars:long first_sale_date:flags.1?int last_sale_date:flags.1?int upgrade_stars:flags.3?long resell_min_stars:flags.4?long title:flags.5?string released_by:flags.6?Peer per_user_total:flags.8?int per_user_remains:flags.8?int locked_until_date:flags.9?int auction_slug:flags.11?string gifts_per_round:flags.11?int auction_start_date:flags.11?int upgrade_variants:flags.12?int background:flags.13?StarGiftBackground = StarGift;
+-starGiftUnique#87214192 flags:# require_premium:flags.6?true resale_ton_only:flags.7?true theme_available:flags.9?true burned:flags.14?true crafted:flags.15?true onchain_sale:flags.17?true fixed_sale:flags.19?true my_sale:flags.21?true offer_min_amount:flags.18?long fee_bps:flags.20?int id:long gift_id:long title:string slug:string num:int owner_id:flags.0?Peer owner_name:flags.1?string owner_address:flags.2?string attributes:Vector<StarGiftAttribute> availability_issued:int availability_total:int gift_address:flags.3?string resell_amount:flags.4?Vector<StarsAmount> released_by:flags.5?Peer value_amount:flags.8?long value_currency:flags.8?string value_usd_amount:flags.8?long theme_peer:flags.10?Peer peer_color:flags.11?PeerColor host_id:flags.12?Peer offer_min_stars:flags.13?int craft_chance_permille:flags.16?int = StarGift;
++starGiftUnique#c6f3afb3 flags:# require_premium:flags.6?true resale_ton_only:flags.7?true theme_available:flags.9?true burned:flags.14?true crafted:flags.15?true onchain_sale:flags.17?true fixed_sale:flags.19?true my_sale:flags.21?true offer_min_amount:flags.18?long fee_bps:flags.20?int id:long gift_id:long title:string slug:string num:int owner_id:flags.0?Peer owner_name:flags.1?string owner_address:flags.2?string attributes:Vector<StarGiftAttribute> availability_issued:int availability_total:int gift_address:flags.3?string resell_amount:flags.4?Vector<StarsAmount> released_by:flags.5?Peer value_amount:flags.8?long value_currency:flags.8?string value_usd_amount:flags.8?long theme_peer:flags.10?Peer peer_color:flags.11?PeerColor host_id:flags.12?Peer offer_min_stars:flags.13?int craft_chance_permille:flags.16?int value_week_ago_usd_amount:flags.22?long = StarGift;
+ 
+ payments.starGiftsNotModified#a388a368 = payments.StarGifts;
+ payments.starGifts#2ed82995 hash:int gifts:Vector<StarGift> chats:Vector<Chat> users:Vector<User> = payments.StarGifts;
+@@ -2116,7 +2147,7 @@ starGiftAttributeIdBackdrop#1f01c757 backdrop_id:int = StarGiftAttributeId;
+ 
+ starGiftAttributeCounter#2eb1b658 attribute:StarGiftAttributeId count:int = StarGiftAttributeCounter;
+ 
+-payments.resaleStarGifts#947a12df flags:# count:int gifts:Vector<StarGift> next_offset:flags.0?string attributes:flags.1?Vector<StarGiftAttribute> attributes_hash:flags.1?long chats:Vector<Chat> counters:flags.2?Vector<StarGiftAttributeCounter> users:Vector<User> = payments.ResaleStarGifts;
++payments.resaleStarGifts#4f4956e5 flags:# count:int gifts:Vector<StarGift> next_offset:flags.0?string attributes:flags.1?Vector<StarGiftAttribute> attributes_hash:flags.1?long chats:Vector<Chat> counters:flags.2?Vector<StarGiftAttributeCounter> unlisted_count:flags.3?int users:Vector<User> = payments.ResaleStarGifts;
+ 
+ stories.canSendStoryCount#c387c04e count_remains:int = stories.CanSendStoryCount;
+ 
+@@ -2286,7 +2317,7 @@ communityPeerRequest#7beafa85 flags:# visible:flags.0?true peer:Peer requested_b
+ 
+ communities.peerLinkRequests#2244afad flags:# total_count:int requests:Vector<CommunityPeerRequest> next_offset:flags.0?string chats:Vector<Chat> users:Vector<User> = communities.PeerLinkRequests;
+ 
+-ephemeralMessage#dd27bee9 flags:# out:flags.0?true welcome_template:flags.5?true invert_media:flags.7?true noforwards:flags.12?true id:int from_id:Peer peer_id:flags.9?Peer receiver_id:long top_msg_id:flags.1?int date:int message:string entities:flags.2?Vector<MessageEntity> media:flags.3?MessageMedia reply_markup:flags.4?ReplyMarkup reply_to:flags.6?MessageReplyHeader rich_message:flags.8?RichMessage chat_instance:flags.10?long anchor_msg_id:flags.11?int = EphemeralMessage;
++ephemeralMessage#fb9b5858 flags:# out:flags.0?true welcome_template:flags.5?true invert_media:flags.7?true noforwards:flags.12?true transcribed:flags.13?true id:int from_id:Peer peer_id:flags.9?Peer receiver_id:long top_msg_id:flags.1?int date:int message:string transcription_timestamps:flags.14?Vector<TranscriptionTimestamp> entities:flags.2?Vector<MessageEntity> media:flags.3?MessageMedia reply_markup:flags.4?ReplyMarkup reply_to:flags.6?MessageReplyHeader rich_message:flags.8?RichMessage chat_instance:flags.10?long anchor_msg_id:flags.11?int = EphemeralMessage;
+ 
+ communities.participantJoinedChats#8d78512a creator_chat_ids:Vector<long> joined_chat_ids:Vector<long> chats:Vector<Chat> users:Vector<User> = communities.ParticipantJoinedChats;
+ 
+@@ -2421,7 +2452,7 @@ inputWalletCardSticker#57df45a7 coordinates:MediaAreaCoordinates nft_address:str
+ 
+ wallet.cardSticker#f3010cba coordinates:MediaAreaCoordinates nft:wallet.NftItem = wallet.CardSticker;
+ 
+-wallet.card#8ed043b1 flags:# stickers:flags.0?Vector<wallet.CardSticker> bg_nft_item:flags.1?wallet.NftItem address:string balance:long = wallet.Card;
++wallet.card#20876ce1 flags:# stickers:flags.0?Vector<wallet.CardSticker> bg_nft_item:flags.1?wallet.NftItem address:string balance:long staked_balance:flags.2?long monthly_profit:flags.3?long = wallet.Card;
+ 
+ payments.starGiftDepositPayload#725bb4eb nft_address:string payload:bytes amount:long = payments.StarGiftDepositPayload;
+ 
+@@ -2494,7 +2525,7 @@ inputSimBindDiagnosticSubscription#24ece61c flags:# subscription_id:int slot_ind
+ 
+ inputSimBindDiagnosticEvent#ca57b6f6 flags:# sim_present:flags.11?true sim_changed:flags.12?true event_id:string correlation_id:flags.14?string trigger:string network:string client_date:int subscriptions:flags.0?Vector<InputSimBindDiagnosticSubscription> active_subscription_count:flags.1?int background_seconds:flags.2?int check_duration_ms:flags.3?int reason:flags.4?string ui_event:flags.5?string local_bound_subscription_id:flags.6?int code_entry:flags.7?string retriever_result:flags.8?string retriever_error:flags.15?string cached_state_age_seconds:flags.9?int last_server_outcome:flags.10?string sim:flags.13?InputSimInfo = InputSimBindDiagnosticEvent;
+ 
+-account.simBindState#ea80490 flags:# bound:flags.0?true primary:flags.1?true weak:flags.2?true required:flags.4?true restricted:flags.5?true until_date:flags.3?int = account.SimBindState;
++account.simBindState#61636c5 flags:# bound:flags.0?true primary:flags.1?true weak:flags.2?true required:flags.4?true restricted:flags.5?true limited:flags.6?true until_date:flags.3?int prompt:flags.7?SimBindPrompt next_check:flags.8?int last_seq:flags.9?long = account.SimBindState;
+ 
+ feedSourcesSettings#13e71cbc flags:# exclude_archive:flags.0?true filter_ids:flags.1?Vector<int> = FeedSourcesSettings;
+ 
+@@ -2696,7 +2727,7 @@ contacts.getContacts#5dd69e12 hash:long = contacts.Contacts;
+ contacts.importContacts#2c800be5 contacts:Vector<InputContact> = contacts.ImportedContacts;
+ contacts.deleteContacts#96a0e00 id:Vector<InputUser> = Updates;
+ contacts.deleteByPhones#1013fd9e phones:Vector<string> = Bool;
+-contacts.block#2e2e8734 flags:# my_stories_from:flags.0?true id:InputPeer = Bool;
++contacts.block#74cf44fe flags:# my_stories_from:flags.0?true until_date:flags.1?int id:InputPeer = Bool;
+ contacts.unblock#b550d328 flags:# my_stories_from:flags.0?true id:InputPeer = Bool;
+ contacts.getBlocked#9a868f80 flags:# my_stories_from:flags.0?true offset:int limit:int = contacts.Blocked;
+ contacts.search#5f58d0f flags:# broadcasts:flags.0?true bots:flags.1?true q:string limit:int = contacts.Found;
+@@ -2731,7 +2762,7 @@ messages.deleteMessages#e58e95d2 flags:# revoke:flags.0?true id:Vector<int> = me
+ messages.receivedMessages#5a954c0 max_id:int = Vector<ReceivedNotifyMessage>;
+ messages.setTyping#58943ee2 flags:# peer:InputPeer top_msg_id:flags.0?int action:SendMessageAction = Bool;
+ messages.sendMessage#fef48f62 flags:# no_webpage:flags.1?true silent:flags.5?true background:flags.6?true clear_draft:flags.7?true noforwards:flags.14?true update_stickersets_order:flags.15?true invert_media:flags.16?true allow_paid_floodskip:flags.19?true peer:InputPeer reply_to:flags.0?InputReplyTo message:string random_id:long reply_markup:flags.2?ReplyMarkup entities:flags.3?Vector<MessageEntity> schedule_date:flags.10?int schedule_repeat_period:flags.24?int send_as:flags.13?InputPeer quick_reply_shortcut:flags.17?InputQuickReplyShortcut effect:flags.18?long allow_paid_stars:flags.21?long suggested_post:flags.22?SuggestedPost rich_message:flags.23?InputRichMessage = Updates;
+-messages.sendMedia#330e77f flags:# silent:flags.5?true background:flags.6?true clear_draft:flags.7?true noforwards:flags.14?true update_stickersets_order:flags.15?true invert_media:flags.16?true allow_paid_floodskip:flags.19?true peer:InputPeer reply_to:flags.0?InputReplyTo media:InputMedia message:string random_id:long reply_markup:flags.2?ReplyMarkup entities:flags.3?Vector<MessageEntity> schedule_date:flags.10?int schedule_repeat_period:flags.24?int send_as:flags.13?InputPeer quick_reply_shortcut:flags.17?InputQuickReplyShortcut effect:flags.18?long allow_paid_stars:flags.21?long suggested_post:flags.22?SuggestedPost = Updates;
++messages.sendMedia#57af76ca flags:# silent:flags.5?true background:flags.6?true clear_draft:flags.7?true noforwards:flags.14?true update_stickersets_order:flags.15?true invert_media:flags.16?true allow_paid_floodskip:flags.19?true transcribed:flags.25?true peer:InputPeer reply_to:flags.0?InputReplyTo media:InputMedia message:string transcription_timestamps:flags.26?Vector<TranscriptionTimestamp> random_id:long reply_markup:flags.2?ReplyMarkup entities:flags.3?Vector<MessageEntity> schedule_date:flags.10?int schedule_repeat_period:flags.24?int send_as:flags.13?InputPeer quick_reply_shortcut:flags.17?InputQuickReplyShortcut effect:flags.18?long allow_paid_stars:flags.21?long suggested_post:flags.22?SuggestedPost = Updates;
+ messages.forwardMessages#13704a7c flags:# silent:flags.5?true background:flags.6?true with_my_score:flags.8?true drop_author:flags.11?true drop_media_captions:flags.12?true noforwards:flags.14?true allow_paid_floodskip:flags.19?true from_ephemeral:flags.25?true from_peer:InputPeer id:Vector<int> random_id:Vector<long> to_peer:InputPeer top_msg_id:flags.9?int reply_to:flags.22?InputReplyTo schedule_date:flags.10?int schedule_repeat_period:flags.24?int send_as:flags.13?InputPeer quick_reply_shortcut:flags.17?InputQuickReplyShortcut effect:flags.18?long video_timestamp:flags.20?int allow_paid_stars:flags.21?long suggested_post:flags.23?SuggestedPost = Updates;
+ messages.reportSpam#cf1592db peer:InputPeer = Bool;
+ messages.getPeerSettings#efd9a6a2 peer:InputPeer = messages.PeerSettings;
+@@ -2777,8 +2808,8 @@ messages.getInlineBotResults#514e999d flags:# bot:InputUser peer:InputPeer geo_p
+ messages.setInlineBotResults#bb12a419 flags:# gallery:flags.0?true private:flags.1?true query_id:long results:Vector<InputBotInlineResult> cache_time:int next_offset:flags.2?string switch_pm:flags.3?InlineBotSwitchPM switch_webview:flags.4?InlineBotWebView = Bool;
+ messages.sendInlineBotResult#c0cf7646 flags:# silent:flags.5?true background:flags.6?true clear_draft:flags.7?true hide_via:flags.11?true peer:InputPeer reply_to:flags.0?InputReplyTo random_id:long query_id:long id:string schedule_date:flags.10?int send_as:flags.13?InputPeer quick_reply_shortcut:flags.17?InputQuickReplyShortcut allow_paid_stars:flags.21?long = Updates;
+ messages.getMessageEditData#fda68d36 peer:InputPeer id:int = messages.MessageEditData;
+-messages.editMessage#b106e66c flags:# no_webpage:flags.1?true invert_media:flags.16?true peer:InputPeer id:int message:flags.11?string media:flags.14?InputMedia reply_markup:flags.2?ReplyMarkup entities:flags.3?Vector<MessageEntity> schedule_date:flags.15?int schedule_repeat_period:flags.18?int quick_reply_shortcut_id:flags.17?int rich_message:flags.23?InputRichMessage = Updates;
+-messages.editInlineBotMessage#a423bb51 flags:# no_webpage:flags.1?true invert_media:flags.16?true id:InputBotInlineMessageID message:flags.11?string media:flags.14?InputMedia reply_markup:flags.2?ReplyMarkup entities:flags.3?Vector<MessageEntity> rich_message:flags.23?InputRichMessage = Bool;
++messages.editMessage#56a3cbbd flags:# no_webpage:flags.1?true invert_media:flags.16?true transcribed:flags.24?true peer:InputPeer id:int message:flags.11?string transcription_timestamps:flags.25?Vector<TranscriptionTimestamp> media:flags.14?InputMedia reply_markup:flags.2?ReplyMarkup entities:flags.3?Vector<MessageEntity> schedule_date:flags.15?int schedule_repeat_period:flags.18?int quick_reply_shortcut_id:flags.17?int rich_message:flags.23?InputRichMessage = Updates;
++messages.editInlineBotMessage#33908b3e flags:# no_webpage:flags.1?true invert_media:flags.16?true transcribed:flags.24?true id:InputBotInlineMessageID message:flags.11?string transcription_timestamps:flags.25?Vector<TranscriptionTimestamp> media:flags.14?InputMedia reply_markup:flags.2?ReplyMarkup entities:flags.3?Vector<MessageEntity> rich_message:flags.23?InputRichMessage = Bool;
+ messages.getBotCallbackAnswer#9342ca07 flags:# game:flags.1?true peer:InputPeer msg_id:int data:flags.0?bytes password:flags.2?InputCheckPasswordSRP = messages.BotCallbackAnswer;
+ messages.setBotCallbackAnswer#d58f130a flags:# alert:flags.1?true query_id:long message:flags.0?string url:flags.2?string cache_time:int = Bool;
+ messages.getPeerDialogs#e470bcfd peers:Vector<InputDialogPeer> = messages.PeerDialogs;
+@@ -2875,7 +2906,7 @@ messages.getMessageReactionsList#461b3f48 flags:# peer:InputPeer id:int reaction
+ messages.setChatAvailableReactions#864b2581 flags:# peer:InputPeer available_reactions:ChatReactions reactions_limit:flags.0?int paid_enabled:flags.1?Bool = Updates;
+ messages.getAvailableReactions#18dea0ac hash:int = messages.AvailableReactions;
+ messages.setDefaultReaction#4f47a016 reaction:Reaction = Bool;
+-messages.translateText#a5eec345 flags:# peer:flags.0?InputPeer id:flags.0?Vector<int> text:flags.1?Vector<TextWithEntities> to_lang:string tone:flags.2?string = messages.TranslatedText;
++messages.translateText#f635d2ef flags:# peer:flags.0?InputPeer id:flags.0?Vector<int> text:flags.1?Vector<TextWithEntities> to_lang:string tone:flags.2?string ref:flags.3?string = messages.TranslatedText;
+ messages.getUnreadReactions#bd7f90ac flags:# peer:InputPeer top_msg_id:flags.0?int saved_peer_id:flags.1?InputPeer offset_id:int add_offset:int limit:int max_id:int min_id:int = messages.Messages;
+ messages.readReactions#9ec44f93 flags:# peer:InputPeer top_msg_id:flags.0?int saved_peer_id:flags.1?InputPeer = messages.AffectedHistory;
+ messages.searchSentMedia#107e31a0 q:string filter:MessagesFilter limit:int = messages.Messages;
+@@ -2977,7 +3008,7 @@ messages.deleteParticipantReactions#a0b80cf8 peer:InputPeer participant:InputPee
+ messages.deleteParticipantReaction#e3b7f82c peer:InputPeer msg_id:int participant:InputPeer = Updates;
+ messages.getPersonalChannelHistory#55fb0996 user_id:InputUser limit:int max_id:int min_id:int hash:long = messages.Messages;
+ messages.getRichMessage#501569cf peer:InputPeer id:int = messages.Messages;
+-messages.translateRichMessage#1a542004 flags:# peer:flags.0?InputPeer id:flags.0?Vector<int> text:flags.1?Vector<InputRichMessage> to_lang:string tone:flags.2?string = messages.TranslatedRichMessage;
++messages.translateRichMessage#fa72139 flags:# peer:flags.0?InputPeer id:flags.0?Vector<int> text:flags.1?Vector<InputRichMessage> to_lang:string tone:flags.2?string ref:flags.3?string = messages.TranslatedRichMessage;
+ messages.composeRichMessageWithAI#8d7ae6af flags:# proofread:flags.0?true emojify:flags.3?true text:flags.4?InputRichMessage translate_to_lang:flags.1?string tone:flags.2?InputAiComposeTone = messages.ComposedRichMessageWithAI;
+ messages.requestChatJoinWebView#ba9ee679 flags:# query_id:long theme_params:flags.0?DataJSON platform:string = WebViewResult;
+ messages.setShareTheme#698a9b1a peer:InputPeer theme:ShareTheme = Bool;
+@@ -3110,7 +3141,7 @@ bots.setBotMenuButton#4504d54f user_id:InputUser button:BotMenuButton = Bool;
+ bots.getBotMenuButton#9c60eb28 user_id:InputUser = BotMenuButton;
+ bots.setBotBroadcastDefaultAdminRights#788464e1 admin_rights:ChatAdminRights = Bool;
+ bots.setBotGroupDefaultAdminRights#925ec9ea admin_rights:ChatAdminRights = Bool;
+-bots.setBotInfo#10cf3123 flags:# bot:flags.2?InputUser lang_code:string name:flags.3?string about:flags.0?string description:flags.1?string = Bool;
++bots.setBotInfo#b8dc973e flags:# bot:flags.2?InputUser lang_code:string name:flags.3?string about:flags.0?string description:flags.1?string description_photo:flags.4?InputPhoto description_document:flags.5?InputDocument = Bool;
+ bots.getBotInfo#dcd914fd flags:# bot:flags.0?InputUser lang_code:string = bots.BotInfo;
+ bots.reorderUsernames#9709b1c2 bot:InputUser order:Vector<string> = Bool;
+ bots.toggleUsername#53ca973 bot:InputUser username:string active:Bool = Bool;
+@@ -3387,11 +3418,11 @@ communities.toggleAllPeerLinkRequestApproval#bfe3dd3d flags:# reject:flags.0?tru
+ communities.toggleParticipantBanned#9967ad0f flags:# unban:flags.0?true community:InputChannel participant:InputPeer = Bool;
+ communities.getParticipantJoinedChats#f87eabab community:InputChannel participant:InputPeer = communities.ParticipantJoinedChats;
+ 
+-ephemeral.sendMessage#ba8d5f35 flags:# invert_media:flags.6?true welcome:flags.7?true anchor:flags.9?true noforwards:flags.10?true peer:flags.8?InputPeer receiver_id:InputUser query_id:flags.0?long message:string entities:flags.1?Vector<MessageEntity> media:flags.2?InputMedia reply_markup:flags.3?ReplyMarkup rich_message:flags.4?InputRichMessage random_id:long reply_to:flags.5?InputReplyTo = Updates;
++ephemeral.sendMessage#f3d2c453 flags:# invert_media:flags.6?true welcome:flags.7?true anchor:flags.9?true noforwards:flags.10?true transcribed:flags.11?true peer:flags.8?InputPeer receiver_id:InputUser query_id:flags.0?long message:string transcription_timestamps:flags.12?Vector<TranscriptionTimestamp> entities:flags.1?Vector<MessageEntity> media:flags.2?InputMedia reply_markup:flags.3?ReplyMarkup rich_message:flags.4?InputRichMessage random_id:long reply_to:flags.5?InputReplyTo = Updates;
+ ephemeral.deleteMessage#92f6e797 flags:# peer:flags.0?InputPeer receiver_id:InputUser id:int = Bool;
+ ephemeral.reportMessage#8704f2bf peer:InputPeer id:int option:bytes message:string = ReportResult;
+ ephemeral.getCallbackAnswer#3fa464c8 flags:# peer:InputPeer id:int data:flags.1?bytes = messages.BotCallbackAnswer;
+-ephemeral.editMessage#cf9c725b flags:# invert_media:flags.5?true welcome:flags.6?true peer:flags.7?InputPeer receiver_id:InputUser id:int message:flags.0?string media:flags.3?InputMedia entities:flags.1?Vector<MessageEntity> reply_markup:flags.2?ReplyMarkup rich_message:flags.4?InputRichMessage = Updates;
++ephemeral.editMessage#22bae135 flags:# invert_media:flags.5?true welcome:flags.6?true transcribed:flags.8?true peer:flags.7?InputPeer receiver_id:InputUser id:int message:flags.0?string transcription_timestamps:flags.9?Vector<TranscriptionTimestamp> media:flags.3?InputMedia entities:flags.1?Vector<MessageEntity> reply_markup:flags.2?ReplyMarkup rich_message:flags.4?InputRichMessage = Updates;
+ ephemeral.deleteWelcomeMessage#e882a9e1 peer:InputPeer id:int = Bool;
+ ephemeral.deleteAllWelcomeMessages#734f9721 peer:InputPeer = Bool;
+ ephemeral.getWelcomeMessages#db9ac18d peer:InputPeer hash:long = ephemeral.WelcomeMessages;
+diff --git a/td/telegram/AnimationsManager.cpp b/td/telegram/AnimationsManager.cpp
+index bfc44fc..69b745e 100644
+--- a/td/telegram/AnimationsManager.cpp
++++ b/td/telegram/AnimationsManager.cpp
+@@ -312,7 +312,7 @@ tl_object_ptr<telegram_api::InputMedia> AnimationsManager::get_input_media(
+     if (mime_type == "video/mp4") {
+       attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeVideo>(
+           0, false, false, false, animation->duration, animation->dimensions.width, animation->dimensions.height, 0,
+-          0.0, string()));
++          0.0, string(), nullptr));
+     } else if (animation->dimensions.width != 0 && animation->dimensions.height != 0) {
+       if (!begins_with(mime_type, "image/")) {
+         mime_type = "image/gif";
+diff --git a/td/telegram/BotInfoManager.cpp b/td/telegram/BotInfoManager.cpp
+index bf09b96..615d9c8 100644
+--- a/td/telegram/BotInfoManager.cpp
++++ b/td/telegram/BotInfoManager.cpp
+@@ -681,7 +681,8 @@ class SetBotInfoQuery final : public Td::ResultHandler {
+     set_info_ = set_about || set_description;
+     invalidate_bot_info();
+     send_query(G()->net_query_creator().create(
+-        telegram_api::bots_setBotInfo(flags, r_input_user.move_as_ok(), language_code, name, about, description),
++        telegram_api::bots_setBotInfo(flags, r_input_user.move_as_ok(), language_code, name, about, description,
++                                      nullptr, nullptr),
+         {{bot_user_id}}));
+   }
+ 
+diff --git a/td/telegram/BusinessConnectionManager.cpp b/td/telegram/BusinessConnectionManager.cpp
+index e68804d..219ce8d 100644
+--- a/td/telegram/BusinessConnectionManager.cpp
++++ b/td/telegram/BusinessConnectionManager.cpp
+@@ -239,9 +239,9 @@ class BusinessConnectionManager::SendBusinessMediaQuery final : public Td::Resul
+     send_query(G()->net_query_creator().create_with_prefix(
+         message_->business_connection_id_.get_invoke_prefix(),
+         telegram_api::messages_sendMedia(flags, message_->disable_notification_, false, false, message_->noforwards_,
+-                                         false, message_->invert_media_, false, std::move(input_peer),
++                                         false, message_->invert_media_, false, false, std::move(input_peer),
+                                          std::move(reply_to), std::move(input_media),
+-                                         message_text == nullptr ? string() : message_text->text, message_->random_id_,
++                                         message_text == nullptr ? string() : message_text->text, Auto(), message_->random_id_,
+                                          get_input_reply_markup(td_, message_->reply_markup_), std::move(entities), 0,
+                                          0, nullptr, nullptr, message_->effect_id_.get(), 0, nullptr),
+         td_->business_connection_manager_->get_business_connection_dc_id(message_->business_connection_id_),
+@@ -413,8 +413,8 @@ class BusinessConnectionManager::EditBusinessMessageQuery final : public Td::Res
+     int32 server_message_id = message_id.get_server_message_id().get();
+     send_query(G()->net_query_creator().create_with_prefix(
+         business_connection_id_.get_invoke_prefix(),
+-        telegram_api::messages_editMessage(flags, disable_web_page_preview, invert_media, std::move(input_peer),
+-                                           server_message_id, text == nullptr ? string() : text->text,
++        telegram_api::messages_editMessage(flags, disable_web_page_preview, invert_media, false, std::move(input_peer),
++                                           server_message_id, text == nullptr ? string() : text->text, Auto(),
+                                            std::move(input_media.media_), std::move(input_reply_markup),
+                                            std::move(entities), 0, 0, 0, std::move(input_media.rich_message_)),
+         td_->business_connection_manager_->get_business_connection_dc_id(business_connection_id_), {{dialog_id}}));
+@@ -465,8 +465,8 @@ class BusinessConnectionManager::StopBusinessPollQuery final : public Td::Result
+     int32 server_message_id = message_id.get_server_message_id().get();
+     send_query(G()->net_query_creator().create_with_prefix(
+         business_connection_id.get_invoke_prefix(),
+-        telegram_api::messages_editMessage(0, false, false, std::move(input_peer), server_message_id, string(),
+-                                           std::move(input_media), std::move(input_reply_markup),
++        telegram_api::messages_editMessage(0, false, false, false, std::move(input_peer), server_message_id, string(),
++                                           Auto(), std::move(input_media), std::move(input_reply_markup),
+                                            vector<telegram_api::object_ptr<telegram_api::MessageEntity>>(), 0, 0, 0,
+                                            nullptr),
+         td_->business_connection_manager_->get_business_connection_dc_id(business_connection_id), {{dialog_id}}));
+diff --git a/td/telegram/DialogManager.cpp b/td/telegram/DialogManager.cpp
+index ab54166..b91dbce 100644
+--- a/td/telegram/DialogManager.cpp
++++ b/td/telegram/DialogManager.cpp
+@@ -1116,7 +1116,7 @@ class ToggleDialogIsBlockedQuery final : public Td::ResultHandler {
+     auto query =
+         is_blocked || is_blocked_for_stories
+             ? G()->net_query_creator().create(
+-                  telegram_api::contacts_block(0, is_blocked_for_stories, std::move(input_peer)), std::move(chain_ids))
++                  telegram_api::contacts_block(0, is_blocked_for_stories, 0, std::move(input_peer)), std::move(chain_ids))
+             : G()->net_query_creator().create(
+                   telegram_api::contacts_unblock(0, is_blocked_for_stories, std::move(input_peer)),
+                   std::move(chain_ids));
+diff --git a/td/telegram/DocumentsManager.cpp b/td/telegram/DocumentsManager.cpp
+index 50f3136..d544523 100644
+--- a/td/telegram/DocumentsManager.cpp
++++ b/td/telegram/DocumentsManager.cpp
+@@ -166,7 +166,9 @@ Document DocumentsManager::on_get_document(RemoteDocument remote_document, Dialo
+   int32 video_preload_prefix_size = 0;
+   double video_start_ts = 0.0;
+   string video_waveform;
++  string video_display;
+   if (video != nullptr) {
++    video_display = get_video_note_display(video->display_metadata_);
+     video_precise_duration = video->duration_;
+     video_duration = static_cast<int32>(std::ceil(video->duration_));
+     if (document_subtype == Subtype::Story) {
+@@ -606,7 +608,8 @@ Document DocumentsManager::on_get_document(RemoteDocument remote_document, Dialo
+       break;
+     case Document::Type::VideoNote:
+       td_->video_notes_manager_->create_video_note(file_id, std::move(minithumbnail), std::move(thumbnail),
+-                                                   video_duration, dimensions, std::move(video_waveform), !is_web);
++                                                   video_duration, dimensions, std::move(video_waveform),
++                                                   std::move(video_display), !is_web);
+       break;
+     case Document::Type::VoiceNote: {
+       int32 duration = 0;
+diff --git a/td/telegram/InlineMessageManager.cpp b/td/telegram/InlineMessageManager.cpp
+index e9261b7..9b0ab14 100644
+--- a/td/telegram/InlineMessageManager.cpp
++++ b/td/telegram/InlineMessageManager.cpp
+@@ -105,8 +105,8 @@ class EditInlineMessageQuery final : public Td::ResultHandler {
+     auto dc_id = DcId::internal(get_inline_message_dc_id(input_bot_inline_message_id));
+     send_query(G()->net_query_creator().create(
+         telegram_api::messages_editInlineBotMessage(
+-            flags, disable_web_page_preview, invert_media, std::move(input_bot_inline_message_id),
+-            text == nullptr ? string() : text->text, std::move(input_media.media_), std::move(input_reply_markup),
++            flags, disable_web_page_preview, invert_media, false, std::move(input_bot_inline_message_id),
++            text == nullptr ? string() : text->text, Auto(), std::move(input_media.media_), std::move(input_reply_markup),
+             std::move(entities), std::move(input_media.rich_message_)),
+         {}, dc_id));
+   }
+diff --git a/td/telegram/InlineQueriesManager.cpp b/td/telegram/InlineQueriesManager.cpp
+index e9efc8c..fd71adc 100644
+--- a/td/telegram/InlineQueriesManager.cpp
++++ b/td/telegram/InlineQueriesManager.cpp
+@@ -1205,7 +1205,8 @@ Result<tl_object_ptr<telegram_api::InputBotInlineResult>> InlineQueriesManager::
+     }
+ 
+     return make_tl_object<telegram_api::inputBotInlineResultDocument>(
+-        0, id, type, title, description, main_remote_location->as_input_document(), std::move(inline_message));
++        0, false, id, type, title, description, Auto(), main_remote_location->as_input_document(),
++        std::move(inline_message));
+   }
+ 
+   if (!clean_input_string(url)) {
+@@ -1236,7 +1237,7 @@ Result<tl_object_ptr<telegram_api::InputBotInlineResult>> InlineQueriesManager::
+     if (width > 0 && height > 0) {
+       if ((duration > 0 || type == "video" || content_type == "video/mp4") && !begins_with(content_type, "image/")) {
+         attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeVideo>(
+-            0, false, false, false, duration, width, height, 0, 0.0, string()));
++            0, false, false, false, duration, width, height, 0, 0.0, string(), nullptr));
+       } else {
+         attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeImageSize>(width, height));
+       }
+diff --git a/td/telegram/MessageContent.cpp b/td/telegram/MessageContent.cpp
+index c5b5288..cf39c12 100644
+--- a/td/telegram/MessageContent.cpp
++++ b/td/telegram/MessageContent.cpp
+@@ -554,7 +554,7 @@ class MessageChatSetTtl final : public MessageContent {
+ 
+ class MessageUnsupported final : public MessageContent {
+  public:
+-  static constexpr int32 CURRENT_VERSION = 67;
++  static constexpr int32 CURRENT_VERSION = 68;
+   int32 version = CURRENT_VERSION;
+ 
+   MessageUnsupported() = default;
+@@ -5477,7 +5477,9 @@ static Result<InputMessageContent> create_input_message_content(
+ 
+       td->video_notes_manager_->create_video_note(file_id, string(), std::move(thumbnail),
+                                                   input_video_note->video_note_->duration_,
+-                                                  get_dimensions(length, length, nullptr), string(), false);
++                                                  get_dimensions(length, length, nullptr), string(),
++                                                  get_video_note_shape_display(input_video_note->video_note_->shape_),
++                                                  false);
+ 
+       content = make_unique<MessageVideoNote>(file_id, false);
+       break;
+@@ -10120,7 +10122,7 @@ static auto secret_to_telegram(secret_api::documentAttributeSticker &sticker) {
+ // documentAttributeVideo23 duration:int w:int h:int = DocumentAttribute;
+ static auto secret_to_telegram(secret_api::documentAttributeVideo23 &video) {
+   return telegram_api::make_object<telegram_api::documentAttributeVideo>(0, false, false, false, video.duration_,
+-                                                                         video.w_, video.h_, 0, 0.0, string());
++                                                                         video.w_, video.h_, 0, 0.0, string(), nullptr);
+ }
+ 
+ // documentAttributeFilename file_name:string = DocumentAttribute;
+@@ -10134,7 +10136,7 @@ static auto secret_to_telegram(secret_api::documentAttributeFilename &filename)
+ // documentAttributeVideo flags:# round_message:flags.0?true duration:int w:int h:int = DocumentAttribute;
+ static auto secret_to_telegram(secret_api::documentAttributeVideo &video) {
+   return telegram_api::make_object<telegram_api::documentAttributeVideo>(
+-      0, video.round_message_, false, false, video.duration_, video.w_, video.h_, 0, 0.0, string());
++      0, video.round_message_, false, false, video.duration_, video.w_, video.h_, 0, 0.0, string(), nullptr);
+ }
+ 
+ static auto telegram_documentAttributeAudio(bool is_voice_note, int duration, string title, string performer,
+diff --git a/td/telegram/MessageQueryManager.cpp b/td/telegram/MessageQueryManager.cpp
+index 8198232..11dfc72 100644
+--- a/td/telegram/MessageQueryManager.cpp
++++ b/td/telegram/MessageQueryManager.cpp
+@@ -1607,8 +1607,8 @@ class EditEphemeralMessageQuery final : public Td::ResultHandler {
+       entities = get_input_message_entities(td_->user_manager_.get(), text, "EditEphemeralMessageQuery");
+     }
+     send_query(G()->net_query_creator().create(telegram_api::ephemeral_editMessage(
+-        flags, invert_media, false, std::move(input_peer), r_input_user.move_as_ok(), ephemeral_message_id.get(),
+-        text == nullptr ? string() : text->text, std::move(input_media.media_), std::move(entities),
++        flags, invert_media, false, false, std::move(input_peer), r_input_user.move_as_ok(), ephemeral_message_id.get(),
++        text == nullptr ? string() : text->text, Auto(), std::move(input_media.media_), std::move(entities),
+         std::move(input_reply_markup), std::move(input_media.rich_message_))));
+   }
+ 
+@@ -1652,9 +1652,9 @@ class EditCallbackQueryMessageQuery final : public Td::ResultHandler {
+     auto input_reply_markup = get_input_reply_markup(td_, reply_markup);
+     td_->message_query_manager_->on_start_sending_message_content(upload_id_, input_media);
+     send_query(G()->net_query_creator().create(telegram_api::ephemeral_sendMessage(
+-        flags, invert_media, false, anchor, noforwards, nullptr,
++        flags, invert_media, false, anchor, noforwards, false, nullptr,
+         telegram_api::make_object<telegram_api::inputUserEmpty>(), callback_query_id,
+-        text == nullptr ? string() : text->text, std::move(entities), std::move(input_media.media_),
++        text == nullptr ? string() : text->text, Auto(), std::move(entities), std::move(input_media.media_),
+         std::move(input_reply_markup), std::move(input_media.rich_message_), Random::secure_int64(), nullptr)));
+   }
+ 
+diff --git a/td/telegram/MessagesManager.cpp b/td/telegram/MessagesManager.cpp
+index c11f337..b7c98c7 100644
+--- a/td/telegram/MessagesManager.cpp
++++ b/td/telegram/MessagesManager.cpp
+@@ -1449,9 +1449,9 @@ class SendMediaQuery final : public Td::ResultHandler {
+       }
+ 
+       auto query = G()->net_query_creator().create(
+-          telegram_api::ephemeral_sendMessage(flags, invert_media, false, send_anchor, noforwards,
++          telegram_api::ephemeral_sendMessage(flags, invert_media, false, send_anchor, noforwards, false,
+                                               std::move(input_peer), r_input_user.move_as_ok(), send_callback_query_id,
+-                                              text == nullptr ? string() : text->text, std::move(entities),
++                                              text == nullptr ? string() : text->text, Auto(), std::move(entities),
+                                               std::move(input_media.media_), std::move(input_reply_markup),
+                                               std::move(input_media.rich_message_), random_id, std::move(reply_to)),
+           {{dialog_id, MessageContentType::Text},
+@@ -1488,8 +1488,8 @@ class SendMediaQuery final : public Td::ResultHandler {
+ 
+     auto query = G()->net_query_creator().create(
+         telegram_api::messages_sendMedia(
+-            flags, false, false, false, false, false, false, false, std::move(input_peer), std::move(reply_to),
+-            std::move(input_media.media_), text == nullptr ? string() : text->text, random_id,
++            flags, false, false, false, false, false, false, false, false, std::move(input_peer), std::move(reply_to),
++            std::move(input_media.media_), text == nullptr ? string() : text->text, Auto(), random_id,
+             get_input_reply_markup(td_, reply_markup), std::move(entities), schedule_date, schedule_repeat_period,
+             std::move(as_input_peer), nullptr, effect_id.get(), paid_message_star_count, std::move(post)),
+         {{dialog_id, content_type}, {dialog_id, is_copy ? MessageContentType::Text : content_type}});
+@@ -1747,8 +1747,8 @@ class EditMessageQuery final : public Td::ResultHandler {
+                                                  : message_id.get_server_message_id().get();
+     send_query(G()->net_query_creator().create(
+         telegram_api::messages_editMessage(
+-            flags, disable_web_page_preview, invert_media, std::move(input_peer), server_message_id,
+-            text == nullptr ? string() : text->text, std::move(input_media.media_), std::move(input_reply_markup),
++            flags, disable_web_page_preview, invert_media, false, std::move(input_peer), server_message_id,
++            text == nullptr ? string() : text->text, Auto(), std::move(input_media.media_), std::move(input_reply_markup),
+             std::move(entities), schedule_date, schedule_repeat_period, 0, std::move(input_media.rich_message_)),
+         {{dialog_id}}));
+   }
+@@ -5684,6 +5684,13 @@ void MessagesManager::process_pts_update(tl_object_ptr<telegram_api::Update> &&u
+       delete_messages_from_updates(message_ids, true);
+       break;
+     }
++    case telegram_api::updateDeleteMessagesUpTo::ID: {
++      auto update = move_tl_object_as<telegram_api::updateDeleteMessagesUpTo>(update_ptr);
++      LOG(INFO) << "Process updateDeleteMessagesUpTo";
++      delete_messages_up_to_from_updates(DialogId(update->peer_), ForumTopicId(update->top_msg_id_),
++                                         MessageId(ServerMessageId(update->max_id_)));
++      break;
++    }
+     case telegram_api::updateReadHistoryInbox::ID: {
+       auto update = move_tl_object_as<telegram_api::updateReadHistoryInbox>(update_ptr);
+       LOG(INFO) << "Process updateReadHistoryInbox";
+@@ -7918,6 +7925,57 @@ void MessagesManager::delete_messages_from_updates(const vector<MessageId> &mess
+   }
+ }
+ 
++// The part of the chat up to the message is deleted at once. All known messages are named to the
++// application, including those that are only in the database, as if they were deleted one by one.
++void MessagesManager::delete_messages_up_to_from_updates(DialogId dialog_id, ForumTopicId forum_topic_id,
++                                                         MessageId max_message_id) {
++  if (!dialog_id.is_valid() || !max_message_id.is_valid()) {
++    LOG(ERROR) << "Receive deletion up to " << max_message_id << " in " << dialog_id;
++    return;
++  }
++  Dialog *d = get_dialog_force(dialog_id, "delete_messages_up_to_from_updates");
++  if (d == nullptr) {
++    LOG(INFO) << "Ignore deletion up to " << max_message_id << " in unknown " << dialog_id;
++    return;
++  }
++  if (G()->use_message_database()) {
++    auto from_message_id = max_message_id.get_next_server_message_id();
++    for (int32 i = 0; i < 1000; i++) {
++      MessageDbMessagesQuery query;
++      query.dialog_id = dialog_id;
++      query.from_message_id = from_message_id;
++      query.limit = 100;
++      auto messages = G()->td_db()->get_message_db_sync()->get_messages(std::move(query));
++      auto old_from_message_id = from_message_id;
++      for (auto &message : messages) {
++        on_get_message_from_database(d, message, false, "delete_messages_up_to_from_updates");
++        if (message.message_id < from_message_id) {
++          from_message_id = message.message_id;
++        }
++      }
++      if (messages.empty() || from_message_id == old_from_message_id) {
++        break;
++      }
++    }
++  }
++  vector<MessageId> message_ids;
++  for (auto message_id : d->ordered_messages.find_older_messages(max_message_id)) {
++    if (!message_id.is_server()) {
++      continue;
++    }
++    if (forum_topic_id.is_valid()) {
++      const Message *m = get_message(d, message_id);
++      if (m == nullptr || get_message_forum_topic_id(dialog_id, m) != forum_topic_id) {
++        continue;
++      }
++    }
++    message_ids.push_back(message_id);
++  }
++  if (!message_ids.empty()) {
++    delete_dialog_messages(dialog_id, message_ids, false, "delete_messages_up_to_from_updates");
++  }
++}
++
+ void MessagesManager::delete_dialog_messages(DialogId dialog_id, const vector<MessageId> &message_ids,
+                                              bool force_update_for_not_found_messages, const char *source) {
+   Dialog *d = get_dialog_force(dialog_id, "delete_dialog_messages");
+diff --git a/td/telegram/MessagesManager.h b/td/telegram/MessagesManager.h
+index 56f6d26..cac266a 100644
+--- a/td/telegram/MessagesManager.h
++++ b/td/telegram/MessagesManager.h
+@@ -1865,6 +1865,8 @@ class MessagesManager final : public Actor {
+ 
+   void delete_messages_from_updates(const vector<MessageId> &message_ids, bool is_permanent);
+ 
++  void delete_messages_up_to_from_updates(DialogId dialog_id, ForumTopicId forum_topic_id, MessageId max_message_id);
++
+   void do_delete_dialog_messages(Dialog *d, const vector<MessageId> &message_ids,
+                                  bool force_update_for_not_found_messages, const char *source);
+ 
+diff --git a/td/telegram/PollManager.cpp b/td/telegram/PollManager.cpp
+index cf53e84..7a29557 100644
+--- a/td/telegram/PollManager.cpp
++++ b/td/telegram/PollManager.cpp
+@@ -297,7 +297,7 @@ class StopPollQuery final : public Td::ResultHandler {
+     auto input_media = telegram_api::make_object<telegram_api::inputMediaPoll>(0, std::move(poll), vector<int32>(),
+                                                                                nullptr, string(), Auto(), nullptr);
+     send_query(G()->net_query_creator().create(
+-        telegram_api::messages_editMessage(0, false, false, std::move(input_peer), message_id, string(),
++        telegram_api::messages_editMessage(0, false, false, false, std::move(input_peer), message_id, string(), Auto(),
+                                            std::move(input_media), std::move(input_reply_markup),
+                                            vector<tl_object_ptr<telegram_api::MessageEntity>>(), 0, 0, 0, nullptr),
+         {{poll_id}, {dialog_id_}}));
+diff --git a/td/telegram/QuickReplyManager.cpp b/td/telegram/QuickReplyManager.cpp
+index d3ee0d2..0223618 100644
+--- a/td/telegram/QuickReplyManager.cpp
++++ b/td/telegram/QuickReplyManager.cpp
+@@ -356,9 +356,9 @@ class QuickReplyManager::SendQuickReplyMediaQuery final : public Td::ResultHandl
+     }
+     send_query(G()->net_query_creator().create(
+         telegram_api::messages_sendMedia(
+-            0, false, false, false, false, false, m->invert_media, false,
++            0, false, false, false, false, false, m->invert_media, false, false,
+             telegram_api::make_object<telegram_api::inputPeerSelf>(), std::move(reply_to),
+-            std::move(input_media.media_), message_text == nullptr ? string() : message_text->text, m->random_id,
++            std::move(input_media.media_), message_text == nullptr ? string() : message_text->text, Auto(), m->random_id,
+             nullptr, std::move(entities), 0, 0, nullptr,
+             td_->quick_reply_manager_->get_input_quick_reply_shortcut(m->shortcut_id), 0, 0, nullptr),
+         {{"me"}}));
+@@ -474,9 +474,9 @@ class QuickReplyManager::EditQuickReplyMessageQuery final : public Td::ResultHan
+     CHECK(m->shortcut_id.is_server());
+     send_query(G()->net_query_creator().create(
+         telegram_api::messages_editMessage(
+-            flags, m->edited_disable_web_page_preview, m->edited_invert_media,
++            flags, m->edited_disable_web_page_preview, m->edited_invert_media, false,
+             telegram_api::make_object<telegram_api::inputPeerSelf>(), m->message_id.get_server_message_id().get(),
+-            text != nullptr ? text->text : string(), std::move(input_media.media_), nullptr, std::move(entities), 0, 0,
++            text != nullptr ? text->text : string(), Auto(), std::move(input_media.media_), nullptr, std::move(entities), 0, 0,
+             m->shortcut_id.get(), std::move(input_media.rich_message_)),
+         {{"me"}}));
+   }
+diff --git a/td/telegram/SendCodeHelper.cpp b/td/telegram/SendCodeHelper.cpp
+index f8320b5..21ca606 100644
+--- a/td/telegram/SendCodeHelper.cpp
++++ b/td/telegram/SendCodeHelper.cpp
+@@ -103,7 +103,7 @@ telegram_api::object_ptr<telegram_api::codeSettings> SendCodeHelper::get_input_c
+   }
+   return telegram_api::make_object<telegram_api::codeSettings>(flags, allow_flashcall, current_number, allow_app_hash,
+                                                                allow_missed_call, allow_firebase, unknown_number,
+-                                                               std::move(logout_tokens), device_token, is_app_sandbox);
++                                                               std::move(logout_tokens), device_token, is_app_sandbox, nullptr);
+ }
+ 
+ telegram_api::auth_sendCode SendCodeHelper::send_code(string phone_number, const Settings &settings, int32 api_id,
+diff --git a/td/telegram/TranslationManager.cpp b/td/telegram/TranslationManager.cpp
+index 1596f4d..b090a79 100644
+--- a/td/telegram/TranslationManager.cpp
++++ b/td/telegram/TranslationManager.cpp
+@@ -51,13 +51,13 @@ class TranslateTextQuery final : public Td::ResultHandler {
+       CHECK(input_peer != nullptr);
+       auto message_ids = {message_full_id.get_message_id().get_server_message_id().get()};
+       send_query(G()->net_query_creator().create(telegram_api::messages_translateText(
+-          0, std::move(input_peer), std::move(message_ids), Auto(), to_language_code, tone)));
++          0, std::move(input_peer), std::move(message_ids), Auto(), to_language_code, tone, string())));
+     } else {
+       auto input_texts = transform(std::move(texts), [user_manager = td_->user_manager_.get()](FormattedText &&text) {
+         return get_input_text_with_entities(user_manager, std::move(text), "TranslateTextQuery");
+       });
+       send_query(G()->net_query_creator().create(telegram_api::messages_translateText(
+-          0, nullptr, vector<int32>{}, std::move(input_texts), to_language_code, tone)));
++          0, nullptr, vector<int32>{}, std::move(input_texts), to_language_code, tone, string())));
+     }
+   }
+ 
+@@ -140,7 +140,7 @@ class TranslateRichMessageQuery final : public Td::ResultHandler {
+       CHECK(input_peer != nullptr);
+       auto message_ids = {message_full_id.get_message_id().get_server_message_id().get()};
+       send_query(G()->net_query_creator().create(telegram_api::messages_translateRichMessage(
+-          0, std::move(input_peer), std::move(message_ids), Auto(), to_language_code, tone)));
++          0, std::move(input_peer), std::move(message_ids), Auto(), to_language_code, tone, string())));
+     } else {
+       auto input_rich_message = rich_message.get_input_rich_message(td_);
+       if (input_rich_message == nullptr) {
+@@ -158,7 +158,7 @@ class TranslateRichMessageQuery final : public Td::ResultHandler {
+       vector<telegram_api::object_ptr<telegram_api::InputRichMessage>> input_rich_messages;
+       input_rich_messages.push_back(std::move(input_rich_message));
+       send_query(G()->net_query_creator().create(telegram_api::messages_translateRichMessage(
+-          0, nullptr, vector<int32>{}, std::move(input_rich_messages), to_language_code_, tone_)));
++          0, nullptr, vector<int32>{}, std::move(input_rich_messages), to_language_code_, tone_, string())));
+     }
+   }
+ 
+diff --git a/td/telegram/UpdatesManager.cpp b/td/telegram/UpdatesManager.cpp
+index 185ccc7..cc1cc59 100644
+--- a/td/telegram/UpdatesManager.cpp
++++ b/td/telegram/UpdatesManager.cpp
+@@ -2673,7 +2673,7 @@ void UpdatesManager::on_pending_updates(vector<tl_object_ptr<telegram_api::Updat
+                   }
+                 }
+                 update = telegram_api::make_object<telegram_api::updateChannelTooLong>(
+-                    flags, channel_id.get(), pts, last_message_id, last_message_date, nullptr);
++                    flags, channel_id.get(), pts, last_message_id, last_message_date, nullptr, 0, 0);
+                 continue;
+               }
+             }
+@@ -3850,6 +3850,13 @@ void UpdatesManager::on_update(tl_object_ptr<telegram_api::updateDeleteMessages>
+   }
+ }
+ 
++void UpdatesManager::on_update(tl_object_ptr<telegram_api::updateDeleteMessagesUpTo> update, Promise<Unit> &&promise) {
++  int new_pts = update->pts_;
++  int pts_count = update->pts_count_;
++  add_pending_pts_update(std::move(update), new_pts, pts_count, Time::now(), std::move(promise),
++                         "updateDeleteMessagesUpTo");
++}
++
+ void UpdatesManager::on_update(tl_object_ptr<telegram_api::updateNewEphemeralMessage> update, Promise<Unit> &&promise) {
+   if (update->message_->welcome_template_) {
+     td_->welcome_message_manager_->on_new_welcome_message(std::move(update->message_));
+@@ -4276,6 +4283,10 @@ bool UpdatesManager::check_pts_update(const tl_object_ptr<telegram_api::Update>
+       auto update_new_message = static_cast<const telegram_api::updateNewMessage *>(update.get());
+       return check_pts_update_dialog_id(DialogId::get_message_dialog_id(update_new_message->message_));
+     }
++    case telegram_api::updateDeleteMessagesUpTo::ID: {
++      auto update_delete_messages = static_cast<const telegram_api::updateDeleteMessagesUpTo *>(update.get());
++      return check_pts_update_dialog_id(DialogId(update_delete_messages->peer_));
++    }
+     case telegram_api::updateReadHistoryInbox::ID: {
+       auto update_read_history_inbox = static_cast<const telegram_api::updateReadHistoryInbox *>(update.get());
+       return check_pts_update_dialog_id(DialogId(update_read_history_inbox->peer_));
+@@ -4307,6 +4318,7 @@ bool UpdatesManager::is_pts_update(const telegram_api::Update *update) {
+     case telegram_api::updateReadMessagesContents::ID:
+     case telegram_api::updateEditMessage::ID:
+     case telegram_api::updateDeleteMessages::ID:
++    case telegram_api::updateDeleteMessagesUpTo::ID:
+     case telegram_api::updateReadHistoryInbox::ID:
+     case telegram_api::updateReadHistoryOutbox::ID:
+     case telegram_api::updateWebPage::ID:
+@@ -4329,6 +4341,8 @@ int32 UpdatesManager::get_update_pts(const telegram_api::Update *update) {
+       return static_cast<const telegram_api::updateEditMessage *>(update)->pts_;
+     case telegram_api::updateDeleteMessages::ID:
+       return static_cast<const telegram_api::updateDeleteMessages *>(update)->pts_;
++    case telegram_api::updateDeleteMessagesUpTo::ID:
++      return static_cast<const telegram_api::updateDeleteMessagesUpTo *>(update)->pts_;
+     case telegram_api::updateReadHistoryInbox::ID:
+       return static_cast<const telegram_api::updateReadHistoryInbox *>(update)->pts_;
+     case telegram_api::updateReadHistoryOutbox::ID:
+@@ -5337,6 +5351,11 @@ void UpdatesManager::on_update(tl_object_ptr<telegram_api::updateSimBindState> u
+   promise.set_value(Unit());
+ }
+ 
++// the keys of AI providers are not shown
++void UpdatesManager::on_update(tl_object_ptr<telegram_api::updateAgentSettings> update, Promise<Unit> &&promise) {
++  promise.set_value(Unit());
++}
++
+ // unsupported updates
+ 
+ void UpdatesManager::on_update(tl_object_ptr<telegram_api::updateNewStoryReaction> update, Promise<Unit> &&promise) {
+diff --git a/td/telegram/UpdatesManager.h b/td/telegram/UpdatesManager.h
+index e5053de..913733a 100644
+--- a/td/telegram/UpdatesManager.h
++++ b/td/telegram/UpdatesManager.h
+@@ -528,6 +528,7 @@ class UpdatesManager final : public Actor {
+   void on_update(tl_object_ptr<telegram_api::updateEditMessage> update, Promise<Unit> &&promise);
+ 
+   void on_update(tl_object_ptr<telegram_api::updateDeleteMessages> update, Promise<Unit> &&promise);
++  void on_update(tl_object_ptr<telegram_api::updateDeleteMessagesUpTo> update, Promise<Unit> &&promise);
+ 
+   void on_update(tl_object_ptr<telegram_api::updateNewEphemeralMessage> update, Promise<Unit> &&promise);
+ 
+@@ -824,6 +825,8 @@ class UpdatesManager final : public Actor {
+ 
+   void on_update(tl_object_ptr<telegram_api::updateSimBindState> update, Promise<Unit> &&promise);
+ 
++  void on_update(tl_object_ptr<telegram_api::updateAgentSettings> update, Promise<Unit> &&promise);
++
+   // unsupported updates
+ 
+   void on_update(tl_object_ptr<telegram_api::updateNewStoryReaction> update, Promise<Unit> &&promise);
+diff --git a/td/telegram/Version.h b/td/telegram/Version.h
+index 5642fb8..66a0518 100644
+--- a/td/telegram/Version.h
++++ b/td/telegram/Version.h
+@@ -10,7 +10,7 @@
+ 
+ namespace td {
+ 
+-constexpr int32 MTPROTO_LAYER = 238;
++constexpr int32 MTPROTO_LAYER = 239;
+ 
+ enum class Version : int32 {
+   Initial,  // 0
+diff --git a/td/telegram/VideoNotesManager.cpp b/td/telegram/VideoNotesManager.cpp
+index 739d97f..ba1203a 100644
+--- a/td/telegram/VideoNotesManager.cpp
++++ b/td/telegram/VideoNotesManager.cpp
+@@ -14,9 +14,15 @@
+ #include "td/telegram/secret_api.h"
+ #include "td/telegram/Td.h"
+ #include "td/telegram/td_api.h"
++#include "td/telegram/TdDb.h"
+ #include "td/telegram/telegram_api.h"
+ #include "td/telegram/TranscriptionManager.h"
+ 
++#include "td/db/SqliteKeyValue.h"
++#include "td/db/SqliteKeyValueAsync.h"
++
++#include "td/actor/actor.h"
++
+ #include "td/utils/buffer.h"
+ #include "td/utils/logging.h"
+ #include "td/utils/misc.h"
+@@ -24,6 +30,133 @@
+ 
+ namespace td {
+ 
++static Slice get_video_note_shape_name(const telegram_api::VideoMessageShape *shape) {
++  switch (shape->get_id()) {
++    case telegram_api::videoMessageShapeHeart::ID:
++      return Slice("heart");
++    case telegram_api::videoMessageShapeHexagon::ID:
++      return Slice("hexagon");
++    case telegram_api::videoMessageShapeSquircle::ID:
++      return Slice("squircle");
++    default:
++      return Slice("circle");
++  }
++}
++
++static telegram_api::object_ptr<telegram_api::VideoMessageShape> get_video_message_shape(Slice shape) {
++  if (shape == "heart") {
++    return telegram_api::make_object<telegram_api::videoMessageShapeHeart>();
++  }
++  if (shape == "hexagon") {
++    return telegram_api::make_object<telegram_api::videoMessageShapeHexagon>();
++  }
++  if (shape == "squircle") {
++    return telegram_api::make_object<telegram_api::videoMessageShapeSquircle>();
++  }
++  return nullptr;
++}
++
++string get_video_note_shape_display(const string &shape) {
++  if (get_video_message_shape(shape) == nullptr) {
++    return string();
++  }
++  return PSTRING() << "[{\"p\":0,\"i\":true,\"s\":\"" << shape << "\"}]";
++}
++
++string get_video_note_display(const telegram_api::object_ptr<telegram_api::videoMessageDisplayMetadata> &metadata) {
++  if (metadata == nullptr) {
++    return string();
++  }
++  string result;
++  size_t count = 0;
++  for (const auto &event : metadata->events_) {
++    if (++count > 1024) {
++      break;
++    }
++    string data;
++    switch (event->data_->get_id()) {
++      case telegram_api::videoMessageTrackEventDataTrackMap::ID: {
++        auto *map = static_cast<const telegram_api::videoMessageTrackEventDataTrackMap *>(event->data_.get());
++        const auto &first = map->primary_->rect_;
++        data = PSTRING() << "\"m\":[" << first->x_ << ',' << first->y_ << ',' << first->w_ << ',' << first->h_;
++        if (map->secondary_ != nullptr) {
++          const auto &second = map->secondary_->rect_;
++          data += PSTRING() << ',' << second->x_ << ',' << second->y_ << ',' << second->w_ << ',' << second->h_;
++        }
++        data += ']';
++        break;
++      }
++      case telegram_api::videoMessageTrackEventDataLayout::ID: {
++        auto *layout = static_cast<const telegram_api::videoMessageTrackEventDataLayout *>(event->data_.get());
++        data = PSTRING() << "\"l\":[" << static_cast<int32>(layout->swapped_) << ',' << static_cast<int32>(layout->pip_)
++                         << ']';
++        break;
++      }
++      case telegram_api::videoMessageTrackEventDataShape::ID: {
++        auto *shape = static_cast<const telegram_api::videoMessageTrackEventDataShape *>(event->data_.get());
++        data = PSTRING() << "\"s\":\"" << get_video_note_shape_name(shape->shape_.get()) << '"';
++        break;
++      }
++      case telegram_api::videoMessageTrackEventDataPipMove::ID: {
++        auto *move = static_cast<const telegram_api::videoMessageTrackEventDataPipMove *>(event->data_.get());
++        data = PSTRING() << "\"v\":[" << move->x_ << ',' << move->y_ << ']';
++        break;
++      }
++      case telegram_api::videoMessageTrackEventDataPipCorner::ID: {
++        auto *corner = static_cast<const telegram_api::videoMessageTrackEventDataPipCorner *>(event->data_.get());
++        data = PSTRING() << "\"c\":[" << static_cast<int32>(corner->left_) << ',' << static_cast<int32>(corner->bottom_)
++                         << ']';
++        break;
++      }
++      default:
++        break;
++    }
++    if (data.empty()) {
++      continue;
++    }
++    result += result.empty() ? "[{" : ",{";
++    result += PSTRING() << "\"p\":" << event->pts_ << ',';
++    if (event->instant_) {
++      result += "\"i\":true,";
++    }
++    result += data;
++    result += '}';
++  }
++  if (!result.empty()) {
++    result += ']';
++  }
++  return result;
++}
++
++// The description is kept apart from the message, so that the format of messages in the database
++// is the same as in TDLib itself.
++string VideoNotesManager::get_display_database_key(FileId file_id) const {
++  auto file_view = td_->file_manager_->get_file_view(file_id);
++  const auto *main_remote_location = file_view.get_main_remote_location();
++  if (main_remote_location == nullptr || main_remote_location->is_web() || !main_remote_location->is_document()) {
++    return string();
++  }
++  return PSTRING() << "vnotedisplay" << main_remote_location->get_id();
++}
++
++void VideoNotesManager::save_display(FileId file_id, const string &display) const {
++  if (display.empty() || !G()->use_message_database()) {
++    return;
++  }
++  auto key = get_display_database_key(file_id);
++  if (!key.empty()) {
++    G()->td_db()->get_sqlite_pmc()->set(std::move(key), display, Auto());
++  }
++}
++
++string VideoNotesManager::load_display(FileId file_id) const {
++  if (!G()->use_message_database()) {
++    return string();
++  }
++  auto key = get_display_database_key(file_id);
++  return key.empty() ? string() : G()->td_db()->get_sqlite_sync_pmc()->get(key);
++}
++
+ VideoNotesManager::VideoNotesManager(Td *td, ActorShared<> parent) : td_(td), parent_(std::move(parent)) {
+ }
+ 
+@@ -63,7 +196,7 @@ tl_object_ptr<td_api::videoNote> VideoNotesManager::get_video_note_object(FileId
+       video_note->duration, video_note->waveform, video_note->dimensions.width,
+       get_minithumbnail_object(video_note->minithumbnail),
+       get_thumbnail_object(td_->file_manager_.get(), video_note->thumbnail, PhotoFormat::Jpeg),
+-      std::move(speech_recognition_result), td_->file_manager_->get_file_object(file_id));
++      std::move(speech_recognition_result), td_->file_manager_->get_file_object(file_id), video_note->display);
+ }
+ 
+ FileId VideoNotesManager::on_get_video_note(unique_ptr<VideoNote> new_video_note, bool replace) {
+@@ -77,13 +210,14 @@ FileId VideoNotesManager::on_get_video_note(unique_ptr<VideoNote> new_video_note
+     CHECK(v->file_id == new_video_note->file_id);
+     if (v->duration != new_video_note->duration || v->dimensions != new_video_note->dimensions ||
+         v->waveform != new_video_note->waveform || v->minithumbnail != new_video_note->minithumbnail ||
+-        v->thumbnail != new_video_note->thumbnail) {
++        v->thumbnail != new_video_note->thumbnail || v->display != new_video_note->display) {
+       LOG(DEBUG) << "Video note " << file_id << " info has changed";
+       v->duration = new_video_note->duration;
+       v->dimensions = new_video_note->dimensions;
+       v->waveform = std::move(new_video_note->waveform);
+       v->minithumbnail = std::move(new_video_note->minithumbnail);
+       v->thumbnail = std::move(new_video_note->thumbnail);
++      v->display = std::move(new_video_note->display);
+     }
+     if (TranscriptionInfo::update_from(v->transcription_info, std::move(new_video_note->transcription_info))) {
+       td_->transcription_manager_->on_transcription_completed(file_id);
+@@ -126,6 +260,7 @@ FileId VideoNotesManager::dup_video_note(FileId new_id, FileId old_id) {
+   new_video_note->waveform = old_video_note->waveform;
+   new_video_note->minithumbnail = old_video_note->minithumbnail;
+   new_video_note->thumbnail = old_video_note->thumbnail;
++  new_video_note->display = old_video_note->display;
+   new_video_note->transcription_info = TranscriptionInfo::copy_if_transcribed(old_video_note->transcription_info);
+   return new_id;
+ }
+@@ -146,7 +281,7 @@ void VideoNotesManager::merge_video_notes(FileId new_id, FileId old_id) {
+ }
+ 
+ void VideoNotesManager::create_video_note(FileId file_id, string minithumbnail, PhotoSize thumbnail, int32 duration,
+-                                          Dimensions dimensions, string waveform, bool replace) {
++                                          Dimensions dimensions, string waveform, string display, bool replace) {
+   auto v = make_unique<VideoNote>();
+   v->file_id = file_id;
+   v->duration = max(duration, 0);
+@@ -156,6 +291,8 @@ void VideoNotesManager::create_video_note(FileId file_id, string minithumbnail,
+     LOG(INFO) << "Receive wrong video note dimensions " << dimensions;
+   }
+   v->waveform = std::move(waveform);
++  save_display(file_id, display);
++  v->display = std::move(display);
+   if (!td_->auth_manager_->is_bot()) {
+     v->minithumbnail = std::move(minithumbnail);
+   }
+@@ -228,10 +365,24 @@ tl_object_ptr<telegram_api::InputMedia> VideoNotesManager::get_input_media(
+     vector<telegram_api::object_ptr<telegram_api::DocumentAttribute>> attributes;
+     auto suggested_video_note_length =
+         narrow_cast<int32>(td_->option_manager_->get_option_integer("suggested_video_note_length"));
++    telegram_api::object_ptr<telegram_api::videoMessageDisplayMetadata> display_metadata;
++    int32 attribute_flags = 0;
++    // only a shape chosen for the whole video can be sent
++    for (const char *name : {"heart", "hexagon", "squircle"}) {
++      if (!video_note->display.empty() && video_note->display == get_video_note_shape_display(name)) {
++        vector<telegram_api::object_ptr<telegram_api::videoMessageTrackEvent>> events;
++        events.push_back(telegram_api::make_object<telegram_api::videoMessageTrackEvent>(
++            telegram_api::videoMessageTrackEvent::INSTANT_MASK, true, 0,
++            telegram_api::make_object<telegram_api::videoMessageTrackEventDataShape>(get_video_message_shape(name))));
++        display_metadata = telegram_api::make_object<telegram_api::videoMessageDisplayMetadata>(std::move(events));
++        attribute_flags |= telegram_api::documentAttributeVideo::DISPLAY_METADATA_MASK;
++      }
++    }
+     attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeVideo>(
+-        0, true, false, false, video_note->duration,
++        attribute_flags, true, false, false, video_note->duration,
+         video_note->dimensions.width ? video_note->dimensions.width : suggested_video_note_length,
+-        video_note->dimensions.height ? video_note->dimensions.height : suggested_video_note_length, 0, 0.0, string()));
++        video_note->dimensions.height ? video_note->dimensions.height : suggested_video_note_length, 0, 0.0, string(),
++        std::move(display_metadata)));
+     int32 flags = 0;
+     if (ttl != 0) {
+       flags |= telegram_api::inputMediaUploadedDocument::TTL_SECONDS_MASK;
+diff --git a/td/telegram/VideoNotesManager.h b/td/telegram/VideoNotesManager.h
+index 9ee0df4..bcfb8b1 100644
+--- a/td/telegram/VideoNotesManager.h
++++ b/td/telegram/VideoNotesManager.h
+@@ -24,6 +24,11 @@ namespace td {
+ 
+ class Td;
+ 
++// Describes shapes and cameras of a video note as JSON
++string get_video_note_display(const telegram_api::object_ptr<telegram_api::videoMessageDisplayMetadata> &metadata);
++
++string get_video_note_shape_display(const string &shape);
++
+ class VideoNotesManager final : public Actor {
+  public:
+   VideoNotesManager(Td *td, ActorShared<> parent);
+@@ -40,7 +45,7 @@ class VideoNotesManager final : public Actor {
+   tl_object_ptr<td_api::videoNote> get_video_note_object(FileId file_id) const;
+ 
+   void create_video_note(FileId file_id, string minithumbnail, PhotoSize thumbnail, int32 duration,
+-                         Dimensions dimensions, string waveform, bool replace);
++                         Dimensions dimensions, string waveform, string display, bool replace);
+ 
+   tl_object_ptr<telegram_api::InputMedia> get_input_media(
+       FileId file_id, telegram_api::object_ptr<telegram_api::InputFile> input_file,
+@@ -70,6 +75,7 @@ class VideoNotesManager final : public Actor {
+     int32 duration = 0;
+     Dimensions dimensions;
+     string waveform;
++    string display;  // how the video must be shown, as JSON
+     string minithumbnail;
+     PhotoSize thumbnail;
+     unique_ptr<TranscriptionInfo> transcription_info;
+@@ -83,6 +89,12 @@ class VideoNotesManager final : public Actor {
+ 
+   FileId on_get_video_note(unique_ptr<VideoNote> new_video_note, bool replace);
+ 
++  string get_display_database_key(FileId file_id) const;
++
++  void save_display(FileId file_id, const string &display) const;
++
++  string load_display(FileId file_id) const;
++
+   void tear_down() final;
+ 
+   Td *td_;
+diff --git a/td/telegram/VideoNotesManager.hpp b/td/telegram/VideoNotesManager.hpp
+index 18a24c3..733c7f2 100644
+--- a/td/telegram/VideoNotesManager.hpp
++++ b/td/telegram/VideoNotesManager.hpp
+@@ -95,6 +95,7 @@ FileId VideoNotesManager::parse_video_note(ParserT &parser) {
+   if (parser.get_error() != nullptr || !video_note->file_id.is_valid()) {
+     return FileId();
+   }
++  video_note->display = load_display(video_note->file_id);
+   return on_get_video_note(std::move(video_note), false);
+ }
+ 
+diff --git a/td/telegram/VideosManager.cpp b/td/telegram/VideosManager.cpp
+index 7c7fb53..f23e63d 100644
+--- a/td/telegram/VideosManager.cpp
++++ b/td/telegram/VideosManager.cpp
+@@ -334,7 +334,7 @@ tl_object_ptr<telegram_api::InputMedia> VideosManager::get_input_media(
+       }
+       attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeVideo>(
+           attribute_flags, false, video->supports_streaming, video->is_animation, video->precise_duration,
+-          video->dimensions.width, video->dimensions.height, 0, video->start_ts, string()));
++          video->dimensions.width, video->dimensions.height, 0, video->start_ts, string(), nullptr));
+     }
+     if (!video->file_name.empty()) {
+       attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeFilename>(video->file_name));
+@@ -383,7 +383,7 @@ telegram_api::object_ptr<telegram_api::InputMedia> VideosManager::get_story_docu
+     }
+     attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeVideo>(
+         attribute_flags, false, video->supports_streaming, video->is_animation, video->precise_duration,
+-        video->dimensions.width, video->dimensions.height, 0, main_frame_timestamp, string()));
++        video->dimensions.width, video->dimensions.height, 0, main_frame_timestamp, string(), nullptr));
+   }
+   if (!video->file_name.empty()) {
+     attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeFilename>(video->file_name));
+diff --git a/td/telegram/cli.cpp b/td/telegram/cli.cpp
+index e8ca242..5ee9d02 100644
+--- a/td/telegram/cli.cpp
++++ b/td/telegram/cli.cpp
+@@ -2380,7 +2380,8 @@ class CliClient final : public Actor {
+   }
+ 
+   td_api::object_ptr<td_api::inputVideoNote> as_input_video_note(Slice video_note) const {
+-    return td_api::make_object<td_api::inputVideoNote>(as_input_file(video_note), get_input_thumbnail(), 10, 5);
++    return td_api::make_object<td_api::inputVideoNote>(as_input_file(video_note), get_input_thumbnail(), 10, 5,
++                                                        string());
+   }
+ 
+   td_api::object_ptr<td_api::inputVoiceNote> as_input_voice_note(Slice voice_note) const {

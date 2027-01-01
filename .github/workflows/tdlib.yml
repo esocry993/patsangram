@@ -1,0 +1,60 @@
+# The library that talks to Telegram, with the layer of the server that knows the shapes of the
+# round videos. TDLib itself does not have it yet. It is built from the code of TDLib and the
+# patch beside it, in the same way as the npm package prebuilt-tdlib. A build of the program
+# takes the file from here only if its sum is the one that is written in src-tauri/src/telegram.rs.
+name: TDLib
+on:
+  workflow_dispatch:
+  push:
+    branches: [tdlib]
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: TDLib для Windows
+    runs-on: windows-2022
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ours
+      - uses: actions/checkout@v7
+        with:
+          repository: tdlib/td
+          ref: 61f2c63ee8aa0020f00d1d937b3eefb47a466767
+          path: td
+      - run: git -C td apply --ignore-whitespace ${{ github.workspace }}/ours/tdlib/layer-239.patch
+      - uses: actions/cache@v5
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: vcpkg-${{ github.run_id }}
+          restore-keys: vcpkg-
+      - run: vcpkg install gperf:x64-windows-static openssl:x64-windows-static zlib:x64-windows-static
+      - shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cmake -S td -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake ^
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static ^
+            -DOPENSSL_USE_STATIC_LIBS=TRUE -DZLIB_USE_STATIC_LIBS=TRUE || exit /b 1
+          ninja -C build -k 0 tdjson > build.log 2>&1
+          set code=%errorlevel%
+          findstr /c:"error" build.log
+          powershell -Command "Get-Content build.log -Tail 20"
+          exit /b %code%
+      - shell: bash
+        run: |
+          mkdir out && cp build/tdjson.dll out/ && cp td/LICENSE_1_0.txt out/
+          cd out && sha256sum tdjson.dll | tee tdjson.dll.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tdlib
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: log
+          path: build.log
+          if-no-files-found: ignore
