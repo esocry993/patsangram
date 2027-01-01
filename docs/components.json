@@ -51,6 +51,7 @@
   "name": "Apple emoji (pictures of the emoji)",
   "version": "16",
   "license": "Apple",
+  "apart": true,
   "text": "The pictures belong to Apple Inc. They are neither in the source code nor in the installer: the program takes them once from the open set https://github.com/iamcal/emoji-data and shows them as Telegram does."
  },
  {

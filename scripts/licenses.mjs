@@ -43,7 +43,8 @@ for (const p of meta.packages)
   if (used.has(p.id) && p.id !== meta.resolve.root)
     parts.push([p.name, p.version, p.license ?? "see below", read(dirname(p.manifest_path))])
 
-parts.push(...JSON.parse(readFileSync(join(root, "docs/components.json"), "utf8")).map((c) => [c.name, c.version, c.license, [c.text]]))
+// What is apart is not in the release: the program takes it from the network by itself.
+parts.push(...JSON.parse(readFileSync(join(root, "docs/components.json"), "utf8")).filter((c) => !c.apart).map((c) => [c.name, c.version, c.license, [c.text]]))
 parts.sort((a, b) => a[0].localeCompare(b[0]))
 
 // The same text is written once, below the names of all who use it.
