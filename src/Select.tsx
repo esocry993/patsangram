@@ -209,6 +209,68 @@ function RemoveMany({
   )
 }
 
+// Where something may be written, the own notes first.
+function useWritable(dialogs: Dialog[], query: string) {
+  const rows = useMemo(
+    () =>
+      dialogs
+        .filter((d) => d.write)
+        .sort((a, b) => Number(b.saved) - Number(a.saved)),
+    [dialogs],
+  )
+  const wanted = query.trim().toLowerCase()
+  return rows
+    .filter((d) => d.title.toLowerCase().includes(wanted))
+    .slice(0, 200)
+}
+// In which chat a message of another one is answered. One press is enough: the words are
+// written there.
+export function AnswerIn({
+  dialogs,
+  pick,
+  close,
+}: {
+  dialogs: Dialog[]
+  pick: (to: number) => void
+  close: () => void
+}) {
+  const [query, setQuery] = useState("")
+  const list = useWritable(dialogs, query)
+  return (
+    <Sheet
+      title="Ответить в другом чате"
+      busy={false}
+      close={close}
+      kind="light share"
+    >
+      <input
+        autoFocus
+        type="search"
+        placeholder="В каком чате"
+        aria-label="В каком чате"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || !query.trim() || !list[0]) return
+          e.preventDefault()
+          pick(list[0].id)
+        }}
+      />
+      <div className="people">
+        {list.map((d) => (
+          <button key={d.id} onClick={() => pick(d.id)}>
+            <Avatar chat={d} />
+            <span className="with-badge">
+              <span dir="auto">{clean(d.title) || "Без имени"}</span>
+              <Badge who={d} still />
+            </span>
+          </button>
+        ))}
+        {!list.length && <small>Нет совпадений в загруженных чатах</small>}
+      </div>
+    </Sheet>
+  )
+}
 // To whom the messages go. Several chats at once, with words of the own.
 export function Share({
   chat,
@@ -232,17 +294,8 @@ export function Share({
   const [bare, setBare] = useState(false)
   const [busy, setBusy] = useState(false)
   const [menu, setMenu] = useState<Point>()
-  const rows = useMemo(
-    () =>
-      dialogs
-        .filter((d) => d.write)
-        .sort((a, b) => Number(b.saved) - Number(a.saved)),
-    [dialogs],
-  )
-  const wanted = query.trim().toLowerCase()
-  const list = rows
-    .filter((d) => d.title.toLowerCase().includes(wanted))
-    .slice(0, 200)
+  const wanted = query.trim()
+  const list = useWritable(dialogs, query)
   async function send(how?: How) {
     if (!to.length || busy) return
     setBusy(true)

@@ -185,6 +185,8 @@ export function Animation({
 }
 
 const resources = new Map<string, Promise<string>>()
+// The picture that Telegram itself has for an ordinary reaction, under a name of the same kind.
+export const MOOD = "mood:"
 // A custom emoji is the same for everybody, but an answer that was on its way never comes.
 onLeave(() => {
   resources.clear()
@@ -194,7 +196,11 @@ export function customSource(id: string) {
   let src = resources.get(id)
   if (!src) {
     if (resources.size >= 400) resources.delete(resources.keys().next().value!)
-    src = quietly<string>({ kind: "custom", id })
+    src = quietly<string>(
+      id.startsWith(MOOD)
+        ? { kind: "mood", emoji: id.slice(MOOD.length) }
+        : { kind: "custom", id },
+    )
     src.catch(() => resources.delete(id))
     resources.set(id, src)
   }
@@ -261,6 +267,10 @@ function sketch(id: string) {
     drawing.set(id, work)
   }
   return work
+}
+// Drawn ahead, one after another: what was seen once is there at once from then on.
+export async function ahead(ids: string[]) {
+  for (const id of ids) if (!stills.has(id)) await sketch(id).catch(() => {})
 }
 function StillEmoji({
   id,

@@ -19,6 +19,11 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
+// How often the page is told what has changed.
+const PAUSE: Duration = Duration::from_millis(35);
+// How long TDLib is listened to when nothing waits.
+const IDLE: Duration = Duration::from_millis(40);
+
 // One account.
 struct Core {
     slot: u32,
@@ -437,8 +442,11 @@ impl Core {
         self.model.check_discussion();
         self.model.restore();
         // Nobody looks at the other accounts, only their number of unread messages is counted.
-        let pause = Duration::from_millis(if active { 35 } else { 500 });
-        if self.ready() && self.model.dirty && self.last.elapsed() >= pause {
+        let pause = if active { PAUSE } else { PAUSE * 14 };
+        // Another chat is there at once.
+        let now = active && self.model.urgent;
+        if self.ready() && self.model.dirty && (now || self.last.elapsed() >= pause) {
+            self.model.urgent = false;
             if active {
                 self.revision += 1;
                 self.updates
@@ -598,6 +606,9 @@ impl Desk {
         }
         self.back = Some(old);
         self.book.active = slot;
+        if let Some(listener) = &mut self.listener {
+            listener.opened(slot)
+        }
         self.save();
     }
     // The account that is shown when the active one goes away.
@@ -747,6 +758,12 @@ impl Desk {
     }
     // What has become of the accounts since the last time.
     fn settle(&mut self, lib: Telegram) {
+        if let Some(listener) = &mut self.listener {
+            // One that only connects again is still entered.
+            let here = self.cores.iter();
+            let here = here.filter(|c| !c.leaving && !c.view.step.entering());
+            listener.only(&here.map(|c| c.slot).collect::<Vec<_>>())
+        }
         for slot in self.book.slots.clone() {
             let several = self.book.slots.len() > 1;
             let Some(core) = self.core(slot) else {
@@ -839,13 +856,15 @@ impl Desk {
                     return;
                 }
             }
-            if let Some(event) = lib.next() {
+            if let Some(event) = lib.within(self.patience()) {
                 if crate::messages::rooms::heard(&event) {
                     continue;
                 }
                 let who = event["@client_id"].as_i64().unwrap_or_default();
                 let at = self.cores.iter().position(|c| i64::from(c.client) == who);
                 match at {
+                    // Only a call to look at what the page has asked for.
+                    _ if crate::telegram::nudged(&event) => {}
                     Some(at) if deadline.is_some() => {
                         if event["authorization_state"]["@type"] == "authorizationStateClosed" {
                             self.cores[at].client = 0
@@ -885,6 +904,14 @@ impl Desk {
             self.settle(lib);
             self.report()
         }
+    }
+    // What the page has to be told does not wait longer than it must.
+    fn patience(&self) -> Duration {
+        let active = self.cores.iter().find(|c| c.slot == self.book.active);
+        let rest = active
+            .filter(|c| c.ready() && c.model.dirty)
+            .map(|c| PAUSE.saturating_sub(c.last.elapsed()));
+        rest.unwrap_or(IDLE).clamp(Duration::from_millis(1), IDLE)
     }
     fn event(&mut self, at: usize, event: &Value, lib: Telegram) {
         let slot = self.cores[at].slot;

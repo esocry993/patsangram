@@ -174,6 +174,32 @@ pub struct Roster {
     pub list: Vec<Row>,
 }
 
+// Who the program shows now. The same slot may be entered by somebody else.
+#[derive(Default)]
+pub struct Guest {
+    slot: u32,
+    person: i64,
+}
+impl Guest {
+    // Whether the one who was shown is gone since the last time.
+    pub fn left(&mut self, roster: &Roster) -> bool {
+        let row = roster.list.iter().find(|r| r.slot == roster.active);
+        let id = row.map_or(0, |r| r.id);
+        let out = row.is_some_and(|r| r.step.entering()) && self.person != 0;
+        // The number is 0 while the program connects again: that is no exit.
+        let other = id != 0 && self.person != 0 && id != self.person;
+        let gone = roster.active != self.slot || out || other;
+        if gone {
+            self.person = 0
+        }
+        if id != 0 {
+            self.person = id
+        }
+        self.slot = roster.active;
+        gone
+    }
+}
+
 // The page's side of one account.
 pub struct Service {
     pub slot: u32,
@@ -238,6 +264,7 @@ impl Hub {
     pub async fn order(&self, make: impl FnOnce(Answer) -> Order) -> Result<u32, &'static str> {
         let (tx, rx) = oneshot::channel();
         self.orders.send(make(tx)).await.map_err(|_| "closed")?;
+        crate::telegram::nudge();
         rx.await.map_err(|_| "closed")?
     }
 }
@@ -297,7 +324,11 @@ pub async fn account_switch(
     slot: u32,
 ) -> Result<u32, &'static str> {
     let done = hub.order(|tx| Order::Switch(slot, tx)).await?;
-    close_viewer(&app);
+    // A notification of the account that is open already comes here too: a drawing that is not
+    // finished and a video in the corner have to live through that.
+    if !crate::desktop::shows(done) {
+        close_viewer(&app);
+    }
     Ok(done)
 }
 #[tauri::command]
@@ -401,4 +432,38 @@ fn a_new_account_takes_only_the_look() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names, ["wallpaper"]);
+}
+#[test]
+fn the_photos_of_one_person_are_not_left_for_the_next() {
+    let roster = |active, rows: &[(u32, i64, Step)]| {
+        let list = rows.iter().map(|&(slot, id, step)| Row {
+            slot,
+            id,
+            step,
+            name: String::new(),
+            photo: 0,
+            unread: 0,
+            badge: 0,
+            messages: 0,
+        });
+        Roster {
+            revision: 1,
+            active,
+            list: list.collect(),
+        }
+    };
+    let mut guest = Guest::default();
+    assert!(!guest.left(&roster(0, &[(0, 0, Step::Starting)])));
+    assert!(!guest.left(&roster(0, &[(0, 7, Step::Ready)])));
+    // The line is lost and comes back.
+    assert!(!guest.left(&roster(0, &[(0, 0, Step::Starting)])));
+    assert!(!guest.left(&roster(0, &[(0, 7, Step::Ready)])));
+    // Out from another device, and somebody else comes in.
+    assert!(guest.left(&roster(0, &[(0, 0, Step::Phone)])));
+    assert!(!guest.left(&roster(0, &[(0, 0, Step::Code)])));
+    assert!(!guest.left(&roster(0, &[(0, 42, Step::Ready)])));
+    // The same so fast that nobody has seen the way.
+    assert!(guest.left(&roster(0, &[(0, 7, Step::Ready)])));
+    assert!(guest.left(&roster(1, &[(0, 7, Step::Ready), (1, 9, Step::Ready)])));
+    assert!(!guest.left(&roster(1, &[(0, 0, Step::Phone), (1, 9, Step::Ready)])));
 }

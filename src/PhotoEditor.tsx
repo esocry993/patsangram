@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Icon } from "./icons"
 import { picture } from "./native"
+import { sideways } from "./Stickers"
 
 type Tool = "pen" | "marker" | "line" | "rubber" | "crop"
 const tools: [Tool, string][] = [
@@ -292,7 +293,7 @@ export function PhotoEditor({
           </button>
         </div>
       ) : (
-        <div className="paints">
+        <div className="paints" onWheel={sideways}>
           {colors.map((c) => (
             <button
               key={c}
@@ -326,7 +327,7 @@ export function PhotoEditor({
         <button className="text" disabled={saving} onClick={close}>
           Отмена
         </button>
-        <div>
+        <div onWheel={sideways}>
           {tools.map(([name, label]) => (
             <button
               key={name}

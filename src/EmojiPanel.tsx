@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import { flushSync } from "react-dom"
 import {
   all,
   SearchLine,
@@ -87,6 +88,8 @@ export function EmojiPanel({
     }
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || document.querySelector("dialog[open]")) return
+      // The search takes the first one: what was found goes away, the window stays.
+      if ((e.target as Element).matches?.("[data-asking]")) return
       e.stopPropagation()
       close()
     }
@@ -213,9 +216,13 @@ export function Emoji({
       key={group}
       type="button"
       title={title}
-      aria-current={here === group || undefined}
+      aria-current={(!s.asking && here === group) || undefined}
       onMouseDown={(e) => e.preventDefault()}
-      onClick={() => go(group)}
+      onClick={() => {
+        // What was found gives way to the list first.
+        if (s.asking) flushSync(s.clear)
+        go(group)
+      }}
     >
       {content}
     </button>
@@ -223,25 +230,28 @@ export function Emoji({
   return (
     <>
       <SearchLine of={s} label="Поиск эмодзи" />
-      {!s.asking && (
-        <div className="ribbon" onWheel={sideways}>
-          {lately.length > 0 &&
-            mark(
-              "recent",
-              "Часто используемые",
-              <Icon name="stories" size={21} />,
-            )}
-          {/* The usual groups turn in a small window of their own. */}
-          <div className="reel" ref={reel} onWheel={sideways}>
-            {marks.map((m, i) => mark(String(i), names[i], m))}
-          </div>
-          {packs.length > 0 && <hr />}
-          {packs.map((p) =>
-            mark(p.id, p.title, <Cover file={p.cover} pack={p.id} />),
+      {/* It stays during a search: without it the list would jump up and down. */}
+      <div className="ribbon" onWheel={sideways}>
+        {lately.length > 0 &&
+          mark(
+            "recent",
+            "Часто используемые",
+            <Icon name="stories" size={21} />,
           )}
+        {/* The usual groups turn in a small window of their own. */}
+        <div className="reel" ref={reel} onWheel={sideways}>
+          {marks.map((m, i) => mark(String(i), names[i], m))}
         </div>
-      )}
-      <div className="panel-list packs-small" {...s.track}>
+        {packs.length > 0 && <hr />}
+        {packs.map((p) =>
+          mark(p.id, p.title, <Cover file={p.cover} pack={p.id} />),
+        )}
+      </div>
+      <div
+        className="panel-list packs-small"
+        data-asking={s.asking || undefined}
+        {...s.track}
+      >
         {s.asking ? (
           !found.length ? (
             s.settled && done && <p>Ничего не нашлось</p>

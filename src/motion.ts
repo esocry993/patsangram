@@ -193,13 +193,22 @@ function darkness(node: HTMLElement) {
   return dusk
 }
 
-// Between two chats there is neither a bare wallpaper nor two lists at once: the messages of
-// the one that was left stay until the next ones are drawn, go quickly, and only after them
-// the new ones come. What takes longer than this is waited for with outlines.
+// Between two places of a chat, or a post and its comments, there is neither a bare wallpaper nor
+// two lists at once: the messages that were left stay until the next ones are drawn, go quickly,
+// and only after them the new ones come. What takes longer than this is waited for with outlines.
+// Another chat of the list comes in one frame, see talks.tsx.
 const KEPT = 260
 let past:
-  | { node: HTMLElement; tops: [Element, number][]; time: number; who: unknown }
+  | {
+      node: HTMLElement
+      home: HTMLElement
+      tops: [Element, number][]
+      time: number
+    }
   | undefined
+// Another chat takes the place of the whole one before: nothing of it is left to fade.
+let swap = false
+export const swapping = (on: boolean) => void (swap = on)
 const EDGES = [
   "--high",
   "--low",
@@ -217,13 +226,6 @@ function release(node: HTMLElement) {
   ) ?? [])
     own.removeAttribute("data-held")
   const end = () => node.remove()
-  // Another chat: it is there in the same frame, as in Telegram Desktop.
-  const chat = node.parentElement
-  if (chat?.querySelector(":scope > .history[data-at-once]")) {
-    chat.querySelector(":scope > .covering")?.remove()
-    delete chat.dataset.covered
-    return end()
-  }
   node.addEventListener("animationend", (e) => e.target === node && end())
   setTimeout(end, 500)
 }
@@ -359,9 +361,6 @@ export function usePassage(
   ref: RefObject<HTMLElement | null>,
   drawn: boolean,
   waiting: boolean,
-  // Whose messages they are, and whether they come from a side.
-  who: unknown,
-  travels: boolean,
 ) {
   const seen = useRef(false)
   useLayoutEffect(() => {
@@ -371,25 +370,23 @@ export function usePassage(
     past = undefined
     const staying = () =>
       home.querySelector<HTMLElement>(":scope > .past:not([data-go])")
-    if (!travels && old?.who !== who) own.dataset.atOnce = ""
-    if (old && performance.now() - old.time < 100 && !still()) {
+    if (old?.home === home && performance.now() - old.time < 100 && !still()) {
       const { node, tops } = old
       staying()?.remove()
       resting(node)
       node.classList.add("leaving", "past")
       own.before(node)
       tops.forEach(([el, top]) => (el.scrollTop = top))
-      setTimeout(() => release(node), "atOnce" in own.dataset ? 400 : KEPT)
+      setTimeout(() => release(node), KEPT)
     }
     if (staying()) own.dataset.held = own.dataset.after = ""
     return () => {
       // What has not been drawn yet has nothing to leave: the one before it goes on staying.
-      if (!seen.current || still()) return
+      if (!seen.current || swap || still()) return
       const now = getComputedStyle(own)
       for (const name of EDGES)
         own.style.setProperty(name, now.getPropertyValue(name))
       own.dataset.parting = ""
-      delete own.dataset.atOnce
       // It goes on lying under all the plates. Where it stands now says nothing: the head may be
       // gone already, and by that the messages jumped up for the time the next chat was laid
       // out. The place is given before anything is measured: in a taller list the last messages
@@ -401,7 +398,7 @@ export function usePassage(
       })
       past = {
         node: own,
-        who,
+        home,
         time: performance.now(),
         tops: [...own.querySelectorAll("[data-virtuoso-scroller]")].map(
           (el) => [el, el.scrollTop],

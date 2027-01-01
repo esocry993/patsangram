@@ -223,8 +223,9 @@ function windows() {
 // The photo window is a page of its own and gets from the program what it has to show. The photo
 // is made up, so it cannot be loaded, and the window has to say that.
 // Between two photos the window is not gone: it hides with nothing in it and waits for the next
-// one, so the second goes into a page that is already there.
-async function photo(p, sign, was) {
+// one, so the second goes into a page that is already there. It has to be as large as it was asked
+// for every time: in 0.9.3 only the first one filled the screen, and the button said all of them did.
+async function photo(p, sign, full, was) {
   const key = sign.repeat(16)
   const file = {
     ...{ key, kind: "photo", name: "", size: 1, width: 400, height: 300 },
@@ -237,7 +238,7 @@ async function photo(p, sign, was) {
       window.__TAURI_INTERNALS__.invoke("viewer", all, {
         headers: { account: "0" },
       }),
-    { key, album, full: false, secret: false },
+    { key, album, full, secret: false },
   )
   const view = await until("окно фото", () => {
     const all = browser.contexts().flatMap((c) => c.pages())
@@ -255,6 +256,13 @@ async function photo(p, sign, was) {
     return frame && Number(getComputedStyle(frame).opacity) > 0
   })
   assert.equal(windows(), 2, "Окно фото видно рядом с главным")
+  await until(full ? "фото во весь экран" : "фото в малом окне", () =>
+    view.evaluate((full) => {
+      const whole = outerWidth === screen.width && outerHeight === screen.height
+      const said = !!document.querySelector(".viewer[data-full]")
+      return whole === full && said === full
+    }, full),
+  )
   await (await button(view, "Закрыть")).click()
   await until("закрытие окна фото", () =>
     view.evaluate(() => !document.querySelector(".viewer") && !window.album),
@@ -274,8 +282,10 @@ try {
   await number(p)
   await shot(p, "2-phone")
   say("приветствие, потом номер телефона, ключей никто не просит")
-  await photo(p, "cd", await photo(p, "ab"))
-  say("окно фото получает то, что показывать, прячется и показывает следующее")
+  const first = await photo(p, "ab", true)
+  await photo(p, "cd", true, first)
+  await photo(p, "ef", false, first)
+  say("окно фото показывает одно за другим и всякий раз нужного размера")
   if (process.env.NO_TELEGRAM) say("ответ Telegram не проверялся")
   else {
     await (await button(p, "Войти по QR-коду")).click()

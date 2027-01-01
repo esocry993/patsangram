@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { account, invoke } from "./ipc"
+import { session } from "./roster"
 import {
   Attached,
   lighten,
@@ -9,6 +10,7 @@ import {
 } from "./Attach"
 import {
   command,
+  commandOf,
   explain,
   same,
   type Dialog,
@@ -16,6 +18,7 @@ import {
   type Keyboard,
   type Link,
   type Message,
+  type Answer,
   type Quote,
 } from "./inbox"
 import { HowMenu, Waiting } from "./Later"
@@ -33,6 +36,7 @@ import { Rewrite } from "./Rewrite"
 import { DropArea, MOST } from "./Drop"
 import { prepare, stage, preview, reaches, drop as dropFile } from "./paste"
 import { useQuoted } from "./quoted"
+import { Coming } from "./talks"
 import { RecordButton, Recorder, type Recording } from "./Recorder"
 import { change as setSettings, useSettings } from "./settings"
 import { Suggest } from "./Suggest"
@@ -45,6 +49,8 @@ export type Work = {
   files?: Upload[]
   manner?: Manner
   answer?: number
+  // The chat of that message, when it is another one.
+  from?: number
   // The part of the answered message, when only that is meant.
   quote?: Quote
   // The link that goes without a preview.
@@ -53,6 +59,9 @@ export type Work = {
 }
 const TOO_MANY = `За один раз отправляется до ${MOST} файлов, остальные не вошли.`
 export const blank: Work = { draft: { text: "", entities: [] } }
+const whom = (w: { answer?: number; from?: number }): Answer | undefined =>
+  w.answer && w.from ? { chat: w.from, id: w.answer } : w.answer || undefined
+const nobody = { answer: undefined, from: undefined, quote: undefined }
 
 // In place of the text field where the user cannot write.
 export function Silent({
@@ -105,6 +114,7 @@ export function Silent({
 export function Composer({
   chat,
   work,
+  drafts,
   change,
   messages,
   sent,
@@ -115,6 +125,7 @@ export function Composer({
 }: {
   chat: Dialog
   work: Work
+  drafts: Drafts
   change: (patch: (old: Work) => Work) => void
   messages: Message[]
   sent: () => void
@@ -143,7 +154,11 @@ export function Composer({
   // The keyboard that was folded by hand.
   const [folded, setFolded] = useState(0)
   const { files = [], editing, manner = {} } = work
-  const answer = useQuoted(chat.id, work.answer ?? 0, messages)
+  const answer = useQuoted(
+    work.from || chat.id,
+    work.answer ?? 0,
+    work.from ? undefined : messages,
+  )
   const [menu, setMenu] = useState<Point>()
   const [waiting, setWaiting] = useState(false)
   const [caret, setCaret] = useState(0)
@@ -179,13 +194,22 @@ export function Composer({
     change((old) =>
       old.editing
         ? { ...old, editing: { ...old.editing, draft: next } }
-        : { ...old, draft: next },
+        : { ...old, draft: next, plain: keepPreviewChoice(old, next.text) },
     )
-  useEffect(() => editor.current?.focus(), [work.answer, editing?.id])
+  // Nothing is asked of a chat that is not seen yet, see talks.tsx.
+  const coming = useContext(Coming)
+  useEffect(() => {
+    if (!coming) editor.current?.focus()
+  }, [work.answer, work.from, editing?.id, coming])
   // A bot may ask for an answer to its message.
   useEffect(() => {
     if (keyboard?.force && messages.some((m) => m.id === keyboard.id))
-      patch({ answer: keyboard.id })
+      patch({
+        answer: keyboard.id,
+        from: undefined,
+        quote:
+          work.answer === keyboard.id && !work.from ? work.quote : undefined,
+      })
   }, [keyboard?.id, keyboard?.force])
   // The caption takes the focus when the window with the file is there.
   // Then it goes back to the message line, so that the next words can be written at once.
@@ -199,6 +223,7 @@ export function Composer({
   }, [files.length > 0])
   // Letters that are typed past every field go into the message, as in Telegram.
   useEffect(() => {
+    if (coming) return
     const typed = (e: KeyboardEvent) => {
       if ([...e.key].length !== 1 || e.key === " ") return
       if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return
@@ -208,12 +233,14 @@ export function Composer({
     }
     window.addEventListener("keydown", typed)
     return () => window.removeEventListener("keydown", typed)
-  }, [])
+  }, [coming])
   const visible = useMemo(() => files.filter((f) => !f.checking), [files])
   // Two paste events can arrive before React renders the first one.
   const incoming = useRef(files)
   incoming.current = files
   const mounted = useRef(false)
+  const [owner] = useState(account)
+  const words = useDraft(chat, work, change, drafts, owner)
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -258,24 +285,28 @@ export function Composer({
   }
   function leave() {
     if (editing) patch({ editing: undefined })
-    else if (work.answer) patch({ answer: undefined, quote: undefined })
+    else if (work.answer) patch(nobody)
     else return false
     return true
   }
   async function send(how?: How) {
     // What was pasted a moment ago may not be on the screen yet.
     if (blocked || incoming.current.some((f) => f.checking)) return
+    // The field was left and opened again before the answer: these words are on their way.
+    if (!editing && words.leaving(draft)) return
     setBusy(true)
     setIssue("")
     try {
       if (editing) {
-        await command({
+        await commandOf(owner, {
           kind: "act",
           chat: chat.id,
           id: editing.id,
           action: { kind: "edit", ...draft },
         })
-        patch({ editing: undefined })
+        change((old) =>
+          old.editing === editing ? { ...old, editing: undefined } : old,
+        )
       } else {
         const selected = incoming.current
         const ready = selected.length
@@ -290,23 +321,56 @@ export function Composer({
         }
         const attachments = ready.flatMap((f) => (f ? [f.token] : []))
         if (selected.length && !attachments.length) return
-        await command({
-          kind: "send",
-          thread: chat.thread,
-          chat: chat.id,
-          ...draft,
-          answer: work.answer,
-          quote: work.quote,
-          attachments,
-          ...manner,
-          plain: !!work.plain,
-          how,
+        words.leave(draft)
+        try {
+          await commandOf(owner, {
+            kind: "send",
+            thread: chat.thread,
+            chat: chat.id,
+            ...draft,
+            answer: whom(work),
+            quote: work.quote,
+            attachments,
+            ...manner,
+            plain: !!plain,
+            how,
+          })
+        } catch (e) {
+          words.back()
+          throw e
+        }
+        if (keyboard?.force && work.answer === keyboard.id && !work.from)
+          commandOf(owner, { kind: "unkey", chat: chat.id }).catch(() => {})
+        // Only what was sent goes. A field opened again may hold the next message by now, and
+        // files may have been added while these were on their way.
+        change((old) => {
+          const left = old.files?.filter(
+            (f) =>
+              !attachments.includes(f.token) &&
+              !selected.some((s) => s.token === f.token),
+          )
+          const rest = left?.length
+            ? { files: left, manner: old.manner }
+            : { files: undefined, manner: undefined }
+          if (!same(old.draft, draft)) return { ...old, ...rest }
+          const other = !alike(old, work)
+          if (!left?.length && !other && !old.editing) return blank
+          return {
+            ...blank,
+            ...rest,
+            editing: old.editing,
+            ...(other && {
+              answer: old.answer,
+              from: old.from,
+              quote: old.quote,
+            }),
+          }
         })
-        if (keyboard?.force && work.answer === keyboard.id)
-          command({ kind: "unkey", chat: chat.id }).catch(() => {})
-        change(() => blank)
+        words.gone()
         for (const token of attachments)
-          command({ kind: "discard", chat: chat.id, token }).catch(() => {})
+          commandOf(owner, { kind: "discard", chat: chat.id, token }).catch(
+            () => {},
+          )
         // What waits for its time does not appear in the chat.
         if (how?.at) report("Сообщение ждёт своего времени.")
         else sent()
@@ -330,13 +394,13 @@ export function Composer({
   }
   async function extra(data: Recording | Special) {
     setIssue("")
-    await command({
+    await commandOf(owner, {
       ...data,
       chat: chat.id,
       thread: chat.thread,
-      answer: work.answer,
+      answer: whom(work),
     })
-    patch({ answer: undefined, quote: undefined })
+    change((old) => (alike(old, work) ? { ...old, ...nobody } : old))
     sent()
   }
   const sendSpecial = (what: Special) => {
@@ -529,6 +593,7 @@ export function Composer({
       e.stopImmediatePropagation()
     }
     const point = () => over.current && show(0)
+    if (coming) return
     const end = new AbortController()
     const { signal } = end
     window.addEventListener("paste", chosen, { signal })
@@ -542,11 +607,11 @@ export function Composer({
       clearTimeout(silent)
       end.abort()
     }
-  }, [])
+  }, [coming])
   const empty = !editing && !files.length && !text.trim()
-  useDraft(chat, work, change)
-  const link = useLink(editing || files.length ? "" : text)
-  const shown = link && work.plain !== link.url ? link : undefined
+  const first = editing ? undefined : firstLink(text)
+  const plain = first && work.plain === first
+  const shown = useLink(files.length || plain ? undefined : first)
   // What is answered or edited lies inside the same rounded field.
   const context = (editing || work.answer) && (
     <div className="context-line">
@@ -557,7 +622,7 @@ export function Composer({
           {editing
             ? "Редактирование"
             : (work.quote ? "Ответ на цитату" : "Ответ") +
-              (answer && !answer.out ? " · " + answer.sender : "")}
+              (answer?.sender && !answer.out ? " · " + answer.sender : "")}
         </b>
         <small dir="auto">
           {editing
@@ -594,7 +659,7 @@ export function Composer({
         className="flat"
         aria-label="Без предпросмотра ссылки"
         title="Без предпросмотра ссылки"
-        onClick={() => patch({ plain: shown.url })}
+        onClick={() => patch({ plain: first })}
       >
         <Icon name="close" size={20} />
       </button>
@@ -908,77 +973,174 @@ export function Composer({
   )
 }
 
+// Whether both answer the same.
+const alike = (a: Work, b: Work) =>
+  a.answer === b.answer && a.from === b.from && a.quote === b.quote
+type Written = Draft & { answer: number; from: number }
+type DraftHistory = {
+  // What Telegram has, as far as it is known here.
+  known: Written
+  seen?: Dialog["draft"] | null
+  // What was saved and has not come back yet.
+  told: { draft: Written; at: number }[]
+  // On its way into the chat: no draft any more, unless it is refused.
+  going?: Written
+  tries: number
+  // The field that is open, or was the last one.
+  save: () => void
+  open: boolean
+}
+export type Drafts = Map<string, DraftHistory>
+const nothing: Written = { ...blank.draft, answer: 0, from: 0 }
+const written = (draft: Draft, work: Work): Written => ({
+  ...draft,
+  answer: work.answer ?? 0,
+  from: work.from ?? 0,
+})
+
 // The unfinished message goes to the other devices of the user, and comes from them.
 function useDraft(
   chat: Dialog,
   work: Work,
   change: (patch: (old: Work) => Work) => void,
+  drafts: Drafts,
+  owner: number,
 ) {
-  const mine = { ...work.draft, answer: work.answer ?? 0 }
+  const mine = written(work.draft, work)
   const theirs = {
     text: chat.draft?.text ?? "",
     entities: chat.draft?.entities ?? [],
     answer: chat.draft?.answer ?? 0,
+    from: chat.draft?.from ?? 0,
   }
-  // What Telegram knows about it for sure.
-  const known = useRef(theirs)
-  // What was saved and has not come back yet. The echoes come late and one by one, and none
-  // of them may bring back words that are changed or sent by now.
-  const told = useRef<{ draft: typeof mine; at: number }[]>([])
+  // Reopening the chat must not turn its last saved words into a new local edit.
+  const key = chat.thread ? chat.id + "/" + chat.thread : String(chat.id)
+  const [login] = useState(session)
+  const history = useRef<DraftHistory>(
+    drafts.get(key) ?? {
+      known: nothing,
+      told: [],
+      tries: 0,
+      save: () => {},
+      open: false,
+    },
+  ).current
+  const put = (draft: Written) => {
+    const before = history.known
+    const one = { draft, at: Date.now() }
+    history.known = draft
+    history.told = history.told.filter((t) => one.at - t.at < 20000)
+    history.told.push(one)
+    drafts.set(key, history)
+    commandOf(owner, {
+      kind: "draft",
+      thread: chat.thread,
+      chat: chat.id,
+      text: draft.text,
+      entities: draft.entities,
+      answer: whom(draft),
+    }).catch(() => {
+      // Nothing was saved, so these words are still only here.
+      history.told = history.told.filter((t) => t !== one)
+      if (history.known !== draft) return
+      history.known = before
+      if (history.tries++ < 3)
+        setTimeout(() => history.save(), 2000 * history.tries)
+    })
+  }
+  const save = useRef(() => {})
+  save.current = () => {
+    // The old slot might already be the next person's when this field unmounts.
+    if (login.ended || same(mine, history.known)) return
+    if (!history.going || !same(mine, history.going)) put(mine)
+  }
   useEffect(() => {
+    // Nobody has listened to the echoes while the chat was closed.
+    for (const t of history.told) t.at = Date.now()
+    history.save = () => save.current()
+    history.open = true
+    return () => {
+      history.open = false
+      save.current()
+    }
+  }, [])
+  useEffect(() => {
+    // A new snapshot of the chat can carry the same draft after a local clear.
+    if (same(history.seen, chat.draft ?? null)) return
+    history.seen = chat.draft ?? null
     const now = Date.now()
-    told.current = told.current.filter((t) => now - t.at < 20000)
-    const place = told.current.findIndex((t) => same(t.draft, theirs))
+    history.told = history.told.filter((t) => now - t.at < 20000)
+    if (theirs.text || theirs.answer) drafts.set(key, history)
+    // Echoes of earlier saves can arrive separately, even after switching chats.
+    const place = history.told.findIndex((t) => same(t.draft, theirs))
     if (place >= 0) {
-      told.current.splice(0, place + 1)
-      if (!told.current.length) known.current = theirs
+      history.told.splice(0, place + 1)
+      if (!history.told.length) history.known = theirs
       return
     }
-    const untouched = same(mine, known.current) || (!mine.text && !mine.answer)
-    known.current = theirs
+    const untouched = same(mine, history.known) || work === blank
+    history.known = theirs
     if (untouched && !same(mine, theirs))
       change((old) => ({
         ...old,
         draft: { text: theirs.text, entities: theirs.entities },
         answer: theirs.answer || undefined,
+        from: theirs.from || undefined,
+        quote:
+          (old.answer ?? 0) === theirs.answer && (old.from ?? 0) === theirs.from
+            ? old.quote
+            : undefined,
+        plain: keepPreviewChoice(old, theirs.text),
       }))
     // The thread draft is the one from getMessageThread, read once on entry.
     // A later change of the group must not bring back words already sent.
   }, [chat.thread ?? chat.draft])
-  const save = useRef(() => {})
-  save.current = () => {
-    if (same(mine, known.current)) return
-    known.current = mine
-    told.current.push({ draft: mine, at: Date.now() })
-    command({
-      kind: "draft",
-      thread: chat.thread,
-      chat: chat.id,
-      text: mine.text,
-      entities: mine.entities,
-      answer: mine.answer || undefined,
-    }).catch(() => {})
-  }
   useEffect(() => {
+    history.tries = 0
     const timer = setTimeout(() => save.current(), 1500)
     return () => clearTimeout(timer)
-  }, [work.draft, work.answer])
-  useEffect(() => () => save.current(), [])
+  }, [work.draft, work.answer, work.from])
+  return {
+    leaving: (draft: Draft) =>
+      !!history.going &&
+      same(
+        { ...draft, answer: history.going.answer, from: history.going.from },
+        history.going,
+      ),
+    leave(draft: Draft) {
+      history.going = written(draft, work)
+      drafts.set(key, history)
+    },
+    // Refused: the words are a draft again.
+    back() {
+      history.going = undefined
+      history.save()
+    },
+    // An open field saves that it is empty by itself, for a closed one nobody would.
+    gone() {
+      const went = history.going
+      history.going = undefined
+      if (history.open || login.ended || !went) return
+      if (same(history.known, went)) put(nothing)
+    },
+  }
 }
 
 const address =
   /(https?:\/\/|www\.)[^\s]+|(^|\s)[\p{L}\d-]+(\.[\p{L}\d-]+)*\.(com|ru|org|net|me|io|dev|app|рф|tv|gg|ai|co)(\/\S*)?(?=\s|$)/iu
-// What the first link of the text will show under the message.
-function useLink(text: string) {
-  const first = address.exec(text)?.[0].trim()
-  const [link, setLink] = useState<Link>()
+const firstLink = (text: string) => address.exec(text)?.[0].trim()
+// Use the typed address, even if Telegram has redirected it elsewhere.
+const keepPreviewChoice = (work: Work, text: string) =>
+  work.plain && firstLink(text) === work.plain ? work.plain : undefined
+function useLink(first?: string) {
+  const [link, setLink] = useState<{ first: string; value: Link }>()
   useEffect(() => {
     if (!first) return setLink(undefined)
     let live = true
     const timer = setTimeout(
       () =>
         quietly<Link | null>({ kind: "preload", text: first })
-          .then((l) => live && setLink(l ?? undefined))
+          .then((l) => live && setLink(l ? { first, value: l } : undefined))
           .catch(() => live && setLink(undefined)),
       500,
     )
@@ -987,5 +1149,5 @@ function useLink(text: string) {
       clearTimeout(timer)
     }
   }, [first])
-  return first ? link : undefined
+  return link?.first === first ? link?.value : undefined
 }

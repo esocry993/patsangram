@@ -78,6 +78,8 @@ export function listen() {
 // One call: from the encrypted packets of Telegram to sound and picture.
 export class Link {
   private peer?: Peer
+  private closed = false
+  private camera: MediaStreamTrack | null = null
   private sctp?: Sctp
   private sending: Promise<unknown> = Promise.resolve()
   private opening: Promise<unknown> = Promise.resolve()
@@ -91,7 +93,10 @@ export class Link {
     microphone: MediaStreamTrack | null,
     camera: MediaStreamTrack | null,
   ) {
+    // While the line is being prepared the camera can change or the call can end.
+    this.camera = camera
     const line = await inspect<Line>({ kind: "line", call: this.call })
+    if (this.closed) return
     const cipher = new Cipher(decode(line.key), this.outgoing)
     const sctp = new Sctp({
       caller: this.outgoing,
@@ -132,15 +137,18 @@ export class Link {
     const early = inbox.get(name(this.call)) ?? []
     inbox.delete(name(this.call))
     early.forEach((data) => sctp.receive(decode(data)))
-    this.peer.start(microphone, camera)
+    if (microphone && !microphone.enabled) this.peer.mute(true)
+    this.peer.start(microphone, this.camera)
   }
   mute(muted: boolean) {
     this.peer?.mute(muted)
   }
   async show(camera: MediaStreamTrack | null) {
+    this.camera = camera
     await this.peer?.show(camera)
   }
   close() {
+    this.closed = true
     readers.delete(name(this.call))
     inbox.delete(name(this.call))
     this.sctp?.close()

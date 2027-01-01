@@ -248,7 +248,9 @@ fn place(icon: Area, work: Area, people: usize) -> (Area, Area) {
         w: wide,
         h: HIGH,
     };
-    let h = PAD * 2.0 + FACE_ROW * people.max(1) as f32;
+    // On a small screen with large letters ten accounts are higher than all of it: then the
+    // lines stand closer, see row.
+    let h = (PAD * 2.0 + FACE_ROW * people.max(1) as f32).min(work.h - AWAY * 2.0);
     // On the side where there is room, with its first line beside the one that opens it. On a
     // narrow screen the menu itself steps aside, so that the list does not lie on it.
     let left = main.x - GAP - SUB_WIDE;
@@ -315,12 +317,15 @@ impl Menu {
     }
     fn row(&self, act: Act) -> Area {
         match act {
-            Act::Account(i) => Area {
-                x: self.sub.x + PAD,
-                y: self.sub.y + PAD + FACE_ROW * i as f32,
-                w: self.sub.w - PAD * 2.0,
-                h: FACE_ROW,
-            },
+            Act::Account(i) => {
+                let h = (self.sub.h - PAD * 2.0) / self.told.people.len().max(1) as f32;
+                Area {
+                    x: self.sub.x + PAD,
+                    y: self.sub.y + PAD + h * i as f32,
+                    w: self.sub.w - PAD * 2.0,
+                    h,
+                }
+            }
             _ => Area {
                 x: self.main.x + PAD,
                 y: self.main.y + MAIN.iter().find(|(a, _)| *a == act).map_or(0.0, |r| r.1),
@@ -1515,8 +1520,14 @@ mod tests {
             (icon(1900.0, 1044.0), WORK, 10),
             (icon(4.0, 1044.0), WORK, 10),
             (icon(288.0, 1000.0), shift(0.0, 0.0, 600.0, 980.0), 2),
+            // 1366 by 768 with everything twice as large.
+            (icon(600.0, 350.0), shift(0.0, 0.0, 683.0, 344.0), 10),
         ] {
             let (main, sub) = place(at, work, n);
+            // The last account can be pressed as well.
+            let m = Menu::new(told(n), main, sub, false);
+            let last = m.row(Act::Account(n - 1));
+            assert!(within(last, sub), "{last:?} {sub:?}");
             assert!(
                 within(main, work) && within(sub, work),
                 "{at:?} {main:?} {sub:?}"

@@ -536,6 +536,8 @@ pub struct Draft {
     text: String,
     entities: Vec<Value>,
     answer: i64,
+    // The chat of the answered message, when it is another one.
+    from: i64,
     date: i64,
 }
 impl Draft {
@@ -545,6 +547,7 @@ impl Draft {
             text: string(&text["text"]).into(),
             entities: list(&text["entities"]).to_vec(),
             answer: num(&v["reply_to"]["message_id"]),
+            from: num(&v["reply_to"]["chat_id"]),
             date: num(&v["date"]),
         };
         (!draft.text.is_empty() || draft.answer != 0).then_some(draft)
@@ -795,6 +798,14 @@ pub struct Dialogs {
     refused: Option<std::time::Instant>,
 }
 
+// Telegram leaves the chat with a deleted account without any title.
+fn nameless(d: &mut Dialog) -> bool {
+    let empty = d.kind == "user" && d.title.trim().is_empty();
+    if empty {
+        d.title = say("Удалённый аккаунт").into();
+    }
+    empty
+}
 impl Dialogs {
     pub fn page(&mut self) -> Option<Value> {
         if self.loading || self.end {
@@ -858,6 +869,10 @@ impl Dialogs {
     }
     pub fn vault_more(&self) -> bool {
         !self.stowed
+    }
+    // How many chats of the archive have something unread, those not loaded here as well.
+    pub fn stowed_unread(&self) -> Option<i64> {
+        self.counts[1].map(|(total, _)| total)
     }
     // The chat with oneself may have no messages and no position in the list yet.
     pub fn own(&mut self, id: i64) -> Value {
@@ -1483,7 +1498,11 @@ impl Dialogs {
                         || old.contact != user.contact
                 });
                 self.users.insert(id, user);
-                return id == self.focus || id == self.me || shown && self.available(id);
+                // The chat with a person has the number of the person.
+                let renamed = deleted && self.items.get_mut(&id).is_some_and(nameless);
+                return id == self.focus
+                    || id == self.me
+                    || (shown || renamed) && self.available(id);
             }
             "updateUnreadMessageCount" | "updateUnreadChatCount" => {
                 let at = match kind(&v["chat_list"]) {
@@ -1495,9 +1514,9 @@ impl Dialogs {
                     let count = num(&v["unread_count"]);
                     return self.messages[at].replace(count) != Some(count);
                 }
-                let before = self.badge();
+                let before = (self.badge(), self.stowed_unread());
                 self.counts[at] = Some((num(&v["unread_count"]), num(&v["unread_unmuted_count"])));
-                return self.badge() != before;
+                return (self.badge(), self.stowed_unread()) != before;
             }
             "updateChatActiveStories" => {
                 let all = &v["active_stories"];
@@ -1681,6 +1700,9 @@ impl Dialogs {
                 d.positions(&c["positions"]);
                 d.last(&c["last_message"]);
                 let visible = d.listed();
+                if self.users.get(&d.peer).is_some_and(|u| u.gone) {
+                    nameless(&mut d);
+                }
                 self.items.insert(id, d);
                 return visible;
             }
@@ -1689,6 +1711,7 @@ impl Dialogs {
         let Some(d) = self.items.get_mut(&num(&v["chat_id"])) else {
             return false;
         };
+        let gone = self.users.get(&d.peer).is_some_and(|u| u.gone);
         let visible = d.listed();
         match kind(v) {
             "updateChatPosition" => d.position(&v["position"]),
@@ -1732,7 +1755,12 @@ impl Dialogs {
                     d.document.clear();
                 }
             }
-            "updateChatTitle" if !d.saved => d.title = string(&v["title"]).into(),
+            "updateChatTitle" if !d.saved => {
+                d.title = string(&v["title"]).into();
+                if gone {
+                    nameless(d);
+                }
+            }
             "updateChatLastMessage" => {
                 d.last(&v["last_message"]);
                 d.positions(&v["positions"])
@@ -2252,6 +2280,37 @@ fn only_audible_chats_outside_the_archive_turn_the_badge_red() {
     assert_eq!([1, d.badge(), 0].into_iter().max(), Some(2));
     assert!(d.update(&count("chatListMain", 0, 0)));
     assert_eq!(d.badge(), 1);
+    // The row of the archive shows how many of its chats wait, muted ones too.
+    assert_eq!(d.stowed_unread(), Some(1));
+    assert!(d.update(&count("chatListArchive", 2, 0)));
+    assert!(!d.update(&count("chatListArchive", 2, 0)));
+    assert_eq!(d.stowed_unread(), Some(2));
     assert!(d.update(&count("chatListArchive", 0, 0)));
     assert_eq!(d.badge(), 0);
+}
+#[test]
+fn the_chat_with_a_deleted_account_says_so() {
+    let gone = |id: i64| json!({"@type":"updateUser","user":{"id":id,"first_name":"","last_name":"","type":{"@type":"userTypeDeleted"}}});
+    let chat = |id: i64, title: &str| {
+        json!({"@type":"updateNewChat","chat":{"id":id,"title":title,"type":{"@type":"chatTypePrivate","user_id":id},
+            "positions":[{"list":{"@type":"chatListMain"},"order":"5"}]}})
+    };
+    let mut d = Dialogs::default();
+    let title = |d: &Dialogs, id: i64| d.items[&id].title.clone();
+    // Deleted long ago.
+    d.update(&gone(5));
+    d.update(&chat(5, ""));
+    assert_eq!(title(&d, 5), "Удалённый аккаунт");
+    d.update(&json!({"@type":"updateChatTitle","chat_id":5,"title":""}));
+    assert_eq!(title(&d, 5), "Удалённый аккаунт");
+    // Deleted now, whatever comes first.
+    d.update(&json!({"@type":"updateUser","user":{"id":6,"first_name":"Аня","type":{"@type":"userTypeRegular"}}}));
+    d.update(&chat(6, "Аня"));
+    d.update(&json!({"@type":"updateChatTitle","chat_id":6,"title":""}));
+    assert_eq!(title(&d, 6), "");
+    assert!(d.update(&gone(6)));
+    assert_eq!(title(&d, 6), "Удалённый аккаунт");
+    // A group may have the number of somebody, but nobody has deleted it.
+    d.update(&json!({"@type":"updateNewChat","chat":{"id":-7,"title":"","type":{"@type":"chatTypeBasicGroup","basic_group_id":5}}}));
+    assert_eq!(title(&d, -7), "");
 }

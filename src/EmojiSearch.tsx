@@ -369,6 +369,7 @@ export function SearchLine({
         // The moods beside it leave no place for more.
         placeholder={list.length || s.awaited ? "Поиск" : label}
         aria-label="Поиск эмодзи"
+        data-asking={s.asking || undefined}
         value={s.text}
         onChange={(e) => s.write(e.target.value)}
         onKeyDown={(e) => {
@@ -379,8 +380,15 @@ export function SearchLine({
           s.clear()
         }}
       />
-      {!s.text && (list.length > 0 || s.awaited) && (
-        <div className="moods" role="group" aria-label="Настроения">
+      {(list.length > 0 || s.awaited) && (
+        <div
+          className="moods"
+          role="group"
+          aria-label="Настроения"
+          // They give their place to what is written and come back softly to the same place.
+          inert={!!s.text}
+          data-away={!!s.text || undefined}
+        >
           <div onWheel={sideways}>
             {s.awaited && Array.from({ length: 7 }, (_, i) => <i key={i} />)}
             {list.map((m) => (

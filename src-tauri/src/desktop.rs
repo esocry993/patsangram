@@ -28,8 +28,11 @@ pub fn main_window(app: &AppHandle) -> tauri::Result<()> {
         .enable_clipboard_access()
         .on_navigation(stays)
         .on_new_window(elsewhere)
+        // It goes to its place first.
+        .visible(false)
         .build()?;
     dress(&window);
+    crate::seat::restore(&window, &profile(app)?);
     handed::listen(&window);
     Ok(())
 }
@@ -122,12 +125,44 @@ fn settled(own: PathBuf) -> PathBuf {
 
 fn dress(window: &WebviewWindow) {
     #[cfg(windows)]
-    crate::icon::dress(
-        &window.as_ref().window(),
-        window.scale_factor().unwrap_or(1.0),
-    );
+    {
+        crate::icon::dress(
+            &window.as_ref().window(),
+            window.scale_factor().unwrap_or(1.0),
+        );
+        let own = window.clone();
+        // Only the thread of a window may listen to what Windows tells it.
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(hwnd) = own.hwnd() {
+                unsafe {
+                    windows_sys::Win32::UI::Shell::SetWindowSubclass(hwnd.0 as _, Some(hush), 1, 0)
+                };
+            }
+        });
+    }
     #[cfg(not(windows))]
     let _ = window;
+}
+// Alt alone asks a window for its menu. There is none here, but Windows then waits for one of
+// its letters, and the next one that was typed made the sound of an error. It happened after
+// Alt+Shift, with which many change the language.
+#[cfg(windows)]
+unsafe extern "system" fn hush(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    message: u32,
+    what: usize,
+    more: isize,
+    _: usize,
+    _: usize,
+) -> isize {
+    use windows_sys::Win32::UI::{Shell::DefSubclassProc, WindowsAndMessaging as w};
+    // Alt with the space opens the menu with which a window is moved and closed, that one stays.
+    const SPACE: isize = 0x20;
+    match message {
+        w::WM_SYSCOMMAND if what as u32 & 0xfff0 == w::SC_KEYMENU && more != SPACE => 0,
+        w::WM_MENUCHAR => (w::MNC_CLOSE as isize) << 16,
+        _ => DefSubclassProc(hwnd, message, what, more),
+    }
 }
 
 // A build for a check may have another name, together with another identifier in TAURI_CONFIG.
@@ -250,6 +285,7 @@ pub struct Given {
     key: String,
     album: serde_json::Value,
     turn: u32,
+    full: bool,
 }
 static GIVEN: std::sync::Mutex<Option<Given>> = std::sync::Mutex::new(None);
 static TURN: AtomicU32 = AtomicU32::new(0);
@@ -292,6 +328,8 @@ async fn viewer_window(app: &AppHandle, slot: u32) -> Result<WebviewWindow, ()> 
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     DOCKED.lock().unwrap().take();
+    // What the last one was given may be of another account, this one would open it unseen.
+    GIVEN.lock().unwrap().take();
     let page = format!("index.html#view={}&account={slot}", "0".repeat(32));
     let window = WebviewWindowBuilder::new(app, "viewer", WebviewUrl::App(page.into()))
         .data_directory(profile(app).map_err(|_| ())?)
@@ -317,15 +355,34 @@ async fn viewer_window(app: &AppHandle, slot: u32) -> Result<WebviewWindow, ()> 
     OWNER.store(slot, Ordering::Relaxed);
     Ok(window)
 }
-// Large, in the middle of the screen where the program is, or as the last photo was left.
-fn seat(app: &AppHandle, window: &WebviewWindow, full: bool) -> tauri::Result<()> {
-    let was = window.is_fullscreen()?;
-    if was && !full {
+// Whether it really covers its screen. The window only remembers what it was told last.
+fn fills(window: &WebviewWindow) -> tauri::Result<bool> {
+    let (at, size) = (window.outer_position()?, window.outer_size()?);
+    Ok(window
+        .current_monitor()?
+        .is_some_and(|m| *m.position() == at && *m.size() == size))
+}
+fn cover(window: &WebviewWindow, full: bool) -> tauri::Result<()> {
+    if full && window.is_fullscreen()? && !fills(window)? {
         window.set_fullscreen(false)?;
     }
+    window.set_fullscreen(full)
+}
+// Over the whole screen where the program is, or large in the middle of it, as was chosen.
+fn seat(app: &AppHandle, window: &WebviewWindow, full: bool) -> tauri::Result<()> {
     let screen = app
         .get_webview_window("main")
         .and_then(|w| w.current_monitor().ok().flatten());
+    // The window is not closed between two photos, so it may still cover the screen. Given
+    // another size then it would be small and believe that it is not.
+    if window.is_fullscreen()? {
+        let here = window.current_monitor()?.map(|m| *m.position());
+        let same = screen.as_ref().is_none_or(|m| Some(*m.position()) == here);
+        if full && same && fills(window)? {
+            return Ok(());
+        }
+        window.set_fullscreen(false)?;
+    }
     if let Some(m) = screen {
         let (size, at) = (m.size(), m.position());
         let (w, h) = (size.width * 4 / 5, size.height * 41 / 50);
@@ -335,7 +392,7 @@ fn seat(app: &AppHandle, window: &WebviewWindow, full: bool) -> tauri::Result<()
         ))?;
         window.set_size(tauri::PhysicalSize::new(w, h))?;
     }
-    if full && !was {
+    if full {
         window.set_fullscreen(true)?;
     }
     Ok(())
@@ -371,17 +428,25 @@ pub async fn viewer(
     guard::picture(&w, &key, secret)?;
     let turn = TURN.fetch_add(1, Ordering::Relaxed) + 1;
     let text = album.to_string();
+    let _ = undock(&w);
+    // A window that is on the screen keeps its size, and its button has to know which one.
+    let seen = w.is_visible().unwrap_or(false);
+    let full = if seen {
+        w.is_fullscreen().unwrap_or(full)
+    } else {
+        full
+    };
     *GIVEN.lock().unwrap() = Some(Given {
         key: key.clone(),
         album,
         turn,
+        full,
     });
-    let _ = undock(&w);
     w.eval(format!(
-        "window.album={text};window.turn={turn};window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
+        "window.album={text};window.turn={turn};window.full={full};window.dispatchEvent(new CustomEvent('view',{{detail:'{key}'}}))"
     ))
     .map_err(|_| ())?;
-    if w.is_visible().unwrap_or(false) {
+    if seen {
         let _ = w.unminimize();
     } else {
         let _ = seat(&app, &w, full);
@@ -416,17 +481,24 @@ pub fn viewer_closes(window: &tauri::Window) {
         }
     });
 }
-// Returns whether the window takes the whole screen now.
+// The page says which size it wants, so that one press is always enough.
 #[tauri::command]
-pub async fn expand_viewer(window: WebviewWindow) -> Result<bool, ()> {
+pub async fn expand_viewer(window: WebviewWindow, full: bool) -> Result<(), ()> {
     if window.label() != "viewer" {
         return Err(());
     }
-    let full = !window.is_fullscreen().map_err(|_| ())?;
-    window.set_fullscreen(full).map_err(|_| ())?;
-    Ok(full)
+    cover(&window, full).map_err(|_| ())
 }
-// The page draws the bar of the main window itself, see Frame.tsx.
+// Whose photos the window shows.
+pub fn shows(slot: u32) -> bool {
+    OWNER.load(Ordering::Relaxed) == slot
+}
+// The page draws the bar of the main window itself, see Frame.tsx. The button has to know
+// what it would do now.
+#[tauri::command]
+pub async fn whole(window: WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
 #[tauri::command]
 pub async fn frame(window: WebviewWindow, act: String) -> Result<(), ()> {
     if window.label() != "main" {

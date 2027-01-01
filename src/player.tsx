@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
-import { onLeave } from "./ipc"
+import { account, onLeave } from "./ipc"
 import { Icon } from "./icons"
 import { command } from "./inbox"
 import { picture, quietly } from "./native"
@@ -112,6 +112,8 @@ export function park(video: HTMLVideoElement) {
   wings.append(video)
 }
 let turn = 0
+// Two messages may be downloading at once. Only the last one asked for may start.
+let choice = 0
 let fetching = false
 function set(patch: Partial<Playing>) {
   track = { ...track, ...patch }
@@ -182,6 +184,7 @@ export const smooth = (now: Playing) => (now.playing && !preview) || undefined
 const AROUND = 40
 export function toggle(sound: Sound, queue: Sound[] = [sound]) {
   if (audio && track.id === sound.id && !track.failed) {
+    choice++
     if (preview) return
     if (track.busy) return stop()
     if (audio.paused) play(audio)
@@ -192,6 +195,7 @@ export function toggle(sound: Sound, queue: Sound[] = [sound]) {
 }
 async function start(sound: Sound, queue: Sound[]) {
   const a = element(sound.round)
+  choice++
   const mine = ++turn
   const kind = sound.kind ?? "voice"
   set({
@@ -241,7 +245,9 @@ export function step(by: number) {
   return true
 }
 export function stop(id?: string) {
-  if (!audio || (id && track.id !== id)) return
+  if (id && track.id !== id) return
+  choice++
+  if (!audio) return
   turn++
   if (fetching && track.sound)
     void command({ kind: "cancel", key: track.sound.key }).catch(() => {})
@@ -249,6 +255,7 @@ export function stop(id?: string) {
   set(idle)
 }
 onLeave(() => {
+  choice++
   turn++
   release()
   set(idle)
@@ -266,7 +273,12 @@ export function speed() {
   if (audio) audio.playbackRate = rate
   set({ rate })
 }
+// The bar and the large player may be opened and closed while the sound is off.
+const before = new Map<string, number>()
+const volumeKey = (kind: Kind) => account() + "/" + kind
 export function loud(kind: Kind, level: number) {
+  const previous = settings()[kind]
+  if (!level && previous) before.set(volumeKey(kind), previous)
   change({ [kind]: level })
   if (audio && (track.sound?.kind ?? "voice") === kind) audio.volume = level
 }
@@ -452,7 +464,7 @@ export function useListen({
 }: Pick<Playable, "sound" | "start" | "played"> & { failed: boolean }) {
   const mine = useTrack(sound.id).id === sound.id
   const pending = useRef<number | undefined>(undefined)
-  const wait = () => void (pending.current = turn)
+  const wait = () => void (pending.current = ++choice)
   const forget = () => void (pending.current = undefined)
   const listen = () => {
     if (start && !mine) {
@@ -465,7 +477,7 @@ export function useListen({
   }
   useEffect(() => {
     if (pending.current === undefined) return
-    if (failed || mine || pending.current !== turn) forget()
+    if (failed || mine || pending.current !== choice) forget()
     else if (sound.ready) {
       forget()
       listen()
@@ -718,9 +730,6 @@ export function Loud({
   below?: boolean
 }) {
   const level = useSettings()[kind]
-  // What the sound comes back to when it is turned on again.
-  const before = useRef(1)
-  if (level > 0) before.current = level
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     // React listens to the wheel passively, and the list under it would scroll.
@@ -738,7 +747,9 @@ export function Loud({
       <button
         className="flat"
         aria-label={level ? "Выключить звук" : "Включить звук"}
-        onClick={() => loud(kind, level ? 0 : before.current)}
+        onClick={() =>
+          loud(kind, level ? 0 : (before.get(volumeKey(kind)) ?? 1))
+        }
       >
         <Icon name={level ? "volume" : "mute"} size={size} />
       </button>

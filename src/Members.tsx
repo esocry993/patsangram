@@ -150,6 +150,8 @@ export function Members({
               key={key}
               aria-pressed={list === key}
               onClick={() => {
+                // Nothing asks for the same list again, it would stay empty.
+                if (key === list) return
                 setRows(undefined)
                 setList(key)
               }}

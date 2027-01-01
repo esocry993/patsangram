@@ -53,14 +53,14 @@ pub enum Command {
         chat: i64,
         thread: Option<i64>,
         file: i64,
-        answer: Option<i64>,
+        answer: Option<sending::Answer>,
     },
     // One of the GIFs that were shown, by the key of its file.
     Gif {
         chat: i64,
         thread: Option<i64>,
         key: String,
-        answer: Option<i64>,
+        answer: Option<sending::Answer>,
     },
     SaveGif {
         key: String,
@@ -72,7 +72,7 @@ pub enum Command {
         audio: String,
         duration: u32,
         waveform: String,
-        answer: Option<i64>,
+        answer: Option<sending::Answer>,
     },
     // A round video message, MP4 with H.264.
     Round {
@@ -81,7 +81,7 @@ pub enum Command {
         video: String,
         duration: u32,
         length: u32,
-        answer: Option<i64>,
+        answer: Option<sending::Answer>,
     },
     // A button of the keyboard that a bot has put under the message line.
     Press {
@@ -269,6 +269,14 @@ pub enum Command {
     Open {
         chat: i64,
     },
+    // A chat is being pressed in the list: it is opened ahead, and what was open stays whole.
+    Touch {
+        chat: i64,
+    },
+    // The press was a click: the chat before goes.
+    Settle,
+    // The press was something else: the chat before is open again, as if nothing had been.
+    Release,
     Back,
     // Open a private chat from a profile, even if it is not in the list.
     Chat {
@@ -289,7 +297,7 @@ pub enum Command {
         text: String,
         #[serde(default)]
         entities: Vec<Value>,
-        answer: Option<i64>,
+        answer: Option<sending::Answer>,
         #[serde(default)]
         quote: Option<sending::Quote>,
         // What was staged before, in this order.
@@ -334,7 +342,7 @@ pub enum Command {
         text: String,
         #[serde(default)]
         entities: Vec<Value>,
-        answer: Option<i64>,
+        answer: Option<sending::Answer>,
     },
     #[serde(skip)]
     Stage {
@@ -419,6 +427,9 @@ pub struct Message {
     topic: Value,
     avatar: i64,
     reply: i64,
+    // The answered message of another chat: what Telegram tells about it.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    abroad: Value,
     text: String,
     edited: bool,
     state: &'static str,
@@ -478,6 +489,8 @@ pub struct Inbox {
     folders: Vec<Folder>,
     // Whether there may be more archived chats.
     stowed: bool,
+    // How many of them have something unread, nothing until Telegram has told it.
+    stowed_unread: Option<i64>,
     // Pinned messages of the open chat, the newest first.
     pins: Vec<Value>,
     // The keyboard of a bot under the message line.
@@ -488,6 +501,9 @@ pub struct Inbox {
     // Files outside the open chat, by key.
     #[serde(skip)]
     shelf: Arc<HashMap<String, Attachment>>,
+    // Files of the chat that is still seen while the next one is being pressed.
+    #[serde(skip)]
+    before: Vec<Attachment>,
 }
 impl Inbox {
     pub fn calling(&self) -> bool {
@@ -499,6 +515,7 @@ impl Inbox {
             .filter_map(|m| m.attachment.as_ref())
             .find(|f| f.key == key && f.ready)
             .or_else(|| self.shelf.get(key).filter(|f| f.ready))
+            .or_else(|| self.before.iter().find(|f| f.key == key && f.ready))
             .cloned()
     }
 }
@@ -575,6 +592,9 @@ pub struct Model {
     thread: Thread,
     // The exact channel window, including pages loaded above a jump.
     channel: Option<Thread>,
+    // What was open before the chat that is being pressed, see near.rs.
+    before: Option<Thread>,
+    touching: bool,
     opening: Option<(u64, i64, Reply)>,
     // For the chat that is being opened, see Thread::mark.
     mark: i64,
@@ -589,6 +609,8 @@ pub struct Model {
     // How many answers a post still waits for.
     parts: HashMap<u64, usize>,
     pub dirty: bool,
+    // The next snapshot shows another chat.
+    pub urgent: bool,
 }
 impl Model {
     pub fn active(&self) -> i64 {
@@ -668,6 +690,7 @@ impl Model {
             quick: self.quick.clone(),
             giving: self.dialogs.giving(t.chat),
             stowed: self.dialogs.vault_more(),
+            stowed_unread: self.dialogs.stowed_unread(),
             pins: t.pins.clone(),
             keyboard: t.keyboard.clone(),
             // One message may be protected in a chat that is not.
@@ -676,6 +699,12 @@ impl Model {
                     .values()
                     .any(|m| m.attachment.as_ref().is_some_and(|a| a.locked)),
             shelf: self.shelf.items.clone(),
+            before: self
+                .before
+                .iter()
+                .flat_map(|t| t.rows.values())
+                .filter_map(|m| m.attachment.clone())
+                .collect(),
         }
     }
     // Called when the snapshot has been published.
@@ -971,8 +1000,13 @@ impl Model {
             }
             Command::Jump { chat, id } if id >= 0 && self.dialogs.items.contains_key(&chat) => {
                 let mark = std::mem::take(&mut self.mark);
+                // Comments have a way back of their own.
+                let touching =
+                    std::mem::take(&mut self.touching) && self.thread.discussion.is_none();
                 self.cancel_comments();
                 self.channel = None;
+                self.settle_touch();
+                self.urgent = true;
                 if current != 0 {
                     send(json!({"@type":"closeChat","chat_id":current}))
                 }
@@ -986,7 +1020,11 @@ impl Model {
                 } else {
                     Default::default()
                 };
-                self.near.keep(last);
+                if touching && chat != current {
+                    self.before = Some(last)
+                } else {
+                    self.near.keep(last)
+                }
                 // A chat that was open lately is shown at once and then compared with Telegram.
                 let ready = if id == 0 { self.near.take(chat) } else { None };
                 // Only its end is kept. The first unread may be farther up than that.
@@ -1120,9 +1158,17 @@ impl Model {
                 self.mark = if d.unread > 0 { d.seen } else { 0 };
                 return self.command((Command::Jump { chat, id: 0 }, reply), send);
             }
+            Command::Touch { chat } if chat != current && self.dialogs.available(chat) => {
+                self.touching = true;
+                return self.command((Command::Open { chat }, reply), send);
+            }
+            Command::Settle => self.settle_touch(),
+            Command::Release => self.release_touch(send),
             Command::Back if self.opening.is_some() => self.cancel_comments(),
             Command::Back if self.channel.is_some() => self.leave_comments(&mut send),
             Command::Back => {
+                self.settle_touch();
+                self.urgent = true;
                 if current != 0 {
                     send(json!({"@type":"closeChat","chat_id":current}))
                 }
@@ -1341,15 +1387,20 @@ impl Model {
         q["@extra"] = json!({"done":self.serial});
         send(q)
     }
-    fn answerable(&self, answer: Option<i64>) -> bool {
-        answer.is_none_or(|id| {
+    fn answerable(&self, answer: Option<sending::Answer>) -> bool {
+        answer.is_none_or(|a| match a {
             // An old message may be not loaded, Telegram knows it better.
-            id > 0
-                && self
-                    .thread
-                    .rows
-                    .get(&id)
-                    .is_none_or(|m| m.state == "sent" && m.deleted == 0)
+            sending::Answer::Here(id) => {
+                id > 0
+                    && self
+                        .thread
+                        .rows
+                        .get(&id)
+                        .is_none_or(|m| m.state == "sent" && m.deleted == 0)
+            }
+            sending::Answer::There { chat, id } => {
+                id > 0 && self.dialogs.items.get(&chat).is_some_and(|d| !d.protected)
+            }
         })
     }
     fn insert(&mut self, m: &Value, failed: bool) {
@@ -1482,17 +1533,7 @@ impl Model {
             payloads: bots::payloads(&m["reply_markup"]),
             topic: m["topic_id"].clone(),
             from: num(&from["user_id"]),
-            forward: match kind(origin) {
-                "messageOriginUser" => self
-                    .dialogs
-                    .name(&json!({"user_id":origin["sender_user_id"]})),
-                "messageOriginHiddenUser" => string(&origin["sender_name"]).into(),
-                "messageOriginChat" => self
-                    .dialogs
-                    .name(&json!({"chat_id":origin["sender_chat_id"]})),
-                "messageOriginChannel" => self.dialogs.name(&json!({"chat_id":origin["chat_id"]})),
-                _ => String::new(),
-            },
+            forward: self.source(origin),
             origin: match kind(origin) {
                 "messageOriginUser" => json!({"user":origin["sender_user_id"]}),
                 "messageOriginChat" => json!({"chat":origin["sender_chat_id"],"id":0}),
@@ -1512,11 +1553,46 @@ impl Model {
             } else {
                 0
             },
+            abroad: self.abroad(&m["reply_to"], chat),
             text: body(once(m).as_ref().unwrap_or(&m["content"])),
             edited: num(&m["edit_date"]) > 0 || m["edited"] == true,
             state,
             sponsor: None,
         }
+    }
+    // Who has written what was forwarded or answered.
+    fn source(&self, origin: &Value) -> String {
+        match kind(origin) {
+            "messageOriginUser" => self
+                .dialogs
+                .name(&json!({"user_id":origin["sender_user_id"]})),
+            "messageOriginHiddenUser" => string(&origin["sender_name"]).into(),
+            "messageOriginChat" => self
+                .dialogs
+                .name(&json!({"chat_id":origin["sender_chat_id"]})),
+            "messageOriginChannel" => self.dialogs.name(&json!({"chat_id":origin["chat_id"]})),
+            _ => String::new(),
+        }
+    }
+    // An answer to a message of another chat. That one may be out of reach: then only the words
+    // and the name that came with the answer are known.
+    fn abroad(&self, to: &Value, chat: i64) -> Value {
+        let from = num(&to["chat_id"]);
+        if kind(to) != "messageReplyToMessage" || from == chat {
+            return Value::Null;
+        }
+        let known = self.dialogs.items.contains_key(&from);
+        let mut name = self.source(&to["origin"]);
+        if name.is_empty() && known {
+            name = self.dialogs.name(&json!({"chat_id":from}))
+        }
+        let words = match string(&to["quote"]["text"]["text"]) {
+            "" if to["content"].is_object() => {
+                caption(&to["content"]).unwrap_or_else(|| body(&to["content"]))
+            }
+            words => words.into(),
+        };
+        json!({"chat":if known {from} else {0},"id":num(&to["message_id"]),"name":name,"text":words})
     }
     // A file of a message has come, or could not.
     fn brought(&mut self, key: &str, v: &Value) {
@@ -2222,6 +2298,7 @@ mod tests {
         assert!(opened, "No eligible dialog loaded");
         assert!(loaded, "No history loaded");
     }
+    use sending::Answer;
     fn model() -> Model {
         let mut model = Model::default();
         for id in [1, 2] {
@@ -2563,7 +2640,7 @@ mod tests {
         };
         assert_eq!(ids(&m), [(10, false), (11, true)]);
         // A deleted message cannot be answered, edited or reported as read.
-        assert!(!m.answerable(Some(11)) && m.answerable(Some(10)));
+        assert!(!m.answerable(Some(Answer::Here(11))) && m.answerable(Some(Answer::Here(10))));
         assert!(m
             .action_query(1, 11, Action::Delete { revoke: false })
             .is_none());
@@ -2714,7 +2791,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             rights,
-            json!({"edit":true,"copy":false,"forward":false,"local":true,"all":false,"read":false,"pin":false,"stats":false})
+            json!({"edit":true,"copy":false,"forward":false,"local":true,"all":false,"read":false,"pin":false,"stats":false,"elsewhere":false})
         );
     }
     #[test]
@@ -2897,6 +2974,27 @@ mod tests {
         // A sticker goes only to the open chat.
         m.command((Command::Back, oneshot::channel().0), |_| {});
         m.command((pick(), oneshot::channel().0), |_| panic!());
+    }
+    #[test]
+    fn a_reaction_is_drawn_by_the_picture_of_telegram() {
+        let mut m = model();
+        let Some(Query::Ask(q, Step::Mood)) = m.inspect_query(Inspect::Mood { emoji: "❤".into() })
+        else {
+            panic!()
+        };
+        assert_eq!(q, json!({"@type":"getEmojiReaction","emoji":"❤"}));
+        assert!(m
+            .inspect_query(Inspect::Mood { emoji: "".into() })
+            .is_none());
+        let still = json!({"@type":"emojiReaction","emoji":"❤","static_icon":{"sticker":{"id":31},
+            "format":{"@type":"stickerFormatWebp"},"emoji":"❤"}});
+        let Some(Query::Ask(q, _)) = m.inspected(Step::Mood, &still) else {
+            panic!()
+        };
+        assert_eq!(q["file_id"], 31);
+        // Not every emoji is a reaction.
+        let none = json!({"@type":"error","code":404});
+        assert!(m.inspected(Step::Mood, &none).is_none());
     }
     #[test]
     fn voice_input_and_temp_lifetime() {
@@ -3360,19 +3458,40 @@ mod tests {
             |_| {},
         );
         let mut q = Value::Null;
-        let answer = |id| Command::Send {
+        let to = |answer, quote| Command::Send {
             thread: None,
             entities: vec![],
             chat: 1,
             text: "response".into(),
-            answer: Some(id),
-            quote: None,
+            answer: Some(answer),
+            quote,
             attachments: vec![],
             raw: false,
             apart: false,
             plain: false,
             how: Default::default(),
         };
+        let answer = |id| to(Answer::Here(id), None);
+        let mut q2 = Value::Null;
+        // A message of another chat is answered by the chat it is in, together with the words.
+        let words: sending::Quote =
+            serde_json::from_value(json!({"text":"слова","entities":[],"position":2})).unwrap();
+        let there = serde_json::from_value(json!({"chat":2,"id":9})).unwrap();
+        assert_eq!(there, Answer::There { chat: 2, id: 9 });
+        m.command((to(there, Some(words)), oneshot::channel().0), |v| q2 = v);
+        let whom = &q2["reply_to"];
+        assert_eq!(whom["@type"], "inputMessageReplyToExternalMessage");
+        assert_eq!((num(&whom["chat_id"]), num(&whom["message_id"])), (2, 9));
+        assert_eq!(whom["quote"]["text"]["text"], "слова");
+        assert_eq!(q2["chat_id"], 1);
+        // Not of a chat that is unknown, and not what may not be taken out of its chat.
+        for chat in [3, 2] {
+            m.dialogs.items.get_mut(&2).unwrap().protected = true;
+            let (tx, mut rx) = oneshot::channel();
+            m.command((to(Answer::There { chat, id: 9 }, None), tx), |_| panic!());
+            assert!(rx.try_recv().unwrap().is_err());
+        }
+        m.dialogs.items.get_mut(&2).unwrap().protected = false;
         m.command((answer(7), oneshot::channel().0), |v| q = v);
         assert_eq!(q["reply_to"]["message_id"], 7);
         assert_eq!(q["reply_to"]["@type"], "inputMessageReplyToMessage");
@@ -3383,6 +3502,57 @@ mod tests {
         m.command((answer(7), oneshot::channel().0), |_| {
             panic!("deleted message")
         });
+    }
+    #[test]
+    fn an_answer_to_another_chat_tells_what_it_is_about() {
+        let mut m = model();
+        m.event(
+            &json!({"@type":"updateChatTitle","chat_id":2,"title":"Новости"}),
+            |_| {},
+        );
+        let mut put = |id: i64, to: Value| {
+            let mut v = msg(id);
+            v["reply_to"] = to;
+            m.event(&json!({"@type":"updateNewMessage","message":v}), |_| {});
+            let m = &m.thread.rows[&id];
+            (m.reply, m.abroad.clone())
+        };
+        let (reply, abroad) = put(
+            21,
+            json!({"@type":"messageReplyToMessage","chat_id":2,"message_id":9,
+            "quote":{"text":{"text":"слова"}},"content":{"@type":"messageText","text":{"text":"Все слова"}}}),
+        );
+        assert_eq!(reply, 0);
+        assert_eq!(
+            (num(&abroad["chat"]), num(&abroad["id"]), string(&abroad["text"])),
+            (2, 9, "слова")
+        );
+        // Of a chat that is not here only the words and the name are known.
+        let (_, abroad) = put(
+            22,
+            json!({"@type":"messageReplyToMessage","chat_id":-5,"message_id":9,
+            "origin":{"@type":"messageOriginHiddenUser","sender_name":"Кто-то"},
+            "content":{"@type":"messageText","text":{"text":"Все слова"}}}),
+        );
+        assert_eq!(
+            (num(&abroad["chat"]), string(&abroad["name"]), string(&abroad["text"])),
+            (0, "Кто-то", "Все слова")
+        );
+        let (reply, abroad) = put(
+            23,
+            json!({"@type":"messageReplyToMessage","chat_id":1,"message_id":21}),
+        );
+        assert!(reply == 21 && abroad.is_null());
+        // The unfinished answer is the same on the other devices.
+        let draft = m
+            .draft(1, None, "", vec![], Some(Answer::There { chat: 2, id: 9 }))
+            .unwrap();
+        m.event(
+            &json!({"@type":"updateChatDraftMessage","chat_id":1,"draft_message":draft["draft_message"]}),
+            |_| {},
+        );
+        let seen = serde_json::to_value(&m.dialogs.items[&1].draft).unwrap();
+        assert_eq!((num(&seen["answer"]), num(&seen["from"])), (9, 2));
     }
     #[test]
     fn send_ack_and_replace() {

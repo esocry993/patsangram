@@ -10,13 +10,21 @@ import { drawAhead } from "./EmojiSearch"
 import { column } from "./flow"
 import { useFarewell, useVacancy } from "./motion"
 import { AccountList, short } from "./AccountList"
-import { arrived, folded, keepFolded, useAccounts, whyNot } from "./roster"
+import {
+  arrived,
+  folded,
+  keepFolded,
+  session,
+  useAccounts,
+  whyNot,
+} from "./roster"
 import {
   command,
   commentCount,
   explain,
   useInbox,
   type Message,
+  type Quote,
   type View,
 } from "./inbox"
 import { Avatar, Face } from "./Avatar"
@@ -31,7 +39,7 @@ import { ChatMenu } from "./ChatMenu"
 import { tones, useSign } from "./Backdrop"
 import { Manage } from "./Channel"
 import { WallSheet } from "./ChatWall"
-import { blank, Composer, Silent, type Work } from "./Composer"
+import { blank, Composer, Silent, type Work, type Drafts } from "./Composer"
 import { Contact } from "./Contact"
 import { Give, type Someone } from "./GiftCard"
 import { SendGift } from "./GiftShop"
@@ -54,8 +62,10 @@ import { quietly } from "./native"
 import { SettingsView, type Section } from "./SettingsView"
 import { StarsHome } from "./Ledger"
 import { RoomView, Unreachable, type Invited } from "./RoomView"
+import { moods } from "./Reactions"
 import { Sidebar } from "./Sidebar"
 import { Splash } from "./Splash"
+import { Coming, Held, useStage } from "./talks"
 import { Timeline } from "./Timeline"
 import { HANDOVER } from "./Viewer"
 import { Follow } from "./Follow"
@@ -98,23 +108,44 @@ type Window =
   | { kind: "search"; text: string; here: boolean }
 
 // What was being written and what was chosen to be sent waits for the account to come back.
-const works = new Map<number, Record<string, Work>>()
+type Book = { owner: number; work: Record<string, Work>; drafts: Drafts }
+const works = new WeakMap<object, Book>()
+const emptyBook = (owner: number): Book => ({
+  owner,
+  work: {},
+  drafts: new Map(),
+})
+// An answer may come when its account is out of sight, or is shown once more.
+const books = new Map<object, (patch: (old: Book) => Book) => void>()
+function amend(slot: object, patch: (old: Book) => Book) {
+  const open = books.get(slot)
+  const closed = works.get(slot)
+  if (open) open(patch)
+  else if (closed) works.set(slot, patch(closed))
+}
 
 export function Messenger({ network, authError }: Props) {
   const { data, error, act } = useInbox()
   const s = useSettings()
-  const [work, setWork] = useState(() => works.get(account()) ?? {})
+  const [slot] = useState(session)
+  const [book, setBook] = useState(() => works.get(slot) ?? emptyBook(0))
+  // The inbox may learn who entered before the list of accounts does.
+  // Nobody is there while the program connects again, and what was written stays.
+  if (data?.me && data.me !== book.owner)
+    setBook(book.owner ? emptyBook(data.me) : { ...book, owner: data.me })
+  const { work, drafts } = book
   const [incoming, offer] = useState<{
     chat: number
     draft: string
     entities?: import("./format").Entity[]
   }>()
-  const writing = useRef(work)
-  writing.current = work
-  useEffect(() => {
-    const slot = account()
-    return () => void works.set(slot, writing.current)
-  }, [])
+  useLayoutEffect(() => {
+    if (book.owner) works.set(slot, book)
+  }, [slot, book])
+  useLayoutEffect(() => {
+    books.set(slot, setBook)
+    return () => void books.delete(slot)
+  }, [slot])
   // The other account may step back now, see roster.ts.
   const there = !!data
   useLayoutEffect(() => {
@@ -184,6 +215,13 @@ export function Messenger({ network, authError }: Props) {
     }, 15000)
     return () => clearTimeout(timer)
   }, [pending])
+  // The pictures of the reactions come while nobody waits for them.
+  const here = !!data?.me
+  useEffect(() => {
+    if (!here) return
+    const timer = setTimeout(() => void moods(), 4000)
+    return () => clearTimeout(timer)
+  }, [here])
   // The messages that are being chosen, only in the open chat.
   const [picks, setPicks] = useState<Set<number>>()
   useEffect(() => setPicks(undefined), [key])
@@ -196,12 +234,23 @@ export function Messenger({ network, authError }: Props) {
   // The chat of the list: the comments under a post belong to its channel.
   const listed = useRef(0)
   if (!discussion) listed.current = chat
+  const now = data && selected ? listed.current : 0
+  // See talks.tsx. What is being chosen or may not be copied stays alone.
+  const stage = useStage(now, !discussion && !picks && !selected?.protected)
+  const coming = stage.front !== now
   const tongue = useInterpreter(selected, data?.messages ?? [])
   // A channel has a colour of its own.
   const tone = selected?.kind === "channel" ? selected.tone : undefined
   const sign = useSign(selected?.sign, tone ?? 0)
   const change = (id: string) => (patch: (old: Work) => Work) =>
-    setWork((old) => ({ ...old, [id]: patch(old[id] ?? blank) }))
+    amend(slot, (old) =>
+      old.owner === book.owner
+        ? {
+            ...old,
+            work: { ...old.work, [id]: patch(old.work[id] ?? blank) },
+          }
+        : old,
+    )
   // A chat outside the list may bring a draft with its first snapshot.
   useEffect(() => {
     if (!incoming) return
@@ -223,6 +272,7 @@ export function Messenger({ network, authError }: Props) {
   }, [incoming, key, selected?.id])
   const open = (id: number) => {
     if (discussion && id === discussion.channel) return leave()
+    if (stage.settle(id)) return
     if (thread || chat !== id || data?.anchor) act({ kind: "open", chat: id })
   }
   useEffect(() => {
@@ -311,6 +361,23 @@ export function Messenger({ network, authError }: Props) {
       (e) => (e === "privacy" ? unreachable(user) : setNotice(explain(e))),
     )
   }
+  // The answer to a message of this chat is written in another one.
+  const answerIn = (to: number, id: number, quote?: Quote) => {
+    const theirs = data?.dialogs.find((d) => d.id === to)?.draft
+    change(String(to))((old) => ({
+      ...old,
+      // A chat that was not opened yet may have an unfinished message too.
+      draft:
+        work[to] || !theirs
+          ? old.draft
+          : { text: theirs.text, entities: theirs.entities },
+      answer: id,
+      from: to === chat ? undefined : chat,
+      quote,
+      editing: undefined,
+    }))
+    open(to)
+  }
   const write = (user: number) => {
     close()
     command({ kind: "chat", user }).catch(() =>
@@ -336,6 +403,9 @@ export function Messenger({ network, authError }: Props) {
     data?.older &&
     data.messages.find((m) => thread.roots.includes(m.id))
   const wall = s.chatWalls && data?.wall?.ready ? data.wall : undefined
+  // That of the chat that is seen.
+  const behind = useRef(wall)
+  if (!coming) behind.current = wall
   const picked =
     window_?.kind === "chat" || window_?.kind === "peek"
       ? data?.dialogs.find((d) => d.id === window_.id)
@@ -347,7 +417,9 @@ export function Messenger({ network, authError }: Props) {
         <Sidebar
           data={data}
           network={network}
+          shown={stage.front}
           open={open}
+          touch={stage.touch}
           menu={() => show({ kind: "menu" })}
           opened={window_?.kind === "menu"}
           story={() => show({ kind: "story" })}
@@ -361,220 +433,252 @@ export function Messenger({ network, authError }: Props) {
               ? show({ kind: "profile", id })
               : act({ kind: "visit", chat: id })
           }
-          peek={(id) => show({ kind: "peek", id })}
+          peek={(id) => {
+            stage.release()
+            show({ kind: "peek", id })
+          }}
           stowed={() => void command({ kind: "stowed" }).catch(() => {})}
           find={(text) => show({ kind: "search", text, here: false })}
           more={() => act({ kind: "more" })}
           report={setNotice}
         />
         {data && selected ? (
-          <div
-            ref={column}
-            data-chat={listed.current}
-            className={"conversation" + (tone === undefined ? "" : " tinted")}
-            style={
-              tone === undefined
-                ? undefined
-                : ({
-                    "--tone": tones[tone],
-                    "--sign": sign && `url("${sign}")`,
-                  } as React.CSSProperties)
-            }
-          >
-            <Walls own={wall} chat={listed.current} />
-            <Walls own={wall} chat={listed.current} edge />
-            {discussion ? (
-              // Another head, not the same one with other words in it: they change places.
-              <header key="talk" className="chat-head discussion-head">
-                <button
-                  className="person"
-                  aria-label="Назад в канал"
-                  onClick={leave}
+          <div className="talks">
+            <Walls own={behind.current} chat={stage.front} />
+            <Walls own={behind.current} chat={stage.front} edge />
+            {coming && <Held key={stage.front} frozen />}
+            <Held key={now}>
+              <Coming value={coming}>
+                <div
+                  ref={column}
+                  data-chat={now}
+                  data-coming={coming || undefined}
+                  className={
+                    "conversation" + (tone === undefined ? "" : " tinted")
+                  }
+                  style={
+                    tone === undefined
+                      ? undefined
+                      : ({
+                          "--tone": tones[tone],
+                          "--sign": sign && `url("${sign}")`,
+                        } as React.CSSProperties)
+                  }
                 >
-                  <Icon name="back" />
-                  <span className="detail">
-                    <b>Комментарии</b>
-                    <small>
-                      {!thread
-                        ? "Открываем обсуждение…"
-                        : data.typing
-                          ? [data.typing.name, data.typing.action].join(" ")
-                          : commentCount(thread.count)}
-                    </small>
-                  </span>
-                </button>
-              </header>
-            ) : (
-              <header key={"head" + listed.current} className="chat-head">
-                <span className="head-side">
-                  <button
-                    className="flat back"
-                    onClick={() => act({ kind: "back" })}
-                    aria-label="К списку чатов"
-                  >
-                    <Icon name="back" />
-                  </button>
-                </span>
-                <button
-                  key={selected.id}
-                  className="person"
-                  aria-label="Открыть профиль"
-                  onClick={() => show({ kind: "profile", id: selected.id })}
-                >
-                  <Avatar chat={selected} />
-                  <span className="detail">
-                    <b dir="auto" className="with-badge">
-                      <span>{clean(selected.title) || "Без имени"}</span>
-                      <Badge who={selected} />
-                    </b>
-                    <Status
-                      network={network}
-                      saved={selected.saved}
-                      presence={data.presence}
-                      typing={data.typing}
-                    />
-                  </span>
-                </button>
-                <span className="head-side">
-                  <button
-                    className="flat"
-                    title="Поиск в чате (Ctrl+F)"
-                    aria-label="Поиск в чате"
-                    onClick={() =>
-                      show({ kind: "search", text: "", here: true })
-                    }
-                  >
-                    <Icon name="search" />
-                  </button>
-                  {selected.kind === "user" &&
-                    !selected.saved &&
-                    data.presence.kind !== "bot" &&
-                    data.presence.kind !== "service" && (
+                  {discussion ? (
+                    // Another head, not the same one with other words in it: they change places.
+                    <header key="talk" className="chat-head discussion-head">
                       <button
-                        className="flat"
-                        title="Позвонить"
-                        aria-label="Позвонить"
-                        onClick={() => call(selected.peer, false)}
+                        className="person"
+                        aria-label="Назад в канал"
+                        onClick={leave}
                       >
-                        <Icon name="phone" />
+                        <Icon name="back" />
+                        <span className="detail">
+                          <b>Комментарии</b>
+                          <small>
+                            {!thread
+                              ? "Открываем обсуждение…"
+                              : data.typing
+                                ? [data.typing.name, data.typing.action].join(
+                                    " ",
+                                  )
+                                : commentCount(thread.count)}
+                          </small>
+                        </span>
                       </button>
-                    )}
-                  <button
-                    className="flat"
-                    title="Действия с чатом"
-                    aria-label="Действия с чатом"
-                    aria-haspopup="menu"
-                    onClick={(e) => {
-                      const box = e.currentTarget.getBoundingClientRect()
-                      show({
-                        kind: "head",
-                        at: { x: box.right - 250, y: box.bottom + 4 },
+                    </header>
+                  ) : (
+                    <header key={"head" + listed.current} className="chat-head">
+                      <span className="head-side">
+                        <button
+                          className="flat back"
+                          onClick={() => act({ kind: "back" })}
+                          aria-label="К списку чатов"
+                        >
+                          <Icon name="back" />
+                        </button>
+                      </span>
+                      <button
+                        key={selected.id}
+                        className="person"
+                        aria-label="Открыть профиль"
+                        onClick={() =>
+                          show({ kind: "profile", id: selected.id })
+                        }
+                      >
+                        <Avatar chat={selected} />
+                        <span className="detail">
+                          <b dir="auto" className="with-badge">
+                            <span>{clean(selected.title) || "Без имени"}</span>
+                            <Badge who={selected} />
+                          </b>
+                          <Status
+                            network={network}
+                            saved={selected.saved}
+                            presence={data.presence}
+                            typing={data.typing}
+                          />
+                        </span>
+                      </button>
+                      <span className="head-side">
+                        <button
+                          className="flat"
+                          title="Поиск в чате (Ctrl+F)"
+                          aria-label="Поиск в чате"
+                          onClick={() =>
+                            show({ kind: "search", text: "", here: true })
+                          }
+                        >
+                          <Icon name="search" />
+                        </button>
+                        {selected.kind === "user" &&
+                          !selected.saved &&
+                          data.presence.kind !== "bot" &&
+                          data.presence.kind !== "service" && (
+                            <button
+                              className="flat"
+                              title="Позвонить"
+                              aria-label="Позвонить"
+                              onClick={() => call(selected.peer, false)}
+                            >
+                              <Icon name="phone" />
+                            </button>
+                          )}
+                        <button
+                          className="flat"
+                          title="Действия с чатом"
+                          aria-label="Действия с чатом"
+                          aria-haspopup="menu"
+                          onClick={(e) => {
+                            const box = e.currentTarget.getBoundingClientRect()
+                            show({
+                              kind: "head",
+                              at: { x: box.right - 250, y: box.bottom + 4 },
+                            })
+                          }}
+                        >
+                          <Icon name="dots3" />
+                        </button>
+                      </span>
+                    </header>
+                  )}
+                  <PlayerBar jump={jump} />
+                  {thread && root && (
+                    <div className="pinned">
+                      <button
+                        className="pin-main"
+                        onClick={() => locate(thread.id)}
+                      >
+                        <span className="pin-text">
+                          <b>
+                            {clean(root.forward || root.sender) || "Публикация"}
+                          </b>
+                          <small dir="auto">
+                            {clean(root.caption || root.text)}
+                          </small>
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                  {data.pins.length > 0 && (
+                    <Pinned
+                      // Not the same key as the text field below: React would keep every old bar.
+                      key={"pins" + chat}
+                      pins={data.pins}
+                      show={(id) => setSeek({ id, time: Date.now() })}
+                    />
+                  )}
+                  {tongue && selected && (
+                    <Interpreter
+                      key={"tongue" + chat}
+                      chat={selected}
+                      from={tongue}
+                    />
+                  )}
+                  <Timeline
+                    key={[key, data.anchor, data.mark ?? 0].join("/")}
+                    laid={() => stage.laid(now)}
+                    comments={comments}
+                    restore={
+                      place.current?.channel === chat
+                        ? place.current
+                        : undefined
+                    }
+                    data={data}
+                    chat={selected}
+                    reply={(id, quote) =>
+                      change(key)((old) => ({
+                        ...old,
+                        answer: id,
+                        from: undefined,
+                        quote,
+                        editing: undefined,
+                      }))
+                    }
+                    elsewhere={answerIn}
+                    picks={picks}
+                    pick={(ids, on, base) =>
+                      setPicks((old) => {
+                        const next = new Set(base ?? old)
+                        for (const id of ids)
+                          if (!on) next.delete(id)
+                          else if (next.size < MOST) next.add(id)
+                        return next.size ? next : undefined
                       })
-                    }}
-                  >
-                    <Icon name="dots3" />
-                  </button>
-                </span>
-              </header>
-            )}
-            <PlayerBar jump={jump} />
-            {thread && root && (
-              <div className="pinned">
-                <button className="pin-main" onClick={() => locate(thread.id)}>
-                  <span className="pin-text">
-                    <b>{clean(root.forward || root.sender) || "Публикация"}</b>
-                    <small dir="auto">{clean(root.caption || root.text)}</small>
-                  </span>
-                </button>
-              </div>
-            )}
-            {data.pins.length > 0 && (
-              <Pinned
-                // Not the same key as the text field below: React would keep every old bar.
-                key={"pins" + chat}
-                pins={data.pins}
-                show={(id) => setSeek({ id, time: Date.now() })}
-              />
-            )}
-            {tongue && selected && (
-              <Interpreter
-                key={"tongue" + chat}
-                chat={selected}
-                from={tongue}
-              />
-            )}
-            <Timeline
-              key={[key, data.anchor, data.mark ?? 0].join("/")}
-              who={listed.current}
-              comments={comments}
-              restore={
-                place.current?.channel === chat ? place.current : undefined
-              }
-              data={data}
-              chat={selected}
-              reply={(id, quote) =>
-                change(key)((old) => ({
-                  ...old,
-                  answer: id,
-                  quote,
-                  editing: undefined,
-                }))
-              }
-              picks={picks}
-              pick={(ids, on, base) =>
-                setPicks((old) => {
-                  const next = new Set(base ?? old)
-                  for (const id of ids)
-                    if (!on) next.delete(id)
-                    else if (next.size < MOST) next.add(id)
-                  return next.size ? next : undefined
-                })
-              }
-              edit={edit}
-              person={(id) => show({ kind: "profile", id })}
-              jump={locate}
-              call={(video) => call(selected.peer, video)}
-              report={setNotice}
-              seek={seek}
-              older={() => act({ kind: "older", chat })}
-              newer={() => act({ kind: "newer", chat })}
-            />
-            {picks ? (
-              <PickBar
-                chat={selected}
-                dialogs={data.dialogs}
-                picked={data.messages.filter((m) => picks.has(m.id))}
-                report={setNotice}
-                close={() => setPicks(undefined)}
-              />
-            ) : !selected.write ? (
-              <Silent chat={selected} report={setNotice} />
-            ) : (
-              <Composer
-                key={key}
-                chat={selected}
-                work={work[key] ?? blank}
-                change={change(key)}
-                messages={data.messages}
-                bot={selected.kind === "user" && data.presence.kind === "bot"}
-                keyboard={data.keyboard}
-                report={setNotice}
-                sent={() => {
-                  if (data.newer) locate(0)
-                }}
-                gift={
-                  data.giving && (data.giving.button || birthday(data.giving))
-                    ? () =>
-                        show({
-                          kind: "gift",
-                          user: selected.peer,
-                          title: selected.title,
-                          avatar: selected.avatar,
-                        })
-                    : undefined
-                }
-              />
-            )}
+                    }
+                    edit={edit}
+                    person={(id) => show({ kind: "profile", id })}
+                    jump={locate}
+                    call={(video) => call(selected.peer, video)}
+                    report={setNotice}
+                    seek={seek}
+                    older={() => act({ kind: "older", chat })}
+                    newer={() => act({ kind: "newer", chat })}
+                  />
+                  {picks ? (
+                    <PickBar
+                      chat={selected}
+                      dialogs={data.dialogs}
+                      picked={data.messages.filter((m) => picks.has(m.id))}
+                      report={setNotice}
+                      close={() => setPicks(undefined)}
+                    />
+                  ) : !selected.write ? (
+                    <Silent chat={selected} report={setNotice} />
+                  ) : (
+                    <Composer
+                      key={book.owner + "/" + key}
+                      chat={selected}
+                      work={work[key] ?? blank}
+                      drafts={drafts}
+                      change={change(key)}
+                      messages={data.messages}
+                      bot={
+                        selected.kind === "user" && data.presence.kind === "bot"
+                      }
+                      keyboard={data.keyboard}
+                      report={setNotice}
+                      sent={() => {
+                        if (data.newer) locate(0)
+                      }}
+                      gift={
+                        data.giving &&
+                        (data.giving.button || birthday(data.giving))
+                          ? () =>
+                              show({
+                                kind: "gift",
+                                user: selected.peer,
+                                title: selected.title,
+                                avatar: selected.avatar,
+                              })
+                          : undefined
+                      }
+                    />
+                  )}
+                </div>
+              </Coming>
+            </Held>
           </div>
         ) : (
           <Vacant>
@@ -845,6 +949,7 @@ export function Messenger({ network, authError }: Props) {
               change(String(user))((old) => ({
                 ...old,
                 answer: kept ? kept.answer : theirs?.answer || undefined,
+                from: kept ? kept.from : theirs?.from || undefined,
                 draft: {
                   text: [begun?.text, link].filter(Boolean).join(" "),
                   entities: begun?.entities ?? [],

@@ -57,6 +57,10 @@ pub enum Inspect {
     Custom {
         id: String,
     },
+    // The picture that Telegram has for an ordinary reaction.
+    Mood {
+        emoji: String,
+    },
     Preview {
         file: i64,
     },
@@ -363,6 +367,7 @@ pub(super) enum Step {
     Members(i64, Value),
     Sessions,
     Custom,
+    Mood,
     Preview(bool),
     Cover,
     Set,
@@ -427,6 +432,7 @@ pub async fn inspect(
         request,
         Inspect::Preview { .. }
             | Inspect::Custom { .. }
+            | Inspect::Mood { .. }
             | Inspect::Art { .. }
             | Inspect::Burst { .. }
     );
@@ -440,6 +446,7 @@ pub async fn inspect(
         .commands
         .try_send((Command::Inspect { request, answer }, tx))
         .map_err(|_| ())?;
+    crate::telegram::nudge();
     rx.await.map_err(|_| ())?.map_err(|_| ())?;
     let value = result.await.map_err(|_| ())?.ok_or(())?;
     if value["secret"] == true && peek.is_some_and(|ticket| !crate::guard::preview(&window, ticket))
@@ -690,6 +697,10 @@ impl Model {
                 json!({"@type":"getCustomEmojiStickers","custom_emoji_ids":[id]}),
                 Step::Custom,
             ),
+            Inspect::Mood { emoji } if !emoji.is_empty() && emoji.len() <= 64 => Query::Ask(
+                json!({"@type":"getEmojiReaction","emoji":emoji}),
+                Step::Mood,
+            ),
             Inspect::Stickers { emoji, custom } if !emoji.is_empty() && emoji.len() <= 256 => {
                 Query::Ask(
                     json!({"@type":"searchStickers","sticker_type":people::sticker_type(custom),"emojis":emoji,"query":"","offset":0,"limit":60}),
@@ -801,6 +812,11 @@ impl Model {
                 self.sticker(s)?;
                 preview(self.stickers.get(&num(&s["sticker"]["id"]))?)
             }
+            Step::Mood if kind(v) == "emojiReaction" => {
+                let s = &v["static_icon"];
+                self.sticker(s)?;
+                preview(self.stickers.get(&num(&s["sticker"]["id"]))?)
+            }
             Step::Preview(tint) if v["local"]["is_downloading_completed"] == true => {
                 ready(json!({"path":v["local"]["path"],"tint":tint}))
             }
@@ -869,7 +885,8 @@ impl Model {
                 .collect(),
             // Reactions of the subscription are for those who have it.
             "messageProperties" => {
-                json!({"edit":v["can_be_edited"],"copy":v["can_be_saved"],"forward":v["can_be_forwarded"],"local":v["can_be_deleted_only_for_self"],"all":v["can_be_deleted_for_all_users"],"read":v["can_get_read_date"]==true||v["can_get_viewers"]==true,"pin":v["can_be_pinned"]==true,"stats":v["can_get_statistics"]==true})
+                json!({"edit":v["can_be_edited"],"copy":v["can_be_saved"],"forward":v["can_be_forwarded"],"local":v["can_be_deleted_only_for_self"],"all":v["can_be_deleted_for_all_users"],"read":v["can_get_read_date"]==true||v["can_get_viewers"]==true,"pin":v["can_be_pinned"]==true,"stats":v["can_get_statistics"]==true,
+                    "elsewhere":v["can_be_replied_in_another_chat"]==true})
             }
             "availableReactions" => {
                 let mut result: Vec<Value> = Vec::new();
@@ -1006,7 +1023,7 @@ impl Model {
     pub(super) fn send_content(
         &mut self,
         chat: i64,
-        answer: Option<i64>,
+        answer: Option<sending::Answer>,
         content: Value,
         reply: Reply,
         send: impl FnMut(Value),

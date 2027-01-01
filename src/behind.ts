@@ -147,6 +147,20 @@ async function ofPicture(
     under.push(grey(strip[i], strip[i + 1], strip[i + 2]))
   return { all: edge(all, light), under }
 }
+// Every chat asks anew, and nearly always about the same wallpaper.
+const measured = new Map<string, Promise<Found>>()
+function looked(src: string, light: boolean, blur: number) {
+  const { x, w } = words()
+  const key = [src, light, blur, innerWidth, innerHeight, x, w].join("|")
+  let found = measured.get(key)
+  if (!found) {
+    if (measured.size >= 12) measured.delete(measured.keys().next().value!)
+    found = ofPicture(src, light, blur)
+    found.catch(() => measured.delete(key))
+    measured.set(key, found)
+  }
+  return found
+}
 // Is there a picture of some size under this menu.
 export function overPicture(menu: HTMLElement) {
   const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = menu
@@ -174,7 +188,7 @@ export async function behind(
       : fill(own)
   const src = /url\("([^"]+)"\)/.exec(css)?.[1]
   const found = src
-    ? await ofPicture(src, light, own ? (own.blur ? 12 : 0) : s.blur).catch(
+    ? await looked(src, light, own ? (own.blur ? 12 : 0) : s.blur).catch(
         () => worst,
       )
     : ofPaint(css, light)

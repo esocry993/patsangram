@@ -16,6 +16,26 @@ export function Frame() {
   const bar = useRef<HTMLDivElement>(null)
   const [over, setOver] = useState(false)
   const [away, setAway] = useState(!document.hasFocus())
+  // Over the whole screen the middle light makes it smaller again, and says so.
+  const [whole, setWhole] = useState(false)
+  useEffect(() => {
+    let timer = 0
+    const look = () =>
+      void invoke<boolean>("whole").then(
+        (on) => setWhole(!!on),
+        () => {},
+      )
+    const later = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(look, 120)
+    }
+    look()
+    window.addEventListener("resize", later)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener("resize", later)
+    }
+  }, [])
   useEffect(() => {
     let pressed = ""
     const inside = (e: MouseEvent) => e.clientY < bar.current!.offsetHeight
@@ -85,8 +105,10 @@ export function Frame() {
           <button
             key={name}
             name={name}
-            title={label}
-            aria-label={label + " окно"}
+            title={name === "size" && whole ? "Свернуть в окно" : label}
+            aria-label={
+              name === "size" && whole ? "Свернуть в окно" : label + " окно"
+            }
             tabIndex={-1}
             onClick={() => act(name)}
           >

@@ -1016,6 +1016,7 @@ pub async fn archive(service: Mine, request: Request) -> Result<Page, &'static s
         .send((Command::Archive { request, answer }, tx))
         .await
         .map_err(|_| "closed")?;
+    crate::telegram::nudge();
     rx.await.map_err(|_| "closed")??;
     result.await.map_err(|_| "storage")?
 }

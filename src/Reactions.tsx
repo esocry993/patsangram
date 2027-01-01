@@ -16,12 +16,13 @@ import {
   useSymbols,
   type Search,
 } from "./EmojiSearch"
+import { OWN_EMOJI } from "./brand"
 import { command, type Emote } from "./inbox"
 import { Icon } from "./icons"
 import { quietly } from "./native"
 import { still } from "./motion"
 import { useSettings } from "./settings"
-import { CustomEmoji } from "./StickerArt"
+import { ahead, CustomEmoji, MOOD } from "./StickerArt"
 import {
   Cover,
   Grid,
@@ -55,12 +56,20 @@ export const usual =
     .split(" ")
     .map((emoji): Emote => ({ emoji, custom: null }))
 
+// Where the emoji of the program do not look like those of Telegram, a reaction is drawn by the
+// picture that Telegram has for it, so it is the same for everybody. They come one time, while
+// nobody waits for them.
+const mood = (e: Emote) => MOOD + bare(e.emoji)
+export const moods = () =>
+  OWN_EMOJI ? undefined : ahead(usual.slice(0, 40).map(mood))
 // How a reaction looks.
 export function Face({ of }: { of: Emote }) {
   return of.custom ? (
     <CustomEmoji id={of.custom} alt="" still />
-  ) : (
+  ) : OWN_EMOJI ? (
     <>{of.emoji}</>
+  ) : (
+    <CustomEmoji id={mood(of)} alt={of.emoji} still />
   )
 }
 // Under a message all of them have one size: some emoji fill their square, others leave a
@@ -124,11 +133,7 @@ function Glyph({ emoji }: { emoji: string }) {
 export function SmallFace({ of }: { of: Emote }) {
   return (
     <span className="small-face">
-      {of.custom ? (
-        <CustomEmoji id={of.custom} alt="" still />
-      ) : (
-        <Glyph emoji={of.emoji} />
-      )}
+      {of.custom || !OWN_EMOJI ? <Face of={of} /> : <Glyph emoji={of.emoji} />}
     </span>
   )
 }
@@ -325,6 +330,15 @@ function spread(root: HTMLElement) {
   menu.style.setProperty("--rise", from - at + "px")
   menu.style.setProperty("--sink", at + low - from - height + "px")
 }
+// The quick one comes before the others.
+export function lead({ list, any }: Allowed, quick: Emote | null) {
+  const first =
+    quick &&
+    (list.find((e) => same(e, quick)) ??
+      // A reaction of Premium is not named by the chat, it is enough that it takes any.
+      (quick.custom && any ? quick : null))
+  return first ? [first, ...list.filter((e) => e !== first)] : list
+}
 // The row above a menu. It is turned by the wheel, the arrow makes a window of it: the
 // search comes above, the rest below, and the actions of the menu give their place. As in
 // Telegram, the window is left by choosing, by Escape or by a press beside it.
@@ -340,15 +354,10 @@ export function Reactions({
 }) {
   const { any } = allowed
   const own = useSettings()
-  const list = useMemo(() => {
-    if (!own.quickOn || !quick) return allowed.list
-    const first =
-      allowed.list.find((e) => same(e, quick)) ??
-      // A reaction of Premium is not named by the chat, it is enough that it takes any.
-      (quick.custom && any ? quick : null)
-    if (!first) return allowed.list
-    return [first, ...allowed.list.filter((e) => e !== first)]
-  }, [allowed, own.quickOn, quick])
+  const list = useMemo(
+    () => lead(allowed, own.quickOn ? quick : null),
+    [allowed, own.quickOn, quick],
+  )
   const [open, setOpen] = useState(!list.length)
   // The rest is made when it is needed for the first time.
   const [made, setMade] = useState(open)

@@ -94,6 +94,11 @@ const scenarios = {
   ...require("./voice.cjs"),
   ...require("./perks.cjs"),
   ...require("./edits16.cjs"),
+  ...require("./edits18.cjs"),
+ ...require("./edits19.cjs"),
+  ...require("./once.cjs"),
+  ...require("./kept.cjs"),
+  ...require("./media18.cjs"),
   ...require("./touches.cjs"),
   ...require("./circle.cjs"),
   ...require("./wheel.cjs"),
@@ -2455,7 +2460,8 @@ const scenarios = {
     await p.waitForFunction(() => document.querySelectorAll(".peek .bubble").length === 70)
     assert.ok((await place())[0] > 500)
     assert.deepEqual(await p.evaluate(() => window.asked), [0, 41])
-    const told = await p.evaluate(() => [window.calls.length, window.invoked.filter(([c, o]) => c === "messaging" && o.command.chat === 2 && o.command.kind !== "warm").length, state.active])
+    const told = await p.evaluate(() => [window.calls.filter((c) => !["touch", "release"].includes(c.kind)).length, window.invoked.filter(([c, o]) => c === "messaging" && o.command.chat === 2 && !["warm", "touch"].includes(o.command.kind)).length, state.active])
+    // A chat gets ready from the press, and is let go when it was held: neither tells anybody anything.
     assert.deepEqual(told, [0, 0, 1])
     // A look into a protected chat hides the window from captures, its end has to be told: see guard.rs.
     const looking = (await invoked(p, "unveil")).length
@@ -2512,7 +2518,7 @@ const scenarios = {
     await p.locator(".peek .picture").click()
     await p.waitForFunction(() => window.invoked.some(([c]) => c === "viewer"))
     // Neither loading nor listening goes through the open chat, so nothing is told.
-    assert.deepEqual(await p.evaluate(() => window.calls), [])
+    assert.deepEqual(await p.evaluate(() => window.calls.filter((c) => !["touch", "release"].includes(c.kind))), [])
   },
   async "the dots beside the search hold everything about a chat"(p) {
     const menu = async () => {
@@ -3308,7 +3314,7 @@ const scenarios = {
       chats[2] = Array.from({ length: 60 }, (_, i) => ({ ...blank, id: 5000 + i, date: 1766000000 + i, text: "Строка " + i, out: i % 3 === 0 }))
       window.mixed = []
       const frame = () => {
-        const head = document.querySelector(".chat-head")?.textContent
+        const head = document.querySelector(".conversation:not([data-coming]) .chat-head")?.textContent
         const second = head?.includes("Иван")
         const lists = document.querySelectorAll("#timeline > .scroll-area")
         const wrong = [...document.querySelectorAll("#timeline [data-mid]")].some(row => (Number(row.dataset.mid) >= 5000) !== second)
@@ -3319,7 +3325,7 @@ const scenarios = {
     })
     for (const name of ["Иван", "Тест", "Иван", "Избранное", "Тест", "Иван"]) {
       await p.locator(".dialog-row", { hasText: name }).click()
-      await p.locator(".chat-head:not(.covering *)", { hasText: name }).waitFor()
+      await p.locator(".conversation:not([data-coming]) .chat-head", { hasText: name }).waitFor()
     }
     await bubble(p, 5059).waitFor()
     await p.waitForFunction(() => getComputedStyle(document.querySelector("#timeline > .scroll-area")).opacity === "1")
@@ -3337,8 +3343,9 @@ const scenarios = {
       state.fetching = true
     })
     await p.locator(".dialog-row", { hasText: "Иван" }).click()
-    await p.locator(".ghosts").waitFor()
+    await p.locator("#timeline .ghosts").waitFor()
     assert.equal(await p.locator("#timeline [data-mid]").count(), 0)
+    assert.equal(await p.locator(".conversation").count(), 1)
     await p.waitForTimeout(300)
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/ghosts.png" })
     await p.evaluate(() => {
@@ -3702,7 +3709,7 @@ const scenarios = {
   },
   async "what is heard stands under the head of any chat"(p) {
     await p.evaluate((songs) => (chats[1].push(...songs.map((a, i) => ({ ...blank, id: 61 + i, date: 1766830000 + i, out: false, plain: false, caption: "", text: "Аудио", attachment: a }))), bump()), ["Утро", "Полдень", "Вечер"].map((title) => file("audio", "voice.ogg", { duration: 187, size: 6187000, song: { title, artist: "Никто" } })))
-    const bar = p.locator(".player-bar")
+    const bar = p.locator(".conversation:not([data-coming]) .player-bar")
     assert.equal(await bar.count(), 0)
     // A voice: who and when, the speed, a stop. Nothing to go through.
     await bubble(p, 5).getByLabel("Слушать").click()
@@ -3804,8 +3811,8 @@ const scenarios = {
     assert.ok(await lower.evaluate(b => b.scrollWidth <= b.clientWidth && b.querySelector(".player-name").clientWidth > 60))
     await handle.hover()
     if (process.env.SHOTS) await p.screenshot({path:process.env.SHOTS+"/bar-list.png"})
-    await bar.getByLabel("Закрыть плеер").click()
-    await bar.waitFor({ state: "detached" })
+    await lower.getByLabel("Закрыть плеер").click()
+    await lower.waitFor({ state: "detached" })
   },
   async "the player moves nothing that is being read"(p) {
     await p.evaluate(() => {
@@ -4825,7 +4832,7 @@ const scenarios = {
     })
     const line = p.locator(".archive-head")
     await line.getByText("Архив чатов").waitFor()
-    await line.getByText("5").waitFor()
+    await line.getByText("1", { exact: true }).waitFor()
     assert.equal(await p.locator(".dialog-row").count(), 3)
     const size = await line.boundingBox()
     await line.click()
@@ -4842,11 +4849,11 @@ const scenarios = {
     await p.evaluate(() => (dialogs.filter((d) => d.id >= 30).forEach((d) => (d.archived = false)), bump()))
     await p.locator(".dialog-row", { hasText: "Иван" }).waitFor()
     await p.evaluate(() => (dialogs.filter((d) => d.id >= 30).forEach((d) => (d.archived = true)), bump()))
-    await line.getByText("5").waitFor()
+    await line.getByText("1", { exact: true }).waitFor()
     await line.click()
     await p.locator(".dialog-row", { hasText: "Старое" }).waitFor()
     await line.click()
-    await line.getByText("5").waitFor()
+    await line.getByText("1", { exact: true }).waitFor()
     await p.locator(".dialog-row", { hasText: "Иван" }).click({ button: "right" })
     await pick(p, "В архив")
     assert.deepEqual((await p.evaluate(() => window.calls.findLast((c) => c.kind === "dialog"))).action, { kind: "archive", on: true })
@@ -5353,7 +5360,7 @@ async function viewer() {
     await is("Фото 39 из 39")
     assert.match(await p.locator(".viewer-who small").innerText(), /^Лесная тропа • (сегодня|вчера) в \d\d:\d\d$/)
     assert.equal(await p.locator(".viewer footer > p").innerText(), "первый снег в этом году")
-    assert.deepEqual(await p.locator(".viewer-tools button").evaluateAll((l) => l.map((b) => b.ariaLabel)), ["Рисовать", "Сохранить как", "Повернуть", "Ещё", "На весь экран"])
+    assert.deepEqual(await p.locator(".viewer-tools button").evaluateAll((l) => l.map((b) => b.ariaLabel)), ["Рисовать", "Сохранить как", "Повернуть", "Ещё", "Обычный размер"])
     await settled()
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/viewer.png" })
     // The arrows and the wheel lead through the whole chat, page after page.
@@ -5425,17 +5432,33 @@ async function viewer() {
     assert.deepEqual(await alpha(), ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)", "rgba(6, 8, 11, 0.68)"])
     assert.equal(await p.getByLabel("Закрыть").count(), 1)
     assert.equal(await p.getByText("Просмотр").count(), 0)
-    // The whole screen is a button at the bottom right, and the next photo opens the same way.
-    const corner = await p.getByLabel("На весь экран").boundingBox()
-    assert.ok(corner.x > 930 && corner.y > 630)
-    await p.getByLabel("На весь экран").click()
+    // The whole screen is the first choice, and one press of the button at the bottom right
+    // makes the window small. That is kept for the next photo, and so is the way back.
     await p.locator(".viewer[data-full]").waitFor()
-    const kept = () => p.evaluate(() => JSON.parse(localStorage.getItem("potsangram.settings")).viewerFull)
-    assert.equal(await kept(), true)
-    await p.keyboard.press("Escape")
-    await p.waitForFunction(() => window.invoked.some(([c]) => c === "close_viewer"))
-    await p.waitForTimeout(200)
-    await show(239, 5)
+    const corner = await p.getByLabel("Обычный размер").boundingBox()
+    assert.ok(corner.x > 930 && corner.y > 630)
+    const again = async () => {
+      const before = (await invoked(p, "close_viewer")).length
+      await p.keyboard.press("Escape")
+      await p.waitForFunction((n) => window.invoked.filter(([c]) => c === "close_viewer").length > n, before)
+      await p.waitForTimeout(200)
+      await show(239, 5)
+    }
+    for (const [button, full] of [["Обычный размер", false], ["На весь экран", true]]) {
+      await p.getByLabel(button).click()
+      const is = full ? "[data-full]" : ":not([data-full])"
+      await p.locator(".viewer" + is).waitFor()
+      assert.equal((await invoked(p, "expand_viewer")).at(-1).full, full)
+      assert.equal(await p.evaluate(() => localStorage.getItem("potsangram.viewer")), full ? "full" : "small")
+      await again()
+      await p.locator(".viewer:not(.leaving-view)" + is).waitFor()
+    }
+    // What the program says about the window goes before what was chosen.
+    await p.evaluate(() => (window.full = false))
+    await again()
+    await p.locator(".viewer:not(.leaving-view):not([data-full])").waitFor()
+    await p.evaluate(() => delete window.full)
+    await again()
     await p.locator(".viewer:not(.leaving-view)[data-full]").waitFor()
     // A long caption: the wheel scrolls it and not the photos, and it never lies on the picture.
     const long = Array.from({ length: 14 }, (_, i) => "Строка " + i).join("\n")
@@ -5453,7 +5476,7 @@ async function viewer() {
       if (full) {
         await p.getByLabel("Обычный размер").click()
         await p.locator(".viewer:not([data-full])").waitFor()
-        assert.equal(await kept(), false)
+        assert.equal(await p.evaluate(() => localStorage.getItem("potsangram.viewer")), "small")
       }
     }
     await show(239, 5)

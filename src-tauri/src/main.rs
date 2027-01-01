@@ -21,6 +21,7 @@ mod pay;
 mod releases;
 mod rich;
 mod search;
+mod seat;
 mod session;
 mod tally;
 mod telegram;
@@ -74,6 +75,7 @@ async fn messaging(service: Mine, command: messages::Command) -> Result<(), &'st
         .commands
         .try_send((command, tx))
         .map_err(|_| "busy")?;
+    telegram::nudge();
     rx.await.map_err(|_| "closed")?
 }
 
@@ -185,6 +187,7 @@ fn main() {
             desktop::drag_viewer,
             desktop::dock_viewer,
             desktop::frame,
+            desktop::whole,
             desktop::wallpaper,
             #[cfg(windows)]
             traymenu::tray_look,
@@ -196,6 +199,7 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             desktop::thrift(window, event);
+            seat::follow(window, event);
             #[cfg(windows)]
             icon::follow(window, event);
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -227,6 +231,7 @@ fn main() {
         .expect("Tauri startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                seat::keep();
                 app.state::<Hub>().close()
             }
         });

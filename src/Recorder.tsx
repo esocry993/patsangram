@@ -148,7 +148,13 @@ export function Recorder({
   // The button may be released before the microphone is on.
   const early = useRef(false)
   const limit = mode === "round" ? 60 : 300
+  // One recording is sent once, however often the button is pressed until the answer.
+  const sending = useRef(false)
+  const [going, setGoing] = useState(false)
   async function deliver(ready: Ready) {
+    if (sending.current) return
+    sending.current = true
+    setGoing(true)
     setError("")
     setStatus("Отправляем…")
     try {
@@ -159,6 +165,9 @@ export function Recorder({
       // What was said is not lost: it can be heard and sent once more.
       setPreview(ready)
       setError("Не удалось отправить. Проверьте соединение и права в чате.")
+    } finally {
+      sending.current = false
+      setGoing(false)
     }
   }
   async function finish(now: boolean) {
@@ -270,7 +279,7 @@ export function Recorder({
       className="flat round send"
       aria-label="Отправить запись"
       title="Отправить"
-      disabled={!(active || preview)}
+      disabled={going || !(active || preview)}
       onClick={() => void (preview ? deliver(preview) : finish(!confirm))}
     >
       <Icon name="send" size={26} />

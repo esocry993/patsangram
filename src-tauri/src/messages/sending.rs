@@ -66,10 +66,35 @@ impl Quote {
             .then(|| json!({"@type":"inputTextQuote","text":text,"position":self.position}))
     }
 }
+// The message that is answered: of the same chat, or of another one that the user reads.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Answer {
+    Here(i64),
+    There { chat: i64, id: i64 },
+}
+impl Answer {
+    pub(super) fn here(self) -> Option<i64> {
+        match self {
+            Self::Here(id) => Some(id),
+            Self::There { .. } => None,
+        }
+    }
+    pub(super) fn to(self, quote: Option<Value>) -> Value {
+        match self {
+            Self::Here(id) => {
+                json!({"@type":"inputMessageReplyToMessage","message_id":id,"quote":quote})
+            }
+            Self::There { chat, id } => {
+                json!({"@type":"inputMessageReplyToExternalMessage","chat_id":chat,"message_id":id,"quote":quote})
+            }
+        }
+    }
+}
 #[derive(Default)]
 pub(super) struct Post {
     pub chat: i64,
-    pub answer: Option<i64>,
+    pub answer: Option<Answer>,
     pub quote: Option<Quote>,
     pub how: How,
 }
@@ -133,7 +158,9 @@ impl Model {
             how,
         } = post;
         // Subscribers write to a channel in one chat, an answer goes to one of them.
-        let topic = answer.and_then(|id| Some(self.thread.rows.get(&id)?.topic.clone()));
+        let topic = answer
+            .and_then(Answer::here)
+            .and_then(|id| Some(self.thread.rows.get(&id)?.topic.clone()));
         let topic = self
             .thread
             .discussion
@@ -152,8 +179,11 @@ impl Model {
             quote => quote.flatten(),
         };
         let mut to = answer
-            .or_else(|| self.thread.discussion.as_ref().map(|d| d.id))
-            .map(|id| json!({"@type":"inputMessageReplyToMessage","message_id":id,"quote":quote}));
+            .or_else(|| {
+                let d = self.thread.discussion.as_ref()?;
+                Some(Answer::Here(d.id))
+            })
+            .map(|a| a.to(quote));
         self.serial += 1;
         self.pending.insert(self.serial, reply);
         self.parts.insert(self.serial, groups.len());
@@ -320,7 +350,7 @@ impl Model {
         thread: Option<i64>,
         text: &str,
         entities: Vec<Value>,
-        answer: Option<i64>,
+        answer: Option<Answer>,
     ) -> Option<Value> {
         self.dialogs.items.get(&chat)?;
         if text.encode_utf16().count() > 4096 {
@@ -329,7 +359,7 @@ impl Model {
         let formatted = format::formatted(text, entities)?;
         let draft = (!text.trim().is_empty() || answer.is_some()).then(|| {
             json!({"@type":"draftMessage","content":{"@type":"draftMessageContentText","text":formatted},
-                "reply_to":answer.map(|id| json!({"@type":"inputMessageReplyToMessage","message_id":id}))})
+                "reply_to":answer.map(|a| a.to(None))})
         });
         Some(
             json!({"@type":"setChatDraftMessage","chat_id":chat,"topic_id":thread.map(|id|json!({"@type":"messageTopicThread","message_thread_id":id})),"draft_message":draft}),

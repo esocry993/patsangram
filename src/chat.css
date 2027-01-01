@@ -174,6 +174,7 @@ aside input,
   position: relative;
   flex: 1;
   min-width: 0;
+  overflow: clip;
 }
 aside input {
   width: 100%;
@@ -181,20 +182,52 @@ aside input {
   padding: 0 15px;
   font-size: 13.5px;
 }
-.seeker .icon {
+/* The word goes to where the writing begins and back to the middle. Both shifts are parts of
+   the own width, so nothing is late when the list is made wider. */
+.seeker > .rest {
   position: absolute;
-  top: 50%;
-  left: calc(50% - 38px);
+  inset: 0;
+  display: flex;
+  align-items: center;
+  translate: 50%;
   color: var(--dim);
-  transform: translateY(-50%);
+  font-size: 13.5px;
+  white-space: nowrap;
   pointer-events: none;
 }
-aside input:placeholder-shown:not(:focus) {
-  padding-left: 36px;
-  text-align: center;
+.rest > span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  translate: -50%;
 }
-aside input:is(:focus, :not(:placeholder-shown)) + .icon {
-  visibility: hidden;
+/* The sign is 17 wide and goes out, the word alone comes to the edge of the field. */
+aside input:is(:focus, :not(:placeholder-shown)) + .rest {
+  translate: -11px;
+  & > span {
+    translate: 0%;
+  }
+  & .icon {
+    opacity: 0;
+  }
+}
+aside input:not(:placeholder-shown) + .rest {
+  opacity: 0;
+}
+:root:not([data-still]) .seeker {
+  & > .rest,
+  & > .rest > span {
+    transition: translate 0.3s var(--soft);
+  }
+  & .icon {
+    transition: opacity 0.14s ease-out;
+  }
+  /* It gives way to the first letter at once, and comes back softly. */
+  & > input:placeholder-shown + .rest {
+    transition:
+      translate 0.3s var(--soft),
+      opacity 0.2s ease-out;
+  }
 }
 input::placeholder,
 textarea::placeholder {
@@ -218,7 +251,16 @@ input[type="search"]::-webkit-search-cancel-button {
   border-radius: 10px;
   color: var(--accent);
   text-align: left;
-  overflow-wrap: anywhere;
+}
+/* One line always: the list under it must not step down with a letter. */
+.find-more > .icon {
+  flex: none;
+}
+.find-more > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .find-more:hover {
   background: var(--over);
@@ -262,6 +304,8 @@ input[type="search"]::-webkit-search-cancel-button {
   .walls-line,
   .strip,
   .albums,
+  .paints,
+  .easel-bar > div,
   .suggest.faces
 ) {
   mask-image: linear-gradient(
@@ -276,6 +320,23 @@ input[type="search"]::-webkit-search-cancel-button {
     melt-left 1s linear both,
     melt-right 1s linear both;
   animation-timeline: scroll(self inline);
+  animation-range:
+    0 26px,
+    calc(100% - 26px) 100%;
+}
+/* The same for a standing one. */
+.quick-moods[data-open] > div {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--melt-left),
+    #000 calc(100% - var(--melt-right)),
+    transparent
+  );
+  animation:
+    melt-left 1s linear both,
+    melt-right 1s linear both;
+  animation-timeline: scroll(self block);
   animation-range:
     0 26px,
     calc(100% - 26px) 100%;
@@ -630,14 +691,33 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 /* Conversation */
-.conversation,
+.talks,
 .empty {
   position: relative;
   isolation: isolate;
   flex: 1;
   min-width: 0;
+}
+.talks {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.conversation,
+.empty {
   display: flex;
   flex-direction: column;
+}
+/* Two of them lie in one place for a moment, see talks.tsx. It has no layer of its own: the strip
+   of the wallpaper goes between its messages and its plates. */
+.conversation {
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+/* Out of sight, but drawn: its photos are read from the disk by the time it is shown. */
+.conversation[data-coming] {
+  z-index: -2;
+  opacity: 0.001;
 }
 /* The wallpaper goes on under the list of chats. Blurred, it is larger than the window. */
 .walls {
@@ -1377,6 +1457,75 @@ input[type="search"]::-webkit-search-cancel-button {
 .unsupported {
   color: var(--dim);
   font-style: italic;
+}
+/* A reaction at hand beside the message, see QuickMoods.tsx: a round button that grows into a
+   standing pill. The end at the message stays where it is. */
+.quick-moods {
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  overflow: hidden;
+  border-radius: 19px;
+  background: var(--side);
+  box-shadow: var(--lift);
+  color: var(--text);
+  contain: layout paint;
+}
+.quick-moods[data-open] {
+  width: 38px;
+  height: var(--tall);
+  margin-inline: -4px;
+}
+.quick-moods > div {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  width: 38px;
+  max-height: var(--tall);
+  margin-left: -19px;
+  padding: 2px 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  scale: 0.84;
+  transform-origin: 50% calc(100% - 19px);
+}
+.quick-moods[data-open] > div {
+  bottom: 0;
+  scale: 1;
+}
+.quick-moods[data-down] > div {
+  top: -2px;
+  bottom: auto;
+  transform-origin: 50% 19px;
+}
+.quick-moods[data-down][data-open] > div {
+  top: 0;
+}
+.quick-moods button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 34px;
+}
+.quick-moods button > span {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  font-size: 21px;
+  line-height: 1;
+}
+.quick-moods .custom-emoji {
+  width: 24px;
+  height: 24px;
+}
+.quick-moods[data-open] button[aria-pressed="true"] > span {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.quick-moods[data-open] button:hover > span {
+  scale: 1.2;
 }
 /* Small and without a plate: a reaction is a part of the message, in the line of the time. */
 .reaction-row {
@@ -2436,6 +2585,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 /* The moods stand in the line of the search until something is written. */
 .emoji-search {
+  position: relative;
   flex: none;
   transition: box-shadow var(--quick);
 }
@@ -2460,6 +2610,14 @@ input[type="search"]::-webkit-search-cancel-button {
   flex: 0 1 auto;
   min-width: 0;
   margin-right: -7px;
+}
+/* Away they lie over the end of the line, where the cross of the field is: 132 is the sign,
+   the least of the field and what is between them. */
+.moods[data-away] {
+  position: absolute;
+  right: 12px;
+  max-width: calc(100% - 137px);
+  opacity: 0;
 }
 .moods > div {
   display: flex;
@@ -2702,6 +2860,10 @@ aside > header > :not(:first-child),
 aside > :is(.hint, .find-more, .network) {
   opacity: calc(1 - var(--fold));
 }
+/* The same number is never there twice: it goes from the row before it comes to the picture. */
+.dialog-row > .detail {
+  opacity: calc(1 - var(--fold) * 1.8);
+}
 aside > header > :first-child {
   flex: none;
   transform: translateX(calc(var(--fold) * 15px));
@@ -2733,6 +2895,42 @@ aside[data-slim] > .network {
 }
 aside[data-slim] .dialog-row::after {
   content: none;
+}
+/* Without words the mark follows the picture itself: the same shape around it, as wide on every
+   side. On the way it grows out of the whole row. */
+aside:is([data-slim], [data-pulled]) .dialog-row {
+  isolation: isolate;
+}
+aside:is([data-slim], [data-pulled])
+  .dialog-row:is(:hover, [aria-current="true"]) {
+  background: none;
+}
+aside:is([data-slim], [data-pulled]) .dialog-row::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(var(--fold) * 5px) calc(var(--fold) * 3px);
+  border-radius: calc(12px + var(--fold) * 19px);
+}
+[data-square] aside:is([data-slim], [data-pulled]) .dialog-row::before {
+  border-radius: calc(12px + var(--fold) * 6.5px);
+}
+aside:is([data-slim], [data-pulled]) .dialog-row:hover::before {
+  background: var(--over);
+}
+aside:is([data-slim], [data-pulled]) .dialog-row[aria-current="true"]::before {
+  background: var(--chosen);
+}
+aside[data-settling] .dialog-row::before {
+  transition:
+    inset var(--box) var(--expand),
+    border-radius var(--box) var(--expand);
+}
+.list-end {
+  height: 0;
+}
+aside[data-slim] .list-end {
+  height: 60px;
 }
 .slim-seek {
   position: absolute;
@@ -6607,8 +6805,9 @@ mark {
 .viewer[data-full] > footer {
   background: linear-gradient(transparent, rgb(0 0 0 / 74%));
 }
-.viewer[data-full] .controls {
-  bottom: 78px;
+/* The strip adds a row. A caption has already made room for the whole footer. */
+.viewer[data-full]:not([data-told]) .controls {
+  bottom: calc(var(--foot, 66px) + 12px);
 }
 .viewer-wait {
   position: absolute;
@@ -6881,6 +7080,70 @@ mark {
   color: #fff;
   font-weight: 600;
 }
+/* Keep the actions in reach when only the tools fit in a scrolling row. */
+@media (max-width: 800px) {
+  .viewer .easel-bar {
+    grid-template-columns: auto minmax(0, 1fr);
+    height: auto;
+    gap: 4px;
+    padding: 4px 8px 8px;
+  }
+  .viewer .easel-bar > div {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+  .viewer .easel-bar > div,
+  .viewer .paints {
+    justify-content: safe center;
+    overflow-x: auto;
+  }
+  .viewer .easel-bar > div > *,
+  .viewer .paints > * {
+    flex-shrink: 0;
+  }
+  .photo-editor .paints input[type="range"] {
+    width: 90px;
+  }
+  .viewer .easel canvas {
+    max-height: calc(100vh - 200px);
+  }
+  .viewer .easel-bar :is(.text, .primary) {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 560px) {
+  .viewer > footer {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px;
+    padding-inline: 10px;
+  }
+  .viewer-tools {
+    grid-column: 2;
+  }
+  .viewer > footer > p {
+    grid-column: 1 / -1;
+    max-width: 100%;
+    order: 1;
+  }
+}
+/* The panel of a video is nearly as wide as such a window. The arrows stand above it, and
+   below the cross. */
+@media (max-width: 660px) {
+  .viewer:has(.controls) > .side {
+    top: 46px;
+    bottom: calc(var(--foot, 66px) + 90px);
+    min-height: 34px;
+  }
+}
+/* So low that the words and the small pictures would leave nothing of the picture itself. */
+@media (max-height: 430px) {
+  .viewer .strip {
+    display: none;
+  }
+  .viewer > footer > p {
+    max-height: calc(2.9em + 10px);
+    padding-block: 5px;
+  }
+}
 .cropping {
   position: absolute;
   inset: 0;
@@ -6999,7 +7262,8 @@ mark {
   border-radius: 12px;
   background: #000;
 }
-.viewer[data-small] > :is(.side, .viewer-close, footer) {
+.viewer[data-small] > :is(.side, footer),
+.viewer[data-small]:not(:has(> .viewer-wait)) > .viewer-close {
   display: none;
 }
 .viewer[data-small] .stage {
@@ -7057,7 +7321,8 @@ mark {
    the time below. It hides while nobody touches the mouse. */
 .controls {
   position: absolute;
-  z-index: 1;
+  /* In a narrow window the edges that turn the pages reach under the controls. */
+  z-index: 2;
   inset: auto 0 12px;
   width: min(480px, 100vw - 32px);
   margin: auto;
@@ -9000,31 +9265,8 @@ span.cover :is(img, video, canvas) {
     animation: none;
   }
   /* Outlines are for those who wait, not for a flash before the messages. */
-  .history[data-at-once] > .scroll-area > .ghosts {
+  .history:not([data-travel], [data-after]) > .scroll-area > .ghosts {
     animation: late 1ms 0.25s backwards !important;
-  }
-  /* Another chat is there at once, as in Telegram Desktop. While it is laid out, the one
-     before stands over it, see cover in flow.ts. */
-  .covering {
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    pointer-events: none;
-  }
-  .covering,
-  .covering * {
-    animation: none !important;
-    transition: none !important;
-  }
-  .conversation[data-covered] > :not(.covering, .history, .walls),
-  .conversation[data-covered]
-    > .walls
-    .wall-layer:last-child:not(:first-child) {
-    opacity: 0 !important;
-  }
-  .history[data-at-once] > .scroll-area,
-  .history[data-at-once] > .scroll-area > [data-virtuoso-scroller] {
-    animation: none !important;
   }
   /* The whole chat that was closed. Each plate fades by itself, see useVacancy. */
   .vacated.leaving {
@@ -9123,6 +9365,32 @@ span.cover :is(img, video, canvas) {
   .suggest.leaving,
   .jump.leaving {
     animation: suggest-out 0.18s ease-out forwards !important;
+  }
+  /* It opens in 0.3 s and folds a little faster, as in Telegram Desktop. */
+  .quick-moods {
+    animation: mood-in 0.14s var(--soft);
+    transition:
+      width 0.22s var(--soft),
+      height 0.22s var(--soft),
+      margin 0.22s var(--soft);
+  }
+  .quick-moods > div {
+    transition:
+      inset 0.22s var(--soft),
+      scale 0.22s var(--soft);
+  }
+  .quick-moods[data-open],
+  .quick-moods[data-open] > div {
+    transition-duration: 0.3s;
+  }
+  .quick-moods button > span {
+    transition: scale 0.16s var(--soft);
+  }
+  .quick-moods.leaving {
+    animation: mood-out 0.12s ease-out forwards !important;
+  }
+  .quick-moods.leaving[data-open] {
+    animation: mood-fold 0.2s var(--soft) forwards !important;
   }
   .attached-list > :not(.withdrawn) {
     animation: fade 0.18s var(--soft);
@@ -9408,6 +9676,29 @@ span.cover :is(img, video, canvas) {
   to {
     opacity: 0;
     transform: scale(0.88);
+  }
+}
+@keyframes mood-in {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+@keyframes mood-out {
+  to {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+@keyframes mood-fold {
+  60% {
+    opacity: 1;
+  }
+  to {
+    width: 30px;
+    height: 30px;
+    margin-inline: 0;
+    opacity: 0;
   }
 }
 @keyframes suggest-in {

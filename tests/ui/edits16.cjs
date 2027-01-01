@@ -49,16 +49,16 @@ module.exports = {
     await p.locator('[data-mid="11"]').waitFor()
     const look = (name) => p.locator(".dialog-row", { hasText: name }).evaluate(async (button) => {
       const frame = () => {
-        const words = [...document.querySelectorAll(".history .bubble")].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((e) => e.textContent.match(/Прежний чат|Следующий чат/)?.[0])
+        const words = [...document.querySelectorAll(".conversation:not([data-coming]) .history .bubble")].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })).map((e) => e.textContent.match(/Прежний чат|Следующий чат/)?.[0])
         // How much of the list is seen, with everything it lies in.
-        const list = [...document.querySelectorAll(".history")].map((h) => {
+        const list = [...document.querySelectorAll(".conversation:not([data-coming]) .history")].map((h) => {
           let k = 1
           for (let e = h.querySelector("[data-virtuoso-scroller]"); e && e !== document.body; e = e.parentElement) k *= getComputedStyle(e).opacity
           return k
         })
-        const moves = document.getAnimations().filter((a) => a.playState === "running" && a.effect?.target?.closest(".conversation, .dialog-row")).map((a) => a.effect.target.outerHTML.slice(0, 90) + " in " + a.effect.target.parentElement.className + "/" + (a.animationName ?? a.transitionProperty ?? "js"))
+        const moves = document.getAnimations().filter((a) => a.playState === "running" && a.effect?.target?.closest(".conversation:not([data-coming]), .dialog-row")).map((a) => a.effect.target.outerHTML.slice(0, 90) + " in " + a.effect.target.parentElement.className + "/" + (a.animationName ?? a.transitionProperty ?? "js"))
         const row = [...document.querySelectorAll('.dialog-row[aria-current="true"]')].map((e) => e.querySelector(".with-badge, b").textContent.trim()).join()
-        return { row, words, head: [...document.querySelectorAll(".chat-head")].filter((e) => e.checkVisibility({ opacityProperty: true })).map((e) => e.querySelector(".detail b").textContent).join(), seen: Math.max(...list), moves }
+        return { row, words, head: [...document.querySelectorAll(".conversation:not([data-coming]) .chat-head")].filter((e) => e.checkVisibility({ opacityProperty: true })).map((e) => e.querySelector(".detail b").textContent).join(), seen: Math.max(...list), moves }
       }
       const frames = [frame()]
       button.click()

@@ -1,5 +1,36 @@
 # Changes
 
+## 0.9.3.1 · 01/01/2027
+
+### New
+
+- React without a menu: point at a message and a button with your reaction appears beside it. Under the pointer it opens upwards, and the wheel brings the others. It can be turned off in the chat settings.
+- Reply in another chat. In a channel where you cannot write, select some words and press the right button: “Reply to quote” asks which chat to take it to. Such replies are shown with their quote.
+- The app opens where you left it and at the same size. If it filled the screen, it will again.
+
+### Fixed
+
+- A chat opens the moment you click: its name, its messages and the row in the list change together, with no pause and no flicker.
+- Reactions look the same as in Telegram.
+- The archive shows how many chats have written to you, not how many messages there are.
+- In the narrow chat list the open chat is marked in the shape of its photo, round or square.
+- Photos and videos open full screen at once. If you make the window small, the next ones will be small too until you bring the large one back. The size button always tells the truth.
+- Windows no longer plays an error sound when you type after switching the keyboard language.
+- Search: the word “Search” stays in place, and chats, folders and emoji come back smoothly once the text is cleared.
+- A chat with a deleted person is called “Deleted account”, not “No name”.
+- A message you began while the previous one was being sent is no longer erased. A draft from your phone arrives in a closed chat too.
+- A quote or a link preview no longer stays behind from the previous text.
+- If somebody else signs in, the drafts and notes of the previous person are not shown to them.
+- A microphone turned off before the call is answered stays off. The camera and the microphone are released even if the call ended before they started.
+- The notification about a call to another of your accounts always appears and goes away with the call.
+- A voice message is sent once even if you press twice. If you press several in a row, the last one plays.
+- The volume is the same in every player and comes back to its former level when the sound is turned on again.
+- All buttons fit into a narrow photo window, including those for drawing. Space and arrows no longer turn photos while you type or move a slider.
+- “Reset settings” brings the default notification sound back too. The name and the number of devices in Settings are updated at once.
+- Nobody goes missing in a long list of blocked people after you unblock someone.
+- Night mode returns to the dark theme you used last.
+- The menu near the clock fits the screen even with ten accounts.
+
 ## 0.9.3 · 31/12/2026
 
 ### New

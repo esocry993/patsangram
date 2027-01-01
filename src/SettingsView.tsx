@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { invoke } from "./ipc"
+import { account, invoke } from "./ipc"
 import { Sheet } from "./Picker"
 import { Changes, Check } from "./Update"
 import { NAME } from "./brand"
@@ -26,6 +26,7 @@ import {
   type Leave,
 } from "./Business"
 import { Folders } from "./Folders"
+import { keepSize } from "./gallery"
 import { lang, languages } from "./lang"
 import { Language } from "./Language"
 import { Licenses } from "./Licenses"
@@ -66,6 +67,11 @@ function QuickReaction({
   const mine = (e: Emote) => !!now && same(now, e)
   return (
     <Group title="Быстрая реакция">
+      <Switch
+        label="Кнопка рядом с сообщением"
+        on={s.quickBeside}
+        set={(quickBeside) => change({ quickBeside })}
+      />
       <Switch
         label="Первой в меню сообщения"
         on={s.quickOn}
@@ -209,13 +215,15 @@ export function SettingsView({
     void profile(me)
       .then(setCard)
       .catch(() => {})
-  useEffect(load, [me])
   const [devices, setDevices] = useState(0)
+  // The pages inside change the name and the sessions, so the way back asks once more.
   useEffect(() => {
+    if (at) return
+    load()
     quietly<Session[]>({ kind: "sessions" })
       .then((list) => setDevices(list.length))
       .catch(() => {})
-  }, [])
+  }, [me, !at])
   const s = useSettings()
   const set =
     <K extends keyof Settings>(key: K) =>
@@ -301,19 +309,7 @@ export function SettingsView({
             {NAME} {version}, неофициальный клиент Telegram. Сессия защищена
             Windows DPAPI. Все настройки вида хранятся на этом компьютере.
           </p>
-          <button
-            className="wide"
-            onClick={() =>
-              change({
-                ...defaults,
-                recent: s.recent,
-                recentCustom: s.recentCustom,
-                used: s.used,
-              })
-            }
-          >
-            Сбросить настройки
-          </button>
+          <Reset s={s} />
         </Group>
         <div className="part">
           <button className="row" onClick={() => setNews("now")}>
@@ -554,6 +550,36 @@ function Kept({
   )
 }
 
+function Reset({ s }: { s: Settings }) {
+  const [issue, setIssue] = useState("")
+  async function reset() {
+    setIssue("")
+    // The own sound is a file of the program: without this it would go on playing under the
+    // name of the usual one.
+    if (s.alertTune)
+      try {
+        await invoke("own_chime", { data: null })
+      } catch {
+        return setIssue("Не удалось вернуть стандартный звук. Попробуйте ещё.")
+      }
+    change({
+      ...defaults,
+      recent: s.recent,
+      recentCustom: s.recentCustom,
+      used: s.used,
+      owner: s.owner,
+    })
+    keepSize(true)
+  }
+  return (
+    <>
+      <button className="wide" onClick={() => void reset()}>
+        Сбросить настройки
+      </button>
+      {issue && <p role="alert">{issue}</p>}
+    </>
+  )
+}
 // The usual sound, or any of the own files.
 function Tunes({ own }: { own: string }) {
   const [busy, setBusy] = useState(false)
@@ -562,8 +588,13 @@ function Tunes({ own }: { own: string }) {
   async function put(file?: File) {
     setBusy(true)
     setIssue("")
+    // While the file is made ready another account may be opened, this sound is not for it.
+    const slot = account()
     try {
-      await invoke("own_chime", { data: file ? await tune(file) : null })
+      const data = file ? await tune(file) : null
+      if (account() !== slot) return
+      await invoke("own_chime", { data })
+      if (account() !== slot) return
       change({ alertTune: file ? file.name.replace(/\.\w+$/, "") : "" })
       play()
     } catch {

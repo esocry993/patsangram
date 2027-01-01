@@ -103,8 +103,17 @@
   .player-play > img {
     animation: fade 0.24s ease-out;
   }
-  aside > .find-more {
+  aside > .find-more,
+  .emoji-search > :is(.icon, .emoji-back),
+  .panel-list[data-asking],
+  .panel-list[data-asking] ~ * {
     animation: fade 0.2s ease-out;
+  }
+  .moods {
+    transition: opacity 0.2s ease-out;
+  }
+  .moods[data-away] {
+    transition-duration: 0.12s;
   }
   .recorder .line-field > p,
   .recorder > p[role="alert"] {

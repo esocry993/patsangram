@@ -371,11 +371,11 @@ pub fn watch(app: &AppHandle, mut roster: tokio::sync::watch::Receiver<crate::ac
     remind(app);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let mut shown = roster.borrow().active;
+        let mut guest = crate::accounts::Guest::default();
+        guest.left(&roster.borrow());
         loop {
             // The account can go by itself, and its photo window goes with it.
-            let active = roster.borrow().active;
-            if std::mem::replace(&mut shown, active) != active {
+            if guest.left(&roster.borrow()) {
                 crate::accounts::close_viewer(&app)
             }
             let now = combine(

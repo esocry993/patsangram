@@ -91,7 +91,8 @@
   position: absolute;
   bottom: 10px;
   left: 60px;
-  opacity: var(--fold);
+  /* After the one in the row has gone. */
+  opacity: calc((var(--fold) - 0.55) / 0.45);
   /* A long number grows over the picture, not out of the list. */
   transform: translateX(-100%) scale(calc(0.6 + var(--fold) * 0.4));
   transform-origin: 100% 100%;

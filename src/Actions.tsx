@@ -15,7 +15,7 @@ import { PostStats } from "./Stats"
 import { react, Reactions, same, type Allowed } from "./Reactions"
 import { act, isSticker, source } from "./Media"
 import { copyImage } from "./native"
-import { Share } from "./Select"
+import { AnswerIn, Share } from "./Select"
 import { Avatar } from "./Avatar"
 import { Badge } from "./Badge"
 import { Shape } from "./Shapes"
@@ -35,6 +35,8 @@ type Rights = {
   pin: boolean
   // An own post in a channel.
   stats: boolean
+  // It can be answered in another chat.
+  elsewhere: boolean
 }
 type Reader = {
   id: number
@@ -67,6 +69,7 @@ export function Actions({
   spot,
   reply,
   quote,
+  elsewhere,
   select,
   edit,
   report,
@@ -84,6 +87,8 @@ export function Actions({
   reply?: () => void
   // An answer to the marked words only.
   quote?: (part: string) => void
+  // The same in another chat, where nothing can be written here.
+  elsewhere?: (to: number, part: string) => void
   // Begins to choose several messages.
   select: () => void
   edit: () => void
@@ -101,7 +106,15 @@ export function Actions({
   const [ready, setReady] = useState(m.deleted > 0)
   const [seen, setSeen] = useState<Seen>()
   const [mode, setMode] = useState<
-    "menu" | "forward" | "delete" | "history" | "readers" | "pin" | "stats"
+    | "menu"
+    | "forward"
+    | "delete"
+    | "history"
+    | "readers"
+    | "pin"
+    | "stats"
+    | "answer"
+    | "quote"
   >("menu")
   // All the reactions are shown, the actions wait.
   const [wide, setWide] = useState(false)
@@ -162,6 +175,17 @@ export function Actions({
         close={close}
       />
     )
+  if (elsewhere && (mode === "answer" || mode === "quote"))
+    return (
+      <AnswerIn
+        dialogs={dialogs}
+        pick={(to) => {
+          close()
+          elsewhere(to, mode === "quote" ? spot.picked : "")
+        }}
+        close={close}
+      />
+    )
   if (mode === "delete")
     return (
       <Remove
@@ -193,6 +217,9 @@ export function Actions({
   const file = m.attachment
   const saved = file && !file.lost && !isSticker(file) && allowed
   const stay = () => {}
+  const part = !!spot.picked && !!own?.includes(spot.picked)
+  // A chat where the user only reads: the answer goes where he chooses.
+  const away = !reply && !locked && !!elsewhere && !!rights?.elsewhere
   return (
     <Sheet title="Сообщение" at={spot} close={close} busy={false}>
       {(emoji.list.length > 0 || emoji.any) && (
@@ -216,8 +243,7 @@ export function Actions({
             items={[
               reply && { icon: "reply", label: "Ответить", run: reply },
               !!quote &&
-                !!spot.picked &&
-                own?.includes(spot.picked) && {
+                part && {
                   icon: "quote",
                   label: "Ответить на цитату",
                   run: () => quote(spot.picked),
@@ -231,6 +257,18 @@ export function Actions({
                 },
             ]}
           />
+          {away && (
+            <button className="row" onClick={() => setMode("answer")}>
+              <Icon name="reply" size={20} />
+              <span>Ответить в другом чате</span>
+            </button>
+          )}
+          {away && part && (
+            <button className="row" onClick={() => setMode("quote")}>
+              <Icon name="quote" size={20} />
+              <span>Ответить на цитату</span>
+            </button>
+          )}
           {rights?.pin && (
             <button
               className="row"

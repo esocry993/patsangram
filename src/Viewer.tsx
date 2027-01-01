@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { invoke } from "./ipc"
 import { Forward } from "./Actions"
-import { gallery, type Album, type Shot } from "./gallery"
+import {
+  gallery,
+  keepSize,
+  wholeScreen,
+  type Album,
+  type Shot,
+} from "./gallery"
 import { preview, stage } from "./paste"
 import { command, set, useInbox } from "./inbox"
 import { usePerks } from "./perks"
@@ -48,13 +54,17 @@ export function Gallery({ first }: { first: string }) {
     window.addEventListener("viewend", over)
     // It was asked for a photo while it was still starting.
     if (!window.album || none)
-      void invoke<{ key: string; album: Album; turn: number } | null>(
-        "viewer_album",
-      )
+      void invoke<{
+        key: string
+        album: Album
+        turn: number
+        full: boolean
+      } | null>("viewer_album")
         .then((given) => {
           if (!given || given.turn < (window.turn ?? 0)) return
           window.album = given.album
           window.turn = given.turn
+          window.full = given.full
           show(given.key)
         })
         .catch(() => {})
@@ -281,6 +291,8 @@ function Viewer({ first, over }: { first: string; over: () => void }) {
     setAt(next.id)
   }
   const erase = () => {
+    // A late answer belongs to the album that asked, even if its window is reused.
+    const turn = window.turn
     const { story, file } = shot!
     const next = items[index + 1] ?? items[index - 1]
     void set("deleteStory", {
@@ -288,11 +300,14 @@ function Viewer({ first, over }: { first: string; over: () => void }) {
       story_id: story!.id,
     })
       .then(() => {
+        if (turn !== window.turn) return
         if (!next) return close()
-        setAt(next.id)
+        setAt((current) => (current === at ? next.id : current))
         setGone((old) => [...old, file.key])
       })
-      .catch(() => setNote("Telegram не дал удалить историю"))
+      .catch(() => {
+        if (turn === window.turn) setNote("Telegram не дал удалить историю")
+      })
   }
   // A video that goes on in the corner of the screen, over all programs.
   const [small, setSmall] = useState(false)
@@ -301,7 +316,7 @@ function Viewer({ first, over }: { first: string; over: () => void }) {
       .then(() => setSmall(!!size))
       .catch(() => {})
   // The next photos open the same way.
-  const [full, setFull] = useState(() => settings().viewerFull)
+  const [full, setFull] = useState(() => window.full ?? wholeScreen())
   const [leaving, setLeaving] = useState(false)
   const close = () => {
     if (leaving) return
@@ -325,10 +340,10 @@ function Viewer({ first, over }: { first: string; over: () => void }) {
     return () => clearTimeout(timer)
   }, [leaving])
   const expand = () =>
-    void invoke<boolean>("expand_viewer")
-      .then((viewerFull) => {
-        setFull(viewerFull)
-        change({ viewerFull })
+    void invoke("expand_viewer", { full: !full })
+      .then(() => {
+        setFull(!full)
+        keepSize(!full)
       })
       .catch(() => {})
   // A press beside the picture closes the window, a pull moves it.
@@ -340,9 +355,15 @@ function Viewer({ first, over }: { first: string; over: () => void }) {
       const album = gallery()
       setLeaving(false)
       setSmall(false)
+      setFull(window.full ?? wholeScreen())
       setError("")
       setBroken("")
       setMode("look")
+      // Numbers of messages and positions of portraits repeat in another album.
+      setTurns({})
+      setGone([])
+      setMenu(undefined)
+      setNote("")
       setCame("")
       last.current = undefined
       setFound([])
@@ -376,9 +397,15 @@ function Viewer({ first, over }: { first: string; over: () => void }) {
   live.current = { step, mode, small }
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      if (mode !== "look" || document.querySelector("dialog[open]")) return
+      if (
+        e.defaultPrevented ||
+        mode !== "look" ||
+        document.querySelector("dialog[open]")
+      )
+        return
       if (e.key === "Escape") close()
-      if (small) return
+      // Arrow keys move the slider under the hand, not the album behind it.
+      if (small || e.target instanceof HTMLInputElement) return
       if (e.ctrlKey && e.code === "KeyC") copy()
       if (e.ctrlKey && e.code === "KeyS") save()
       if (e.ctrlKey && ["Equal", "NumpadAdd"].includes(e.code))
@@ -546,7 +573,7 @@ function Viewer({ first, over }: { first: string; over: () => void }) {
           ) : file.kind === "photo" || !ready || failed ? (
             <Photo
               // The same picture, only sharper: it does not open once more.
-              key={face ? "face" : key}
+              key={face ? start : key}
               src={ready && !failed ? src : face!}
               width={face ? file.width : undefined}
               came={came}
@@ -943,7 +970,8 @@ function Film({
   const waits = (v: HTMLVideoElement) =>
     v.paused && v.autoplay && !v.played.length && v.readyState < 3
   const toggle = () => {
-    const v = video.current!
+    const v = video.current
+    if (!v) return
     if (v.paused && !waits(v)) v.play().catch(() => {})
     else {
       v.autoplay = false
@@ -954,7 +982,15 @@ function Film({
   useEffect(() => {
     video.current!.volume = settings().volume
     const keys = (e: KeyboardEvent) => {
-      if (e.code !== "Space") return
+      // Leave spaces in the forward field and keyboard activation of buttons alone.
+      if (
+        e.code !== "Space" ||
+        e.defaultPrevented ||
+        document.querySelector("dialog[open]") ||
+        (e.target instanceof Element &&
+          e.target.closest("button, input, textarea, [contenteditable]"))
+      )
+        return
       e.preventDefault()
       toggle()
     }
@@ -985,6 +1021,10 @@ function Film({
     const k = Math.min(400 / w, 400 / h, Math.sqrt(90000 / (w * h)))
     dock([Math.max(150, w * k), Math.max(110, h * k)])
   }
+  // The normal close button is hidden in the corner, and the failed player is gone.
+  useEffect(() => {
+    if (failed && small) dock()
+  }, [failed, small])
   if (failed)
     return (
       <div className="viewer-wait">
@@ -1058,8 +1098,12 @@ function Film({
                 aria-label={loud ? "Выключить звук" : "Включить звук"}
                 onClick={() => {
                   const v = video.current!
-                  if (!v.muted && !v.volume) v.volume = 1
-                  else v.muted = !v.muted
+                  // Raising a zero slider by the button must survive reopening too.
+                  if (!v.volume) {
+                    v.volume = 1
+                    v.muted = false
+                    change({ volume: v.volume })
+                  } else v.muted = !v.muted
                 }}
               >
                 <Icon name={loud ? "volume" : "mute"} size={20} />

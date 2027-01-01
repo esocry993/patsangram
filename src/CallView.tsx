@@ -72,21 +72,45 @@ export function CallView({
   useFarewell(panel)
   useFlow(panel)
   const sound = useRef<HTMLAudioElement>(null)
-  const eyes = useRef(camera)
-  eyes.current = camera
+  const eyes = useRef<MediaStream>(undefined)
+  const opening = useRef<Promise<MediaStreamTrack | undefined>>(undefined)
+  const silent = useRef(false)
+  // What was chosen by hand, also while the call is still being put together.
+  const wanted = useRef<boolean>(undefined)
   const over = call.state === "ended"
   const talking = call.state === "ready"
 
-  async function look() {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-    })
-    stream.getVideoTracks()[0].onended = () => void dark()
-    setCamera(stream)
-    return stream.getVideoTracks()[0]
+  // The preview and the call wait for the same camera. It may arrive after the call.
+  function look() {
+    if (opening.current) return opening.current
+    const request = navigator.mediaDevices
+      .getUserMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+      })
+      .then((stream) => {
+        if (opening.current !== request) {
+          stream.getTracks().forEach((t) => t.stop())
+          return
+        }
+        eyes.current = stream
+        const track = stream.getVideoTracks()[0]
+        track.onended = () => void dark()
+        setCamera(stream)
+        return track
+      })
+      .finally(() => {
+        if (opening.current === request) opening.current = undefined
+      })
+    opening.current = request
+    return request
+  }
+  function stopCamera() {
+    opening.current = undefined
+    eyes.current?.getTracks().forEach((t) => t.stop())
+    eyes.current = undefined
   }
   async function dark() {
-    eyes.current?.getTracks().forEach((t) => t.stop())
+    stopCamera()
     setCamera(undefined)
     await link.current?.show(null)
   }
@@ -94,7 +118,7 @@ export function CallView({
     link.current?.close()
     link.current = undefined
     microphone.current?.stop()
-    eyes.current?.getTracks().forEach((t) => t.stop())
+    stopCamera()
   }
   function end(lost = false) {
     command({
@@ -123,7 +147,7 @@ export function CallView({
   }, [call.state])
   // The camera is shown at once, the other side gets it when the call begins.
   useEffect(() => {
-    if (call.video && call.out)
+    if (call.video && call.out && !over)
       void look().catch(() => setNote("Камера недоступна"))
   }, [])
   useEffect(() => {
@@ -149,17 +173,28 @@ export function CallView({
           },
         })
         .catch(() => undefined)
+      if (link.current !== next) {
+        mic?.getTracks().forEach((t) => t.stop())
+        return
+      }
       microphone.current = mic?.getAudioTracks()[0]
+      // The microphone may have been muted while the other side was ringing.
+      if (microphone.current) microphone.current.enabled = !silent.current
       if (!mic) setNote("Микрофон недоступен, вас не слышно")
-      let eye = eyes.current?.getVideoTracks()[0]
-      if (call.video && !eye)
-        eye = await look().catch(() => {
+      const ask = !call.out && call.video && wanted.current !== false
+      if (!eyes.current && (ask || opening.current))
+        await look().catch(() => {
           setNote("Камера недоступна")
           return undefined
         })
       if (link.current !== next) return
-      await next.start(microphone.current ?? null, eye ?? null)
-    })().catch(() => end(true))
+      await next.start(
+        microphone.current ?? null,
+        eyes.current?.getVideoTracks()[0] ?? null,
+      )
+    })().catch(() => {
+      if (link.current === next) end(true)
+    })
   }, [talking])
   useEffect(() => {
     if (sound.current && voice) {
@@ -178,6 +213,7 @@ export function CallView({
   useEffect(() => {
     if (!over) return
     release()
+    setCamera(undefined)
     ring("ended")
     const timer = setTimeout(
       () =>
@@ -286,13 +322,16 @@ export function CallView({
               <button
                 aria-pressed={!camera}
                 disabled={!talking}
-                onClick={() =>
+                onClick={() => {
+                  wanted.current = !camera
                   void (
                     camera
                       ? dark()
-                      : look().then((track) => link.current?.show(track))
+                      : look().then(
+                          (track) => track && link.current?.show(track),
+                        )
                   ).catch(() => setNote("Камера недоступна"))
-                }
+                }}
               >
                 <Icon name={camera ? "video" : "camoff"} size={26} />
                 Камера
@@ -300,6 +339,7 @@ export function CallView({
               <button
                 aria-pressed={muted}
                 onClick={() => {
+                  silent.current = !muted
                   if (microphone.current) microphone.current.enabled = muted
                   link.current?.mute(!muted)
                   setMuted(!muted)

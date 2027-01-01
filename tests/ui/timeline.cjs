@@ -196,7 +196,14 @@ module.exports = {
     await pull(-150, 10, false)
     assert.equal(await width(), start - 150)
     const halves = await aside.evaluate((e) => [getComputedStyle(e.querySelector(".detail")).opacity, getComputedStyle(e.querySelector(".spot")).opacity].map(Number))
-    assert.ok(halves[0] < 1 && halves[1] > 0, halves.join())
+    // The number in the row goes before the one at the picture comes.
+    assert.ok(halves[0] < 1 && (halves[0] <= 0.02 || halves[1] <= 0.02), halves.join())
+    const shape = () => aside.evaluate((e) => {
+      const row = e.querySelector('.dialog-row[aria-current="true"]'), s = getComputedStyle(row, "::before")
+      return [getComputedStyle(row).backgroundColor, s.content, Math.round(parseFloat(s.borderRadius)), Math.round(parseFloat(s.left))]
+    })
+    const there = await shape()
+    assert.ok(there[0] === "rgba(0, 0, 0, 0)" && there[1] !== "none" && there[2] > 12 && there[3] > 0, there.join())
     await p.mouse.up()
     await p.waitForFunction(() => document.querySelector("aside").offsetWidth === 250)
     await pull(-140)
@@ -210,6 +217,25 @@ module.exports = {
     assert.ok(Math.abs(at.left - at.right) <= 1, JSON.stringify(at))
     assert.deepEqual([at.seen, at.spot], ["0", "7"])
     assert.ok(at.title)
+    // The mark of the open chat is the picture itself, a little larger on every side.
+    await p.waitForFunction(() => !document.querySelector("aside").hasAttribute("data-settling"))
+    for (const square of [false, true]) {
+      const ring = await aside.evaluate((e, square) => {
+        document.documentElement.toggleAttribute("data-square", square)
+        const row = e.querySelector('.dialog-row[aria-current="true"]')
+        const own = row.getBoundingClientRect(), face = row.querySelector(".avatar").getBoundingClientRect()
+        const s = getComputedStyle(row, "::before"), px = (v) => parseFloat(v)
+        const r = getComputedStyle(row.querySelector(".avatar")).borderRadius
+        const wide = [face.left - own.left - px(s.left), own.right - face.right - px(s.right), face.top - own.top - px(s.top), own.bottom - face.bottom - px(s.bottom)]
+        const ring = { wide, round: px(s.borderRadius), face: r.includes("%") ? (px(r) / 100) * face.width : px(r), none: getComputedStyle(row).backgroundColor, fill: s.backgroundColor }
+        document.documentElement.removeAttribute("data-square")
+        return ring
+      }, square)
+      for (const w of ring.wide) assert.ok(Math.abs(w - 5) <= 1, JSON.stringify(ring))
+      assert.ok(Math.abs(ring.round - ring.face - 5) <= 1.5, JSON.stringify(ring))
+      assert.equal(ring.none, "rgba(0, 0, 0, 0)")
+      assert.notEqual(ring.fill, ring.none)
+    }
     assert.equal(await p.evaluate(() => JSON.parse(Object.entries({ ...localStorage }).find(([k, v]) => v.includes('"slim"'))[1]).slim), true)
     // The archive, folders and quiet chats have a place in it too.
     await p.evaluate(() => {
@@ -511,7 +537,7 @@ module.exports = {
       state.pins = { 2: [{ id: 100, text: "Встреча", mini: "" }] }
     })
     await p.locator(".dialog-row", { hasText: "Иван" }).click()
-    await p.locator(".ghosts").waitFor()
+    await p.locator("#timeline .ghosts").waitFor()
     const rows = Array.from({ length: 70 }, (_, i) =>
       message(100 + i, "Строка ".repeat(i % 4 === 1 ? 45 : 1), [], {
         out: i % 2 === 0,

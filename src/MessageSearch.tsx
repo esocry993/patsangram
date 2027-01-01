@@ -102,6 +102,8 @@ export function MessageSearch({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const serial = useRef(0)
+  // Which message is gone to, and nothing once the window is closed.
+  const going = useRef(0)
   useEffect(() => {
     const dlg = modal.current!
     dlg.showModal()
@@ -110,6 +112,7 @@ export function MessageSearch({
     if (initial) void search()
     return () => {
       serial.current++
+      going.current = -1
       dlg.close()
     }
   }, [])
@@ -177,11 +180,13 @@ export function MessageSearch({
     }
   }
   async function open(m: Hit) {
+    const own = ++going.current
     try {
       await command({ kind: "jump", chat: m.chat, id: m.id })
-      close()
+      // By now another window may be open in this place, and that one would be closed.
+      if (own === going.current) close()
     } catch {
-      setError("Не удалось открыть сообщение.")
+      if (own === going.current) setError("Не удалось открыть сообщение.")
     }
   }
   return (

@@ -101,7 +101,10 @@ impl Model {
         self.dirty = true;
     }
     // A press on the keyboard sends a message, as if it had been written.
-    pub(super) fn press(&mut self, (y, x): Spot) -> Option<(Value, Option<i64>, bool)> {
+    pub(super) fn press(
+        &mut self,
+        (y, x): Spot,
+    ) -> Option<(Value, Option<sending::Answer>, bool)> {
         let k = self.thread.keyboard.as_ref()?;
         let b = k["rows"].get(y)?.get(x)?;
         let content = match string(&b["act"]) {
@@ -118,8 +121,8 @@ impl Model {
         // In a group the bot has to know which of its messages is answered.
         let id = num(&k["id"]);
         let answer = (self.thread.chat < 0 || k["force"] == true)
-            .then_some(id)
-            .filter(|_| self.answerable(Some(id)));
+            .then_some(sending::Answer::Here(id))
+            .filter(|a| self.answerable(Some(*a)));
         Some((content, answer, k["once"] == true))
     }
     // The keyboard has done its work, or the user does not want it.

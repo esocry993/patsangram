@@ -28,7 +28,7 @@ import { Update } from "./Update"
 import { quietly } from "./native"
 import { calm } from "./reel"
 import { plural, stamp } from "./when"
-import { change, clean, settings, useSettings } from "./settings"
+import { change, clean, useSettings } from "./settings"
 
 // Tiny pictures come with the messages, so they are at hand at once.
 const shots = new Map<string, string>()
@@ -100,6 +100,7 @@ type Calls = {
   menu: (id: number, at: Point) => void
   peek: (id: number) => void
   warm: (id: number) => void
+  touch: (id: number) => void
 }
 // The height of a row in chat.css.
 const ROW = 72
@@ -162,7 +163,9 @@ const DialogRow = memo(function DialogRow({
       onPointerDown={(e) => {
         used.current = false
         if (e.button !== 0) return
-        if (!selected) calls.warm(chat.id)
+        // A finger may only be going to scroll the list.
+        if (!selected)
+          calls[e.pointerType === "mouse" ? "touch" : "warm"](chat.id)
         setHeld(true)
         hold.current = {
           x: e.clientX,
@@ -297,14 +300,17 @@ const DialogRow = memo(function DialogRow({
 // their place, only the sign before them changes.
 function ArchiveRow({
   chats,
+  waits,
   open,
   inside,
 }: {
   chats: Dialog[]
+  waits?: number | null
   open: () => void
   inside?: boolean
 }) {
-  const unread = chats.reduce((n, d) => n + d.unread, 0)
+  // How many have written, not how much: as in Telegram, a muted chat counts too.
+  const unread = waits ?? chats.filter((d) => d.unread > 0 || d.marked).length
   return (
     <button
       className="archive-head"
@@ -329,7 +335,11 @@ function among(all: Dialog[], ids: number[]) {
 }
 type Top =
   | {
-      archive?: { chats: Dialog[]; open: () => void }
+      archive?: {
+        chats: Dialog[]
+        waits?: number | null
+        open: () => void
+      }
       found?: { rows: Found[]; open: (f: Found) => void }
     }
   | undefined
@@ -337,44 +347,51 @@ const top = {
   Header: ({ context }: { context?: Top }) =>
     context?.archive ? <ArchiveRow {...context.archive} /> : null,
   // What the whole Telegram knows under this name.
-  Footer: ({ context }: { context?: Top }) =>
-    context?.found?.rows.length ? (
-      <div className="found">
-        <h4>Найдено в Telegram</h4>
-        {context.found.rows.map((f) => (
-          <button
-            className="dialog-row"
-            key={f.id}
-            onClick={() => context.found!.open(f)}
-          >
-            <Avatar chat={f} />
-            <span className="detail">
-              <span className="row-line">
-                <b dir="auto">
-                  <span>{clean(f.title) || "Без имени"}</span>
-                  <Badge who={f} still size={17} />
-                </b>
-              </span>
-              <span className="row-line last-words">
-                <span dir="auto">
-                  {f.username ? "@" + f.username : ""}
-                  {f.status?.members
-                    ? (f.username ? ", " : "") +
-                      plural(
-                        f.status.members,
-                        "участник",
-                        "участника",
-                        "участников",
-                      )
-                    : ""}
-                </span>
+  Footer: ({ context }: { context?: Top }) => (
+    <>
+      {found(context)}
+      {/* The last chat of the narrow list comes out from under the button of the search. */}
+      <div className="list-end" />
+    </>
+  ),
+}
+const found = (context?: Top) =>
+  context?.found?.rows.length ? (
+    <div className="found">
+      <h4>Найдено в Telegram</h4>
+      {context.found.rows.map((f) => (
+        <button
+          className="dialog-row"
+          key={f.id}
+          onClick={() => context.found!.open(f)}
+        >
+          <Avatar chat={f} />
+          <span className="detail">
+            <span className="row-line">
+              <b dir="auto">
+                <span>{clean(f.title) || "Без имени"}</span>
+                <Badge who={f} still size={17} />
+              </b>
+            </span>
+            <span className="row-line last-words">
+              <span dir="auto">
+                {f.username ? "@" + f.username : ""}
+                {f.status?.members
+                  ? (f.username ? ", " : "") +
+                    plural(
+                      f.status.members,
+                      "участник",
+                      "участника",
+                      "участников",
+                    )
+                  : ""}
               </span>
             </span>
-          </button>
-        ))}
-      </div>
-    ) : null,
-}
+          </span>
+        </button>
+      ))}
+    </div>
+  ) : null
 type Found = {
   id: number
   title: string
@@ -413,8 +430,10 @@ function useFound(text: string, known: Dialog[]) {
 
 export function Sidebar({
   data,
+  shown: seen,
   network,
   open,
+  touch,
   menu,
   opened,
   story,
@@ -428,8 +447,12 @@ export function Sidebar({
   report,
 }: {
   data: View | null
+  // The chat that is seen, the next one may be on its way.
+  shown: number
   network: string
   open: (id: number) => void
+  // The button went down on it.
+  touch: (id: number) => void
   menu: () => void
   // The menu hangs under its button now.
   opened: boolean
@@ -488,14 +511,15 @@ export function Sidebar({
     (a) => a.unread > 0 && a.slot !== account(),
   )
   // The rows get functions that never change, the newest ones stand behind them.
-  const now = useRef({ open, menu: context, peek, tab })
-  now.current = { open, menu: context, peek, tab }
+  const now = useRef({ open, touch, menu: context, peek, tab })
+  now.current = { open, touch, menu: context, peek, tab }
   const calls = useMemo<Calls>(
     () => ({
       open: (id) => now.current.open(id),
       menu: (id, at) => now.current.menu(id, at, now.current.tab),
       peek: (id) => now.current.peek(id),
       warm: (id) => void command({ kind: "warm", chat: id }).catch(() => {}),
+      touch: (id) => now.current.touch(id),
     }),
     [],
   )
@@ -569,20 +593,57 @@ export function Sidebar({
   const today = new Date().toDateString()
   const side = useRef<HTMLElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  // The chats give their place to what was found softly, and come back the same way.
-  const seeking = useRef(!!text)
+  // The chats give their place to what was found softly, and come back the same way. What is
+  // above the list is of another height then, so the list goes up or down by that much.
+  const stood = useRef<number>(undefined)
+  const above = () => [
+    ...side.current!.querySelectorAll<HTMLElement>(
+      ":scope > :is(.folders, .find-more, .archive-way, .hint):not(.ebbing)",
+    ),
+  ]
+  const rows = () =>
+    box.current?.querySelector<HTMLElement>("[data-virtuoso-scroller]")
   const sift = (next: string) => {
-    if (!!next.trim() !== !!text) remains(box.current)
+    if (!!next.trim() !== !!text && !still()) {
+      // Where it is seen now, a movement that is not over yet included.
+      stood.current = rows()?.getBoundingClientRect().top
+      remains(side.current, [box.current!, ...above()])
+    }
     setQuery(next)
   }
   useLayoutEffect(() => {
-    if (seeking.current === !!text) return
-    seeking.current = !!text
-    if (still()) return
-    box.current?.animate(
-      { opacity: [0, 1] },
-      { duration: 200, delay: 90, easing: "ease-out", fill: "backwards" },
-    )
+    const list = rows()
+    // What was found is read from its beginning.
+    if (list?.scrollTop) list.scrollTop = 0
+    const from = stood.current
+    stood.current = undefined
+    if (from === undefined || !list) return
+    for (const el of [list, ...above()])
+      el.getAnimations().forEach((a) => a.cancel())
+    const way = from - list.getBoundingClientRect().top
+    const glide = { duration: 300, easing: "cubic-bezier(0.32, 0.72, 0, 1)" }
+    if (way) {
+      // The place of the list has edges, so no row is seen over what is around it.
+      list.animate({ translate: [`0 ${way}px`, "0 0"] }, glide)
+      side.current!.querySelector(":scope > .dialog-list.ebbing")?.animate(
+        {
+          translate: ["0 0", `0 ${-way}px`],
+          clipPath: ["inset(0)", `inset(0 0 ${Math.max(0, -way)}px)`],
+        },
+        glide,
+      )
+    }
+    // The former list has a ground and melts over the next one, which would only darken the
+    // rows for a moment by fading as well. Glass has no ground, there both of them fade.
+    const glass = "glassSide" in document.documentElement.dataset
+    const fade = (el: HTMLElement, delay: number) =>
+      el.animate(
+        { opacity: [0, 1] },
+        { duration: 200, delay, easing: "ease-out", fill: "backwards" },
+      )
+    if (glass) fade(list, 0)
+    // First the former words above the list go, then the next ones come.
+    for (const el of above()) fade(el, 60)
   }, [text])
   const { side: width, slim: folded } = useSettings()
   // At this breakpoint the list occupies the entire window. Keep its desktop
@@ -607,7 +668,7 @@ export function Sidebar({
     const own = side.current!
     const turn = ++settling.current
     own.dataset.settling = ""
-    if (to.slim) setQuery("")
+    if (to.slim) sift("")
     lay(to.slim ? SLIM : (to.side ?? width))
     change(to)
     // Follow the actual width transition, including a reversal or reduced motion.
@@ -619,6 +680,7 @@ export function Sidebar({
     void Promise.allSettled(transitions.map((a) => a.finished)).then(() => {
       if (turn !== settling.current || !own.isConnected) return
       delete own.dataset.settling
+      if (!pull.current) delete own.dataset.pulled
       own
         .querySelector(".folders [aria-current]")
         ?.scrollIntoView({ block: "nearest", inline: "center" })
@@ -694,7 +756,8 @@ export function Sidebar({
           <input
             ref={seek}
             type="search"
-            placeholder="Поиск"
+            // The word is beside it: one of the field could only jump from place to place.
+            placeholder=" "
             aria-label="Поиск по чатам"
             value={query}
             onChange={(e) => sift(e.target.value)}
@@ -707,7 +770,12 @@ export function Sidebar({
               }
             }}
           />
-          <Icon name="search" size={17} />
+          <span className="rest" aria-hidden="true">
+            <span>
+              <Icon name="search" size={17} />
+              Поиск
+            </span>
+          </span>
         </span>
         {mine[0] > 0 && (
           <button
@@ -756,6 +824,7 @@ export function Sidebar({
         <div className="archive-way" data-parting-way={parting} ref={way}>
           <ArchiveRow
             chats={put}
+            waits={data?.stowed_unread}
             inside={inside || parting === "goes"}
             open={() => turn(!inside)}
           />
@@ -764,13 +833,14 @@ export function Sidebar({
       {text && (
         <button className="find-more" onClick={() => find(text)}>
           <Icon name="search" size={18} />
-          Искать «{text}» в сообщениях
+          <span>Искать «{text}» в сообщениях</span>
         </button>
       )}
       <Page
         name="dialog-list"
         came={came}
-        key={inside + "/" + (folder ? tab : 0)}
+        // A search in the archive is no other page, it has its own way to come.
+        key={archive + "/" + (folder ? tab : 0)}
         box={box}
       >
         <Virtuoso
@@ -780,7 +850,13 @@ export function Sidebar({
               ? { found: { rows: found, open: (f) => person(f.id) } }
               : inside || folder || !(put.length || data?.stowed)
                 ? undefined
-                : { archive: { chats: put, open: () => turn(true) } }
+                : {
+                    archive: {
+                      chats: put,
+                      waits: data?.stowed_unread,
+                      open: () => turn(true),
+                    },
+                  }
           }
           components={top}
           computeItemKey={(_, d) => d.id}
@@ -803,7 +879,7 @@ export function Sidebar({
           itemContent={(_, d) => (
             <DialogRow
               chat={d}
-              selected={(data?.discussion?.channel ?? data?.active) === d.id}
+              selected={seen === d.id}
               pinned={folder && !text ? pinned.has(d.id) : d.pinned}
               slim={slim}
               calls={calls}
@@ -874,12 +950,17 @@ export function Sidebar({
             MOST,
             Math.max(SLIM, Math.round(p.width + e.clientX - p.from)),
           )
+          // The marks of the rows go the same way there and back.
+          side.current!.dataset.pulled = ""
           lay(p.to)
         }}
         onLostPointerCapture={() => {
           const p = pull.current
           pull.current = undefined
-          if (!p || p.to === p.width) return
+          if (!p || p.to === p.width) {
+            delete side.current!.dataset.pulled
+            return
+          }
           // It gives way at different places there and back, so it never trembles between.
           const narrow = p.to < (slim ? SLIM + 45 : LEAST - 70)
           settle(

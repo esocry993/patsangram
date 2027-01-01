@@ -538,7 +538,9 @@ function Blocked({
   const [total, setTotal] = useState(0)
   const [seen, setSeen] = useState(0)
   const [error, setError] = useState("")
+  const [busy, setBusy] = useState(false)
   function more(offset: number) {
+    setBusy(true)
     get<{ total_count: number; senders: Sender[] }>(
       "getBlockedMessageSenders",
       { block_list: { "@type": "blockListMain" }, offset, limit: 100 },
@@ -551,8 +553,27 @@ function Blocked({
         setList((old = []) => [...old, ...named])
       })
       .catch(() => setError("Не удалось получить список."))
+      .finally(() => setBusy(false))
   }
   useEffect(() => more(0), [])
+  // Everybody after this one has moved up by a place, the next page begins earlier.
+  function free(p: Named) {
+    setBusy(true)
+    void set("setMessageSenderBlockList", {
+      sender_id:
+        p.id > 0
+          ? { "@type": "messageSenderUser", user_id: p.id }
+          : { "@type": "messageSenderChat", chat_id: p.id },
+      block_list: null,
+    })
+      .then(() => {
+        setList((old) => old?.filter((x) => x !== p))
+        setSeen((n) => n - 1)
+        setTotal((n) => n - 1)
+      })
+      .catch((e) => setError(explain(e)))
+      .finally(() => setBusy(false))
+  }
   return (
     <Sheet title="Заблокированные" busy={false} close={close} kind="light card">
       {error && <p role="alert">{error}</p>}
@@ -568,26 +589,15 @@ function Blocked({
                 {p.username && <small>@{p.username}</small>}
               </span>
             </button>
-            <button
-              className="link"
-              onClick={() =>
-                void set("setMessageSenderBlockList", {
-                  sender_id:
-                    p.id > 0
-                      ? { "@type": "messageSenderUser", user_id: p.id }
-                      : { "@type": "messageSenderChat", chat_id: p.id },
-                  block_list: null,
-                })
-                  .then(() => setList((old) => old?.filter((x) => x !== p)))
-                  .catch((e) => setError(explain(e)))
-              }
-            >
+            <button className="link" disabled={busy} onClick={() => free(p)}>
               Разблокировать
             </button>
           </div>
         ))}
         {list && seen < total && (
-          <button onClick={() => more(seen)}>Показать ещё</button>
+          <button disabled={busy} onClick={() => more(seen)}>
+            Показать ещё
+          </button>
         )}
       </div>
     </Sheet>

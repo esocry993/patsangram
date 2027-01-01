@@ -110,6 +110,7 @@ pub async fn find_messages(service: Mine, query: Query) -> Result<Results, &'sta
         .send((Command::Search { query, answer }, tx))
         .await
         .map_err(|_| "closed")?;
+    crate::telegram::nudge();
     ack.await.map_err(|_| "closed")??;
     result.await.map_err(|_| "closed")?
 }

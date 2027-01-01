@@ -76,7 +76,7 @@ pub fn setup(app: &AppHandle) -> Listener {
         waiting: Mutex::default(),
         open: AtomicBool::new(false),
     });
-    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(LINE);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(news) = rx.recv().await {
@@ -88,7 +88,7 @@ pub fn setup(app: &AppHandle) -> Listener {
                     active,
                     list,
                 } => {
-                    let seen = chat == active
+                    let seen = looked_at(chat, active)
                         && app
                             .get_webview_window("main")
                             .is_some_and(|w| w.is_focused().unwrap_or(false));
@@ -98,10 +98,12 @@ pub fn setup(app: &AppHandle) -> Listener {
                     state.waiting.lock().unwrap().extend(list);
                 }
                 News::Gone(ids) => {
+                    let mut waiting = state.waiting.lock().unwrap();
+                    take_back(&mut waiting, &ids);
                     if !state.open.load(Ordering::Acquire) {
                         continue;
                     }
-                    state.waiting.lock().unwrap().push(json!({"gone":ids}));
+                    waiting.push(json!({"gone":ids}));
                 }
             }
             raise(&app).await;
@@ -111,6 +113,14 @@ pub fn setup(app: &AppHandle) -> Listener {
         tx,
         seen: VecDeque::new(),
     }
+}
+// What is over before the window has asked for it is neither shown nor heard.
+fn take_back(waiting: &mut Vec<Value>, ids: &[String]) {
+    waiting.retain(|n| !ids.iter().any(|id| n["id"] == id.as_str()))
+}
+// A call of another account comes without a chat, so it is never the open one.
+fn looked_at(chat: i64, active: i64) -> bool {
+    chat != 0 && chat == active
 }
 #[cfg(desktop)]
 async fn raise(app: &AppHandle) {
@@ -385,6 +395,8 @@ impl Origin<'_> {
         format!("{}:{id}", self.slot)
     }
 }
+// How many events may wait for the window. Half of it is for those that take a card away.
+const LINE: usize = 128;
 pub struct Listener {
     tx: tokio::sync::mpsc::Sender<News>,
     seen: VecDeque<(u32, i64)>,
@@ -414,6 +426,25 @@ impl Listener {
             .collect();
         self.came(from, chat, active, list)
     }
+    // Only these accounts are still entered. What the others have told goes with them, a call too:
+    // nobody will say that it is over.
+    pub fn only(&mut self, here: &[u32]) {
+        if self.seen.iter().all(|(s, _)| here.contains(s)) {
+            return;
+        }
+        let gone = self.seen.iter().filter(|(s, _)| !here.contains(s));
+        let gone = gone.map(|(s, id)| format!("{s}:{id}")).collect();
+        self.seen.retain(|(s, _)| here.contains(s));
+        let _ = self.tx.try_send(News::Gone(gone));
+    }
+    // The account is opened: its own window shows the call now.
+    pub fn opened(&mut self, slot: u32) {
+        let calls = self.seen.iter().filter(|(s, id)| *s == slot && *id < 0);
+        let gone: Vec<_> = calls.map(|(s, id)| format!("{s}:{id}")).collect();
+        if !gone.is_empty() {
+            let _ = self.tx.try_send(News::Gone(gone));
+        }
+    }
     // Somebody calls an account that is not shown. It stays until the call is over.
     pub fn call(&mut self, from: Origin, v: &Value, dialogs: &Dialogs) {
         let c = &v["call"];
@@ -435,6 +466,10 @@ impl Listener {
         }
     }
     fn came(&self, from: Origin, chat: i64, active: i64, list: Vec<Value>) {
+        // A lost card is only a card. What takes one away has to come through.
+        if self.tx.capacity() <= self.tx.max_capacity() / 2 {
+            return;
+        }
         let dir = from.dir.to_owned();
         let _ = self.tx.try_send(News::Came {
             dir,
@@ -548,6 +583,28 @@ fn only_new_audible_incoming_once() {
     assert!(candidates(0, &v, 201, &mut seen).is_empty());
 }
 #[test]
+fn a_call_of_another_account_is_told_and_taken_back() {
+    assert!(looked_at(42, 42) && !looked_at(42, 0) && !looked_at(0, 0));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let mut listener = Listener {
+        tx,
+        seen: VecDeque::new(),
+    };
+    let from = Origin {
+        slot: 1,
+        dir: Path::new("."),
+        name: None,
+    };
+    let call = json!({"call":{"id":5,"user_id":9,"is_outgoing":false,"state":{"@type":"callStatePending"}}});
+    listener.call(from, &call, &Dialogs::default());
+    assert!(matches!(rx.try_recv(), Ok(News::Came { chat: 0, .. })));
+    // Another account is opened: nothing of it was told. This one is: its window shows the call.
+    listener.opened(0);
+    assert!(rx.try_recv().is_err());
+    listener.opened(1);
+    assert!(matches!(rx.try_recv(), Ok(News::Gone(ids)) if ids == ["1:-5"]));
+}
+#[test]
 fn a_popup_shows_no_more_than_is_allowed() {
     let dialogs = Dialogs::default();
     let from = Origin {
@@ -571,4 +628,41 @@ fn a_popup_shows_no_more_than_is_allowed() {
     let p = popup(from, &n, 42, &dialogs);
     assert_eq!(p["text"], "Новое сообщение");
     assert_eq!(p["secret"], false);
+}
+#[test]
+fn nothing_is_left_of_an_account_that_is_gone() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    let mut listener = Listener {
+        tx,
+        seen: VecDeque::from([(0, 7), (1, -5), (1, 8)]),
+    };
+    listener.only(&[0, 1]);
+    assert!(rx.try_recv().is_err());
+    listener.only(&[0]);
+    assert!(matches!(rx.try_recv(), Ok(News::Gone(ids)) if ids == ["1:-5", "1:8"]));
+    listener.only(&[0]);
+    assert!(rx.try_recv().is_err() && listener.seen == [(0, 7)]);
+    // The line is half full: a card is left out, an end is not.
+    let from = Origin {
+        slot: 0,
+        dir: Path::new("."),
+        name: None,
+    };
+    listener.came(from, 1, 0, vec![]);
+    listener.came(from, 2, 0, vec![]);
+    listener.came(from, 3, 0, vec![]);
+    listener.opened(0);
+    listener.only(&[]);
+    let mut all = vec![];
+    while let Ok(n) = rx.try_recv() {
+        all.push(matches!(n, News::Gone(_)))
+    }
+    assert_eq!(all, [false, false, true]);
+    let mut waiting = vec![
+        json!({"id":"1:-5"}),
+        json!({"id":"0:7"}),
+        json!({"gone":["0:1"]}),
+    ];
+    take_back(&mut waiting, &["1:-5".into()]);
+    assert_eq!(waiting, [json!({"id":"0:7"}), json!({"gone":["0:1"]})]);
 }

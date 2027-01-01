@@ -3,11 +3,11 @@ use std::collections::VecDeque;
 
 // The chats that were open lately, and those that are likely to be opened next, stay ready
 // in memory: they are shown at once and only then compared with Telegram.
-const CHATS: usize = 20;
+const CHATS: usize = 40;
 // Only the end of such a chat is kept.
 const ROWS: usize = 70;
 // How many chats wait to be asked for beforehand.
-const QUEUE: usize = 12;
+const QUEUE: usize = 20;
 
 #[derive(Default)]
 pub(super) struct Near {
@@ -113,6 +113,12 @@ impl Model {
             std::mem::swap(&mut self.thread, self.channel.as_mut().unwrap());
             return Some(result);
         }
+        if self.before.as_ref().is_some_and(|c| c.chat == chat) {
+            std::mem::swap(&mut self.thread, self.before.as_mut().unwrap());
+            let result = run(self);
+            std::mem::swap(&mut self.thread, self.before.as_mut().unwrap());
+            return Some(result);
+        }
         let i = self.near.place(chat)?;
         std::mem::swap(&mut self.thread, &mut self.near.threads[i]);
         let dirty = self.dirty;
@@ -125,7 +131,8 @@ impl Model {
     pub(super) fn follow(&mut self, v: &Value) {
         let of = &v["message"]["chat_id"];
         let chat = num(if of.is_null() { &v["chat_id"] } else { of });
-        if self.channel.as_ref().is_some_and(|c| c.chat == chat) {
+        let aside = [&self.channel, &self.before];
+        if aside.into_iter().flatten().any(|c| c.chat == chat) {
             self.beside(chat, |m| m.happen(v, |_| {}));
             return;
         }
@@ -155,6 +162,45 @@ impl Model {
             m.happen(v, |_| {});
             m.thread.trim(ROWS + 30);
         });
+    }
+    // A chat is opened while it is being pressed, so that it is there when the button goes up.
+    // Until then what was open waits as it is: the press may turn out to be something else.
+    pub(super) fn settle_touch(&mut self) {
+        if let Some(last) = self.before.take() {
+            self.near.keep(last)
+        }
+    }
+    pub(super) fn release_touch(&mut self, mut send: impl FnMut(Value)) {
+        let Some(mut old) = self.before.take() else {
+            return;
+        };
+        send(json!({"@type":"closeChat","chat_id":self.thread.chat}));
+        self.generation += 1;
+        self.dirty = true;
+        self.urgent = true;
+        let last = std::mem::take(&mut self.thread);
+        self.near.keep(last);
+        self.dialogs.focus = 0;
+        // It may have become closed in the meantime.
+        let known = self.dialogs.items.contains_key(&old.chat);
+        if !known || !self.dialogs.available(old.chat) && !old.external {
+            return;
+        }
+        self.near.drop(old.chat);
+        self.dialogs.focus = old.chat;
+        // The pages that were on their way are asked for once more.
+        let pages = (
+            std::mem::take(&mut old.fetching),
+            std::mem::take(&mut old.leading),
+        );
+        self.thread = old;
+        send(json!({"@type":"openChat","chat_id":self.thread.chat}));
+        if pages.0 {
+            send(self.page())
+        }
+        if pages.1 {
+            send(self.next_page())
+        }
     }
     // Asks for the end of a chat before it is opened. Nothing in it becomes read.
     pub(super) fn warm(&mut self, chat: i64, mut send: impl FnMut(Value)) {
@@ -375,6 +421,67 @@ mod tests {
         answer(&mut m, &q, json!({"@type":"messages","messages":[]}));
         assert!(!m.thread.stale && m.thread.end);
         assert_eq!(m.thread.rows.len(), 30);
+    }
+
+    fn tell(m: &mut Model, command: Command) -> Vec<String> {
+        let mut sent = vec![];
+        m.command((command, oneshot::channel().0), |q| {
+            sent.push(kind(&q).to_owned())
+        });
+        sent
+    }
+    #[test]
+    fn a_press_that_was_no_click_gives_the_chat_back_whole() {
+        let mut m = model();
+        let q = history(&open(&mut m, 1));
+        answer(&mut m, &q, page(1, 1..=90));
+        // An old part of the chat is being read, and its next page is on its way.
+        m.thread.newer = true;
+        m.thread.leading = true;
+        m.thread.anchor = 40;
+        tell(&mut m, Command::Touch { chat: 2 });
+        assert_eq!(m.snapshot(1).active, 2);
+        assert!(m.near.place(1).is_none());
+        // What happens there meanwhile is followed as always.
+        m.event(
+            &json!({"@type":"updateDeleteMessages","chat_id":1,"message_ids":[7],"is_permanent":true,"from_cache":false}),
+            |_| {},
+        );
+        m.event(
+            &json!({"@type":"updateMessageContent","chat_id":1,"message_id":5,
+            "new_content":{"@type":"messageText","text":{"text":"Изменено"}}}),
+            |_| {},
+        );
+        let sent = tell(&mut m, Command::Release);
+        assert_eq!(sent, ["closeChat", "openChat", "getChatHistory"]);
+        assert_eq!((m.snapshot(2).active, m.dialogs.focus), (1, 1));
+        assert!(m.thread.newer && m.thread.leading && m.thread.anchor == 40);
+        assert_eq!(m.thread.rows.len(), 89);
+        assert_eq!(m.thread.rows[&5].text, "Изменено");
+        // Once more it means nothing.
+        assert!(tell(&mut m, Command::Release).is_empty());
+        assert_eq!(m.thread.chat, 1);
+    }
+    #[test]
+    fn a_press_that_was_a_click_leaves_the_chat_before() {
+        let mut m = model();
+        let q = history(&open(&mut m, 1));
+        answer(&mut m, &q, page(1, 1..=90));
+        tell(&mut m, Command::Touch { chat: 2 });
+        tell(&mut m, Command::Settle);
+        assert!(m.before.is_none());
+        assert_eq!(m.near.threads[0].rows.len(), ROWS);
+        assert!(tell(&mut m, Command::Release).is_empty());
+        assert_eq!(m.thread.chat, 2);
+        // Another chat is opened before anybody has said what the press was.
+        tell(&mut m, Command::Touch { chat: 3 });
+        open(&mut m, 1);
+        assert!(m.before.is_none() && m.thread.chat == 1);
+        // Nothing was open.
+        tell(&mut m, Command::Back);
+        tell(&mut m, Command::Touch { chat: 2 });
+        tell(&mut m, Command::Release);
+        assert_eq!((m.thread.chat, m.dialogs.focus), (0, 0));
     }
 
     #[test]

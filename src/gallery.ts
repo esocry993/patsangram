@@ -1,6 +1,5 @@
 import { invoke } from "./ipc"
 import type { Attachment } from "./Media"
-import { settings } from "./settings"
 
 export type Shot = {
   file: Attachment
@@ -27,19 +26,36 @@ declare global {
     album?: Album
     // Which opening of the window it is, see close_viewer.
     turn?: number
+    // Whether the window covers the screen, the program knows it better.
+    full?: boolean
   }
 }
 // Until 0.9.0 it was kept here.
 try {
   localStorage.removeItem("potsangram.gallery")
 } catch {}
+// Photos open over the whole screen until somebody makes the window smaller, and then that is
+// kept. One choice for the program, not one for every account.
+const SIZE = "potsangram.viewer"
+export function wholeScreen() {
+  try {
+    return localStorage.getItem(SIZE) !== "small"
+  } catch {
+    return true
+  }
+}
+export function keepSize(full: boolean) {
+  try {
+    localStorage.setItem(SIZE, full ? "full" : "small")
+  } catch {}
+}
 export function showGallery(shots: Shot[], index: number, chat = 0) {
   const from = Math.max(0, index - 499)
   const album: Album = { shots: shots.slice(from, from + 500), chat }
   return invoke("viewer", {
     key: shots[index].file.key,
     album,
-    full: settings().viewerFull,
+    full: wholeScreen(),
     secret: shots.some((s) => s.file.locked),
   })
 }
@@ -50,7 +66,7 @@ export function showFace(person: number, title: string, face?: string) {
   const file = { key, kind: "photo", width: 640, height: 640 } as Attachment
   const shots = [{ file, title, date: 0, face }]
   const album: Album = { shots, chat: 0, person }
-  const full = settings().viewerFull
+  const full = wholeScreen()
   return invoke("viewer", { key, album, full, secret: false })
 }
 export function gallery(): Album {

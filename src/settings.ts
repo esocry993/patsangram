@@ -40,6 +40,8 @@ export type Settings = {
   double: "reply" | "react"
   // The quick reaction of the account is the first above the menu of a message.
   quickOn: boolean
+  // A button with it beside the message under the pointer.
+  quickBeside: boolean
   editedMark: string
   dimDeleted: boolean
   // The photo of a channel on the left of its posts.
@@ -59,8 +61,6 @@ export type Settings = {
   confirmSticker: boolean
   confirmVoice: boolean
   animations: boolean
-  // Photos open over the whole screen, as the last one was left.
-  viewerFull: boolean
   // What the notifications tell, and whether they are heard.
   alertShow: "all" | "name" | "none"
   alertSound: boolean
@@ -114,6 +114,7 @@ export const defaults: Settings = {
   reactions: true,
   double: "reply",
   quickOn: true,
+  quickBeside: true,
   editedMark: "изменено",
   dimDeleted: true,
   channelFace: true,
@@ -127,7 +128,6 @@ export const defaults: Settings = {
   confirmSticker: false,
   confirmVoice: false,
   animations: true,
-  viewerFull: false,
   alertShow: "all",
   alertSound: true,
   alertTune: "",

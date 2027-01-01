@@ -44,6 +44,7 @@
     .keys button,
     .read-only,
     .jump,
+    .quick-moods,
     .day,
     .pick-bar,
     .suggest,
@@ -83,6 +84,7 @@
     .keys button,
     .read-only,
     .jump,
+    .quick-moods,
     .day,
     .pick-bar,
     .suggest,
@@ -113,6 +115,7 @@
     .keys button:not(.primary, .danger, .success),
     .read-only,
     .jump,
+    .quick-moods,
     .day
   ) {
   background: var(--glass);
@@ -129,7 +132,7 @@
 [data-glass] .head-side:last-child {
   clip-path: inset(-20px -20px -20px -4px);
 }
-:is([data-glass], [data-glass-side]) :is(.conversation, .empty) {
+:is([data-glass], [data-glass-side]) :is(.talks, .empty) {
   overflow-x: clip;
 }
 [data-glass] .composer .round:not(.line-pill *, .send):hover:enabled,

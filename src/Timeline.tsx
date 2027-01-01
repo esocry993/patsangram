@@ -26,6 +26,7 @@ import {
 import { onLeave } from "./ipc"
 import { Actions, type Spot } from "./Actions"
 import { Album } from "./Album"
+import { QuickMoods } from "./QuickMoods"
 import { react, same, SmallFace } from "./Reactions"
 import { Aside, arrived, frameOf, Glimpse, isSticker, Media } from "./Media"
 import { Avatar } from "./Avatar"
@@ -42,6 +43,7 @@ import { RichText } from "./RichText"
 import { head, type Row } from "./rows"
 import { growth } from "./flow"
 import { reshape, still, useFarewell, usePassage } from "./motion"
+import { Coming } from "./talks"
 import { useSaid } from "./translate"
 import { EffectMark, useBurst } from "./Fx"
 import { TodoView } from "./Todo"
@@ -257,7 +259,7 @@ function useEdges(
       let high = 0
       let low = 0
       for (const part of chat.children) {
-        if (part === list || part.matches(".walls, .leaving, .covering")) continue
+        if (part === list || part.matches(".walls, .leaving")) continue
         const { offsetHeight } = part as HTMLElement
         const { marginTop, marginBottom } = getComputedStyle(part)
         const height = offsetHeight + parseFloat(marginTop) + parseFloat(marginBottom)
@@ -307,7 +309,7 @@ function useEdges(
       // The list itself: a smaller window, or the keyboard of a phone.
       sizes.observe(list)
       for (const part of chat.children)
-        if (part !== list && !part.matches(".walls, .leaving, .covering")) {
+        if (part !== list && !part.matches(".walls, .leaving")) {
           sizes.observe(part)
           if (part.matches(".chat-head"))
             for (const plate of part.children) sizes.observe(plate)
@@ -632,10 +634,11 @@ export function Timeline({
   restore,
   comments,
   chat,
-  who,
+  laid,
   older,
   newer,
   reply,
+  elsewhere,
   edit,
   person,
   jump,
@@ -649,11 +652,13 @@ export function Timeline({
   comments: Calls["comments"]
   restore?: { id: number; top: number }
   chat: Dialog
-  // The chat of the list, see usePassage.
-  who: number
+  // The messages stand in their places, see talks.tsx.
+  laid: () => void
   older: () => void
   newer: () => void
   reply: (id: number, quote?: Quote) => void
+  // The same, but the answer is written in another chat.
+  elsewhere: (to: number, id: number, quote?: Quote) => void
   edit: (m: Message) => void
   person: (id: number) => void
   jump: (id: number) => void
@@ -666,9 +671,10 @@ export function Timeline({
   // A message to show, asked for from outside.
   seek?: { id: number; time: number }
 }) {
-  useReadReceipts(chat.id, (chat.hearts ?? 0) + (chat.mentions ?? 0))
+  const coming = useContext(Coming)
   const ref = useRef<VirtuosoHandle>(null)
   const box = useRef<HTMLDivElement>(null)
+  useReadReceipts(box, chat.id, (chat.hearts ?? 0) + (chat.mentions ?? 0), coming)
   // Save the visible post, not a pixel distance from the start of a virtual
   // list. More rows may have arrived at either end while reading comments.
   const [place] = useState(restore)
@@ -713,7 +719,16 @@ export function Timeline({
   }, [lacks, data.leading, data.fetching, data.problem])
   const drawn = useDrawn(box, !!data.rows.length && !lacks, end, begin && there, go)
   const travel = data.discussion ? "in" : place ? "out" : fell ? "down" : undefined
-  usePassage(box, drawn, !data.problem && (data.fetching || !!data.rows.length), who, !!travel)
+  const waiting = !data.problem && (data.fetching || !!data.rows.length)
+  usePassage(box, drawn, waiting)
+  useLayoutEffect(() => {
+    if (!drawn && waiting) return
+    // It takes the place of another chat as it is: nothing of it comes up slowly after that.
+    if (coming)
+      for (const a of box.current!.parentElement!.getAnimations({ subtree: true }))
+        if (a.timeline === document.timeline && a.effect?.getComputedTiming().endTime !== Infinity) a.finish()
+    laid()
+  }, [drawn, waiting])
   const latestGo = useRef(go)
   latestGo.current = go
   useLayoutEffect(() => {
@@ -724,7 +739,7 @@ export function Timeline({
   }, [drawn])
   // Nothing was known of the chat when it was opened.
   const [awaited] = useState(!data.rows.length)
-  const { reactions } = useSettings()
+  const { reactions, quickBeside } = useSettings()
   const [bottom, setBottom] = useState(true)
   // While the list finds its place it says for a moment that it is not at its end.
   const [away, setAway] = useState(false)
@@ -892,7 +907,7 @@ export function Timeline({
   return (
     <div
       className="history"
-      id="timeline"
+      id={coming ? undefined : "timeline"}
       data-travel={travel}
       ref={box}
       data-picking={picks ? "" : undefined}
@@ -916,6 +931,11 @@ export function Timeline({
           quote={
             answerable(chat, target)
               ? (part) => reply(target.id, quoteOf(target, part))
+              : undefined
+          }
+          elsewhere={
+            target.state === "sent" && !target.deleted
+              ? (to, part) => elsewhere(to, target.id, quoteOf(target, part))
               : undefined
           }
           select={() => {
@@ -1029,6 +1049,15 @@ export function Timeline({
         {!data.problem && !drawn &&
           (data.fetching || lacks || (awaited && !!data.rows.length)) && <Ghosts />}
       </div>
+      {reactions && quickBeside && !coming && !picks && !action && (
+        <QuickMoods
+          box={box}
+          chat={chat.id}
+          quick={data.quick}
+          find={(id) => byId.get(id)}
+          report={report}
+        />
+      )}
       <Unseen
         chat={chat}
         raised={away}
@@ -1546,11 +1575,32 @@ export function Bubble({
           Переслано от <b dir="auto">{m.forward}</b>
         </button>
       )}
+      {m.abroad && (
+        <button
+          className="quoted"
+          disabled={aside}
+          style={{
+            minWidth: `min(100%, ${Math.min(22, m.abroad.text.length)}ch + 24px)`,
+          }}
+          onClick={() => {
+            const { chat, id } = m.abroad!
+            if (!chat) return report?.("Этот чат вам недоступен.")
+            command({ kind: "visit", chat, id }).catch((e) =>
+              report?.(explain(e)),
+            )
+          }}
+        >
+          <b dir="auto">{m.abroad.name || "Другой чат"}</b>
+          <span dir="auto" className={m.quote ? "exact" : undefined}>
+            {m.abroad.text || "Показать сообщение"}
+          </span>
+        </button>
+      )}
       {m.reply !== 0 && (
         <button
           className="quoted"
           // A long message that is answered does not make a short answer wide.
-          style={{ minWidth: `min(100%, ${Math.min(22, quote.length)}ch)` }}
+          style={{ minWidth: `min(100%, ${Math.min(22, quote.length)}ch + 24px)` }}
           onClick={() => jump(m.reply)}
         >
           <Glimpse of={answered} />

@@ -154,7 +154,7 @@ exports.installFixtures = async (page, messages, saved) => {
       window.calls = []
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
-      const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, discussion: state.discussion, current: state.discussion?.dialog ?? dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, mark: state.mark ?? 0, perks: window.perks, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(state.discussion?.messages ?? chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: !!window.behind?.length, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, room: state.room ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
+      const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, discussion: state.discussion, current: state.discussion?.dialog ?? dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, mark: state.mark ?? 0, perks: window.perks, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(state.discussion?.messages ?? chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: !!window.behind?.length, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, room: state.room ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, stowed_unread: state.waits, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })
       // Several accounts, see accounts.rs. Everything above is of the first one, the others
       // have one chat each.
       const roster = { revision: 1, active: 0, list: [{ slot: 0, id: 7, name: "Тест", photo: 0, step: "ready", unread: 0 }, ...(saved.accounts ?? [])], waiting: [] }
@@ -163,7 +163,12 @@ exports.installFixtures = async (page, messages, saved) => {
         roster.revision++
         roster.waiting.splice(0).forEach((f) => f())
       }
-      const rostered = () => structuredClone({ revision: roster.revision, active: roster.active, list: roster.list })
+      // The list and the entrance never say different things: in the program they are one.
+      const begun = () => {
+        const own = roster.list.find((a) => !a.slot)
+        if (own && !views[0]) own.step = view(0).step
+      }
+      const rostered = () => begun() ?? structuredClone({ revision: roster.revision, active: roster.active, list: roster.list })
       const views = {}
       const details = { link: "", phone: "", way: "", next: "", wait: 0, length: 0, clue: "", hint: "", recover: false, mail: "", country: "" }
       const view = (slot) => (views[slot] ??= { step: (slot ? roster.list.find((a) => a.slot === slot)?.step : window.step) ?? "ready", revision: 1, busy: false, error: null, pause: 0, network: "online", details, waiting: [] })
@@ -362,7 +367,7 @@ exports.installFixtures = async (page, messages, saved) => {
           if (cmd === "watch") return window.invoked.length
           if (cmd === "active_chat") return state.active
           if (cmd === "unveil" || cmd === "picture_shown") return
-          if (cmd === "expand_viewer") return (window.wide = !window.wide)
+          if (cmd === "expand_viewer") return void (window.wide = o.full)
           if (cmd === "dock_viewer" || cmd === "ready_viewer") return
           if (cmd === "viewer_album") return window.given ?? null
           if (cmd === "close_viewer") return o?.turn === window.turn
@@ -487,6 +492,7 @@ exports.installFixtures = async (page, messages, saved) => {
                 ? { calls: [made(1, maria, 9e5, true, "", 3700, true)], next: "" }
                 : { calls: [made(9, ivan, 60, false, "missed", 0), made(8, ivan, 120, false, "missed", 0), made(7, maria, 9e4, true, "", 245), made(6, ivan, 2e5, false, "", 61)], next: "2" }
             }
+            if (r.kind === "find") return window.strangers ?? []
             if (r.kind === "contacts") return [{ id: 2, title: "Иван", avatar: 502, emoji: "77", premium: true, username: "ivan", status: { kind: "online", at: 0 } }, { id: 5, title: "Мария", avatar: 0, emoji: "", premium: false, username: "", status: { kind: "recently", at: 0 } }]
             if (r.kind === "username") return r.name === "busy1" ? "occupied" : "ok"
             if (r.kind === "gifts") return [15, 25, 50, 100, 350, 200].map((stars, i) => ({ id: String(i), stars, sticker: { file: 700 + i, emoji: "🎁" }, premium: false, birthday: false, total: i > 3 ? 1000 : 0, left: 0, direct: i < 4, resale: i === 5 ? 12345 : 0, floor: i === 5 ? 90 : 0, title: i === 5 ? "Мишка" : "" }))
@@ -537,6 +543,7 @@ exports.installFixtures = async (page, messages, saved) => {
             }
             if (r.kind === "preview") return fixtures.good
             if (r.kind === "custom") return fixtures[window.art[r.id] ?? "good"]
+          if (r.kind === "mood") { if (window.noMood) throw "unknown"; return fixtures.good }
             if (r.kind === "sessions")
               return [
                 { id: "1", current: true, app: "Potsangram 0.3.0", device: "Desktop", system: "Windows 11", active: now, place: "Zurich" },
@@ -573,6 +580,15 @@ exports.installFixtures = async (page, messages, saved) => {
               if (c.kind === "leaveComments") state.active = c.channel
             }
             if (c.kind === "locateComment") state.anchor = c.id
+            // A press in the list opens the chat ahead, see talks.tsx. What was open waits.
+            if (c.kind === "touch") {
+              window.beforeTouch = { active: state.active, mark: state.mark, anchor: state.anchor, newer: state.newer }
+              const d = dialogs.find((x) => x.id === c.chat)
+              Object.assign(state, { active: c.chat, mark: d?.unread ? (d.seen ?? 0) : 0, anchor: 0, newer: false })
+              if (state.mark && window.ahead?.length) state.newer = true
+            }
+            if (c.kind === "release" && window.beforeTouch) Object.assign(state, window.beforeTouch)
+            if (c.kind !== "touch") window.beforeTouch = undefined
             const list = state.discussion?.messages ?? chats[c.chat]
             if (c.kind === "open" || c.kind === "jump") state.active = c.chat
             // What was read last when the chat is opened, see Thread::mark in messages.rs.

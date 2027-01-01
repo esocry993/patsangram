@@ -189,6 +189,7 @@ pub async fn enqueue(service: &Service, cmd: Command) -> Result<(), &'static str
         .send((cmd, tx))
         .await
         .map_err(|_| "closed")?;
+    crate::telegram::nudge();
     rx.await.map_err(|_| "closed")?
 }
 #[tauri::command]

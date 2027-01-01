@@ -16,8 +16,7 @@ const spot = (el: Element): Spot => {
   const r = el.getBoundingClientRect()
   return { x: r.left, y: r.top, w: r.width, h: r.height }
 }
-const own =
-  ".leaving, .covering, .turned, .withdrawn, .ebbing, .past, [data-parting]"
+const own = ".leaving, .turned, .withdrawn, .ebbing, .past, [data-parting]"
 // These have ways of their own, or change too often to be moved.
 const apart =
   own +
@@ -99,18 +98,20 @@ function ebb(el: HTMLElement, home: HTMLElement, at: Spot) {
   ).finished.then(end, end)
 }
 
-// A list that is about to show something else: its picture stays for a moment and fades.
-export function remains(node: HTMLElement | null) {
-  const home = node?.parentElement
+// Parts that are about to show something else: their pictures stay for a moment and fade.
+export function remains(home: HTMLElement | null, parts: HTMLElement[]) {
   if (!home || still()) return
   home.querySelectorAll(":scope > .ebbing").forEach((el) => el.remove())
-  const copy = node.cloneNode(true) as HTMLElement
-  const tops = [...node.querySelectorAll("*")].map((el) => el.scrollTop)
-  const at = spot(node)
-  ebb(copy, home, at)
-  ;[...copy.querySelectorAll("*")].forEach((el, i) => {
-    if (tops[i]) el.scrollTop = tops[i]
-  })
+  for (const node of parts) {
+    const copy = node.cloneNode(true) as HTMLElement
+    const all = (el: HTMLElement) => [el, ...el.querySelectorAll("*")]
+    const stood = all(node).map((el) => [el.scrollTop, el.scrollLeft])
+    ebb(copy, home, spot(node))
+    all(copy).forEach((el, i) => {
+      if (stood[i][0]) el.scrollTop = stood[i][0]
+      if (stood[i][1]) el.scrollLeft = stood[i][1]
+    })
+  }
 }
 
 type Change = {
@@ -438,13 +439,6 @@ export function column(chat: HTMLElement | null) {
   const tall = new WeakMap<Element, number>()
   const under = new WeakMap<Element, number>()
   let bars = new Map<HTMLElement, number>()
-  let who = chat.dataset.chat
-  // The chat before that is still there, see cover. Its row in the list is marked till then.
-  let shown: string | undefined
-  const light = (id: string | undefined, on: boolean) =>
-    document
-      .querySelectorAll(`.dialog-row[data-of="${id}"]`)
-      .forEach((el) => (el.ariaCurrent = String(on)))
   // While a chat is being opened, what comes late to it does not move either. What is pressed
   // in it already moves as always.
   let opening = 0
@@ -607,39 +601,6 @@ export function column(chat: HTMLElement | null) {
       run(row, { translate: [`0px ${low(row) - was}px`, "0px 0px"] })
   }
 
-  // The messages of another chat take some frames to be laid out. Till then the whole chat
-  // before is seen, with its own head and line, and then everything changes in one frame:
-  // see usePassage in motion.ts, which takes this away.
-  function cover(gone: HTMLElement[], before?: string) {
-    if (!chat!.querySelector(":scope > .history[data-held]")) return
-    if (!chat!.querySelector(":scope > .covering")) {
-      const made = covering(gone)
-      if (!made) return
-      chat!.append(made)
-      chat!.dataset.covered = ""
-      shown = before
-    }
-    light(who, false)
-    light(shown, true)
-  }
-  function uncover() {
-    light(shown, false)
-    light(who, true)
-    shown = undefined
-  }
-  function covering(gone: HTMLElement[]) {
-    const old = document.createElement("div")
-    old.className = "conversation covering"
-    old.inert = true
-    old.ariaHidden = "true"
-    const room = document.createElement("div")
-    room.className = "history"
-    const parts = (kind: string) =>
-      gone.filter((el) => !el.isConnected && el.matches(kind))
-    old.append(...parts(".chat-head"), ...parts(BARS), room, ...parts(FOOT))
-    return old.childElementCount > 1 ? old : undefined
-  }
-
   // The parts of the column itself.
   function parts(gone: HTMLElement[], came: HTMLElement[]) {
     for (const kind of [FOOT, ".chat-head"]) {
@@ -689,15 +650,6 @@ export function column(chat: HTMLElement | null) {
       if (label && !label.isConnected) settle()
       return
     }
-    // Another chat is there at once, with all that stands around its messages.
-    const before = who
-    who = chat.dataset.chat
-    const [gone] = all.get(chat) ?? [[]]
-    if (gone.some((el) => el.matches(".covering"))) uncover()
-    if (before !== who) {
-      open()
-      cover(gone, before)
-    }
     if ("opening" in chat.dataset) {
       chat
         .querySelectorAll(":scope > .leaving:not(.past), .ebbing")
@@ -719,6 +671,5 @@ export function column(chat: HTMLElement | null) {
     clearTimeout(opening)
     chat.removeEventListener("animationstart", started)
     chat.removeEventListener("pointerdown", opened, true)
-    if (shown) light(shown, false)
   }
 }

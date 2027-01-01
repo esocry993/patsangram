@@ -14,7 +14,7 @@ export function plates(chat: HTMLElement) {
   let [above, below] = [0, chat.clientHeight]
   for (const el of chat.querySelectorAll<HTMLElement>(PLATES)) {
     const [w, h] = [el.offsetWidth, el.offsetHeight]
-    if (!w || !h || el.closest(".leaving, .covering, .ebbing")) continue
+    if (!w || !h || el.closest(".leaving, .ebbing")) continue
     // Buttons that are scrolled would leave their places in the picture.
     const keys = el.closest(".keys")
     if (keys && keys.scrollHeight > keys.clientHeight + 1) continue

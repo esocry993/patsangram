@@ -1,9 +1,9 @@
 import type { Paint } from "./Backdrop"
 import type { Guest } from "./call/crowd"
 import type { Entity } from "./format"
-import { invoke } from "./ipc"
+import { invoke, invokeFor } from "./ipc"
 import { tellPerks } from "./perks"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 import { group, type Row } from "./rows"
 import { plural, type Presence } from "./when"
 
@@ -54,7 +54,14 @@ export interface Dialog {
   mentions?: number
   hearts?: number
   // The unfinished message that all devices share.
-  draft?: { text: string; entities: Entity[]; answer: number; date: number }
+  draft?: {
+    text: string
+    entities: Entity[]
+    answer: number
+    // The chat of the answered message, when it is another one.
+    from?: number
+    date: number
+  }
 }
 // What stands behind a link of a message. See links.rs.
 export type Link = {
@@ -79,6 +86,8 @@ export type How = {
   // Headings, lists and tables are made of the marks in the text.
   rich?: boolean
 }
+// The answered message: of the same chat, or of another one.
+export type Answer = number | { chat: number; id: number }
 export type Quote = { text: string; entities: Entity[]; position: number }
 export type Folder = {
   id: number
@@ -146,6 +155,8 @@ export interface Message {
   link?: Link
   // The part of the other message that is answered.
   quote?: string
+  // The answered message of another chat. Without its number that chat is out of reach.
+  abroad?: { chat: number; id: number; name: string; text: string }
   // What a bot offers to press under its message.
   buttons?: Button[][]
   text: string
@@ -300,6 +311,8 @@ export interface Inbox {
   problem: boolean
   // Whether there may be more archived chats.
   stowed: boolean
+  // How many of them have something unread, nothing until Telegram has told it.
+  stowed_unread?: number | null
   // Pinned messages of the open chat, the newest first.
   pins: Pin[]
   // The keyboard of a bot under the message line.
@@ -356,7 +369,7 @@ type Command =
       thread?: number
       chat: number
       file: number
-      answer?: number
+      answer?: Answer
     }
   | {
       kind: "voice"
@@ -365,7 +378,7 @@ type Command =
       audio: string
       duration: number
       waveform: string
-      answer?: number
+      answer?: Answer
     }
   | {
       kind: "round"
@@ -374,7 +387,7 @@ type Command =
       video: string
       duration: number
       length: number
-      answer?: number
+      answer?: Answer
     }
   | { kind: "dialog"; chat: number; action: DialogAction }
   | { kind: "press"; chat: number; row: number; column: number }
@@ -449,7 +462,7 @@ type Command =
   | { kind: "cancel"; key: string }
   | { kind: "pack"; id: string; on: boolean }
   | { kind: "favorite"; file: number; on: boolean }
-  | { kind: "gif"; thread?: number; chat: number; key: string; answer?: number }
+  | { kind: "gif"; thread?: number; chat: number; key: string; answer?: Answer }
   | { kind: "saveGif"; key: string; on: boolean }
   | { kind: "more" | "back" | "stowed" }
   // One of the methods listed in manage.rs.
@@ -487,14 +500,16 @@ type Command =
   | { kind: "visit"; chat: number; id?: number }
   | { kind: "chat"; user: number }
   | { kind: "terminate"; session: string }
-  | { kind: "open" | "older" | "newer" | "warm"; chat: number }
+  | { kind: "open" | "older" | "newer" | "warm" | "touch"; chat: number }
+  // What the press on a chat has turned out to be, see talks.tsx.
+  | { kind: "settle" | "release" }
   | {
       kind: "send"
       thread?: number
       entities: Entity[]
       chat: number
       text: string
-      answer?: number
+      answer?: Answer
       quote?: Quote
       // Staged files in their order.
       attachments?: string[]
@@ -532,7 +547,7 @@ type Command =
       chat: number
       text: string
       entities: Entity[]
-      answer?: number
+      answer?: Answer
     }
   | {
       kind: "create"
@@ -561,15 +576,20 @@ const sends = [
 let sent = -Infinity
 // The user can write on another device too, and that does not move the chat here.
 export const sentHere = () => performance.now() - sent < 15_000
-export const command = (command: Command) => {
+const noted = (command: Command) => {
   if (
     sends.includes(command.kind) ||
     (command.kind === "set" &&
       command.name === "sendQuickReplyShortcutMessages")
   )
     sent = performance.now()
-  return invoke<void>("messaging", { command })
+  return { command }
 }
+export const command = (command: Command) =>
+  invoke<void>("messaging", noted(command))
+// For what has to be finished even when another account is shown by then.
+export const commandOf = (owner: number, command: Command) =>
+  invokeFor<void>(owner, "messaging", noted(command))
 
 export const set = (name: string, args: object) =>
   command({ kind: "set", name, args })
@@ -622,12 +642,25 @@ export function keep<T extends { id: number }>(old: T[], next: T[]): T[] {
 }
 
 // Photos of one post are one row.
-export type View = Inbox & { first: number; rows: Row[] }
+export type View = Inbox & {
+  first: number
+  rows: Row[]
+  // The chat that was left last. A press that was no click comes back to it.
+  before?: View
+}
 // The list grows upwards, so its first index has to move back with every older page, and
 // forward when the rows above go: a row that stays keeps its number.
-export function merge(old: View | null, next: Inbox): View {
-  const here =
-    old?.active === next.active && old?.discussion?.id === next.discussion?.id
+export function merge(whole: View | null, next: Inbox): View {
+  const is = (v?: View | null) =>
+    v?.active === next.active && v?.discussion?.id === next.discussion?.id
+  // What is not of one chat is compared with the last answer, the chat with its own last one.
+  const old = whole && !is(whole) && is(whole.before) ? whole.before! : whole
+  const here = is(old)
+  const before = is(whole)
+    ? whole!.before
+    : whole?.active
+      ? { ...whole, before: undefined }
+      : undefined
   if (next.current && next.discussion)
     next.current = { ...next.current, thread: next.discussion.id }
   const messages = here ? keep(old!.messages, next.messages) : next.messages
@@ -659,16 +692,17 @@ export function merge(old: View | null, next: Inbox): View {
       if (kept) first += stayed - places.get(kept.id)!
     }
   }
-  if (!old) return { ...next, first, rows }
+  if (!old || !whole) return { ...next, first, rows }
   return {
     ...next,
     first,
-    dialogs: keep(old.dialogs, next.dialogs),
+    before,
+    dialogs: keep(whole.dialogs, next.dialogs),
     current: same(old.current, next.current) ? old.current : next.current,
-    quick: same(old.quick, next.quick) ? old.quick : next.quick,
+    quick: same(whole.quick, next.quick) ? whole.quick : next.quick,
     messages,
     rows,
-    folders: same(old.folders, next.folders) ? old.folders : next.folders,
+    folders: same(whole.folders, next.folders) ? whole.folders : next.folders,
     ads: keep(old.ads, next.ads),
     pins: keep(old.pins, next.pins),
   }
@@ -714,12 +748,19 @@ export function useInbox() {
 // Only report messages actually visible in a focused window, including after Alt+Tab.
 // `news` counts what came to messages that were seen before: a reaction, a mention. Telegram
 // takes it for seen only when the message is reported once more.
-export function useReadReceipts(chat: number, news = 0) {
+export function useReadReceipts(
+  box: RefObject<HTMLElement | null>,
+  chat: number,
+  news = 0,
+  // The chat is not seen yet.
+  off = false,
+) {
   const again = useRef(() => {})
   useEffect(() => {
     if (news) again.current()
   }, [news])
   useEffect(() => {
+    if (off) return
     const seen = new Set<number>()
     const visible = new Set<number>()
     let timer: number | undefined
@@ -758,7 +799,7 @@ export function useReadReceipts(chat: number, news = 0) {
       },
       { threshold: [0, 0.999, 1] },
     )
-    const root = document.getElementById("timeline")!
+    const root = box.current!
     function visit(node: Node, add: boolean) {
       // The chat before may lie over this one for a moment: its messages are not seen here.
       if (!(node instanceof HTMLElement) || node.closest(".cover")) return
@@ -790,5 +831,5 @@ export function useReadReceipts(chat: number, news = 0) {
       window.removeEventListener("focus", schedule)
       document.removeEventListener("visibilitychange", schedule)
     }
-  }, [chat])
+  }, [chat, off])
 }

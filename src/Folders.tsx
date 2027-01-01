@@ -75,16 +75,20 @@ export function Tabs({
       ).map((id) => folders.find((f) => f.id === id) ?? { id: 0 as const }),
     [folders, home],
   )
+  // What has only now come, after a search too, is at its place at once.
+  const placed = useRef(false)
   useLayoutEffect(() => {
     const now = row.current?.querySelector<HTMLElement>("[aria-current]")
     if (!now || !line.current) return
+    line.current.style.transition = placed.current ? "" : "none"
     line.current.style.width = now.offsetWidth - 20 + "px"
     line.current.style.translate = now.offsetLeft + 10 + "px"
     const box = row.current!
     box.scrollTo({
       left: now.offsetLeft - (box.clientWidth - now.offsetWidth) / 2,
-      behavior: still() ? "instant" : "smooth",
+      behavior: !placed.current || still() ? "instant" : "smooth",
     })
+    placed.current = true
   }, [at, folders, home])
   const next = useRef(go)
   next.current = go

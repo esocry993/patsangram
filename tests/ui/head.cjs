@@ -98,12 +98,14 @@ module.exports = {
         document.querySelectorAll(".dialog-row")[1].click()
         for (let i = 0; i < 40; i++) {
           await new Promise(requestAnimationFrame)
-          const past = document.querySelector(".past:not([data-go])")
-          if (past) during.push([at(past), picture(past)])
+          // The chat before stays whole until the next one takes its place in one frame.
+          const now = document.querySelector("#timeline")
+          if (now === old) during.push([at(now), picture(now)])
         }
-        return { was, during }
+        return { was, during, changed: document.querySelector("#timeline") !== old, many: document.querySelectorAll(".conversation").length }
       })
-      assert.ok(seen.during.length, "the chat before is kept")
+      assert.ok(seen.changed, "the next chat has come")
+      assert.equal(seen.many, 1)
       for (const now of seen.during) assert.deepEqual(now, seen.was, end ? "at the end" : "in the middle")
     }
   },

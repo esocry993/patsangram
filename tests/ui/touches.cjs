@@ -200,7 +200,8 @@ module.exports = {
       }
       return [...new Set(frames)]
     })
-    assert.deepEqual(seen, ["last"])
+    // The next chat comes in one frame: until then the film is there, running or on its last frame, never an empty circle.
+    assert.ok(seen.length && !seen.includes("gone"), seen.join(" "))
     // The one that is heard goes on.
     await p.locator(".round-video.afloat video").waitFor()
     await p.getByLabel("Пауза").first().waitFor()
@@ -284,8 +285,8 @@ module.exports = {
       assert.equal(await inside(), end, name)
       assert.equal(await row.count(), 1, name)
     }
-    // The number of unread ones is there again, and the sign is the box.
-    assert.equal(await row.locator("em").innerText(), "4")
+    // The number of chats with something new is there again, and the sign is the box.
+    assert.equal(await row.locator("em").innerText(), "1")
     // From the archive to a folder: no such row is there, and the list begins where it was.
     await p.evaluate(() => {
       state.folders = [{ id: 5, name: { text: "Работа", entities: [] }, icon: "Work", unread: 0, loud: true, more: false, chats: [2], pinned: [] }]

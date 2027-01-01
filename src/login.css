@@ -7,8 +7,7 @@
   animation-timing-function: ease-out;
 }
 /* See swap in roster.ts. */
-:root[data-moving]
-  :is(aside > *, .conversation > :not(.walls), .empty > :not(.walls)) {
+:root[data-moving] :is(aside > *, .conversation > *, .empty > :not(.walls)) {
   opacity: 0;
   transition: opacity 0.12s ease-out;
 }

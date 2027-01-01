@@ -46,6 +46,38 @@ export function keepFolded(yes: boolean) {
 
 export const useAccounts = () => useSyncExternalStore(watch, () => state)
 
+// One person in one slot, from the entrance to the exit. The slot may be taken by somebody else
+// later, and nothing of the former one may be left for them.
+type Session = { ended: boolean; person: number; entered: boolean }
+const sessions = new Map<number, Session>()
+export const session = () => sessions.get(account())!
+// The number is 0 while the program connects again: that is no exit.
+function sit(rows: Roster["list"]) {
+  let replaced = false
+  for (const [slot, old] of sessions) {
+    const row = rows.find((a) => a.slot === slot)
+    const out =
+      old.entered &&
+      (row?.step === "phone" || row?.step === "qr" || row?.step === "setup")
+    const other = !!old.person && !!row?.id && row.id !== old.person
+    if (row && !out && !other) continue
+    old.ended = true
+    sessions.delete(slot)
+    if (slot === state.shown) replaced = true
+  }
+  for (const { slot, id, step } of rows) {
+    const now = sessions.get(slot) ?? {
+      ended: false,
+      person: 0,
+      entered: false,
+    }
+    if (id) now.person = id
+    if (step === "ready") now.entered = true
+    sessions.set(slot, now)
+  }
+  return replaced
+}
+
 // The new account is drawn behind the picture of the old one, and then they change places.
 let drawn = () => {}
 export const arrived = () => drawn()
@@ -65,6 +97,7 @@ async function swap(next: number) {
   }
   if (
     state.shown === null ||
+    state.shown === next ||
     document.hidden ||
     !settings().animations ||
     !document.startViewTransition
@@ -90,8 +123,9 @@ export function observe() {
       const next: Roster = await call("roster", { after })
       if (!live) return
       after = next.revision
+      const replaced = sit(next.list)
       set({ list: next.list })
-      if (state.shown !== next.active) await swap(next.active)
+      if (state.shown !== next.active || replaced) await swap(next.active)
       prune(next.list.map((a) => a.slot))
       own(next.list.find((a) => a.slot === account())?.id ?? 0)
     }

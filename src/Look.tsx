@@ -194,7 +194,14 @@ export function Look() {
                   <button
                     key={id}
                     aria-pressed={s.theme === id}
-                    onClick={() => set("theme")(id)}
+                    // The night of the menu comes back to the dark one that was chosen last.
+                    onClick={() =>
+                      change(
+                        id === "light"
+                          ? { theme: id }
+                          : { theme: id, night: id },
+                      )
+                    }
                   >
                     <i
                       style={{

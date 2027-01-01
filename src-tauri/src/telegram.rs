@@ -7,6 +7,23 @@ type CreateFn = unsafe extern "C" fn() -> i32;
 type SendFn = unsafe extern "C" fn(i32, *const c_char);
 type ReceiveFn = unsafe extern "C" fn(f64) -> *const c_char;
 
+// td_receive sleeps till TDLib has something to say, and what the page has asked for would wait
+// with it. TDLib answers this at once, so the one who waits wakes up, see Desk::run.
+static AWAKE: std::sync::Mutex<Option<(Telegram, i32)>> = std::sync::Mutex::new(None);
+const NUDGE: &str = "nudge";
+pub fn nudge() {
+    let awake = *AWAKE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((lib, client)) = awake {
+        lib.send(
+            client,
+            json!({"@type":"getOption","name":"version","@extra":NUDGE}),
+        )
+    }
+}
+pub fn nudged(event: &Value) -> bool {
+    event["@extra"] == NUDGE
+}
+
 // One library serves all accounts: each of them is a client with its own number, and what
 // comes for all of them comes through one door.
 #[derive(Clone, Copy)]
@@ -66,6 +83,7 @@ impl Telegram {
             id,
             json!({"@type":"getOption","name":"version","@extra":"version"}),
         );
+        *AWAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some((*self, id));
         id
     }
     pub fn send(&self, client: i32, request: Value) {
@@ -77,10 +95,14 @@ impl Telegram {
         unsafe { (self.send)(client, encoded.as_ptr().cast()) }
     }
     // Only one thread may wait here. The client is named in "@client_id".
+    #[cfg(test)]
     pub fn next(&self) -> Option<Value> {
+        self.within(std::time::Duration::from_millis(40))
+    }
+    pub fn within(&self, time: std::time::Duration) -> Option<Value> {
         // The pointer expires on the next receive/execute on this thread.
         unsafe {
-            let ptr = (self.receive)(0.04);
+            let ptr = (self.receive)(time.as_secs_f64());
             if ptr.is_null() {
                 return None;
             }
@@ -155,6 +177,41 @@ fn native_handshake_of_two_accounts() {
         }
     }
     assert_eq!(said, [[true; 3]; 2]);
+}
+
+// A press of the owner does not wait till TDLib has something to say by itself.
+#[test]
+fn a_nudge_wakes_the_one_who_waits() {
+    use std::time::{Duration, Instant};
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let lib = Telegram::open().expect("tdjson");
+    let client = lib.client();
+    // What TDLib tells about itself at first.
+    while lib.within(Duration::from_millis(600)).is_some() {}
+    let (tx, rx) = std::sync::mpsc::channel();
+    let hand = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        tx.send(Instant::now()).unwrap();
+        nudge()
+    });
+    let start = Instant::now();
+    while !lib
+        .within(Duration::from_secs(5))
+        .as_ref()
+        .is_some_and(nudged)
+    {
+        assert!(start.elapsed().as_secs() < 10, "nobody has woken up")
+    }
+    let late = rx.recv().unwrap().elapsed();
+    hand.join().unwrap();
+    lib.send(client, json!({"@type":"close"}));
+    while lib
+        .next()
+        .is_none_or(|v| v["authorization_state"]["@type"] != "authorizationStateClosed")
+    {
+        assert!(start.elapsed().as_secs() < 20, "it has not closed")
+    }
+    assert!(late < Duration::from_millis(500), "{late:?}");
 }
 
 // Writes the countries as Telegram knows them, with their codes and the way their numbers are

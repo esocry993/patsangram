@@ -1,5 +1,36 @@
 # Änderungen
 
+## 0.9.3.1 · 01.01.2027
+
+### Neu
+
+- Reagieren ohne Menü: Zeig auf eine Nachricht, und daneben erscheint eine Taste mit deiner Reaktion. Unter dem Zeiger öffnet sie sich nach oben, das Mausrad bringt die übrigen. In den Chateinstellungen lässt sie sich ausschalten.
+- In einem anderen Chat antworten. Markiere in einem Kanal, in dem du nicht schreiben kannst, ein paar Wörter und drück die rechte Taste: „Auf Zitat antworten“ fragt, in welchen Chat es soll. Solche Antworten stehen mit ihrem Zitat im Chat.
+- Das Programm öffnet sich dort und so groß, wie du es verlassen hast. War es bildschirmfüllend, ist es das wieder.
+
+### Behoben
+
+- Ein Chat öffnet sich sofort beim Klick: Name, Nachrichten und die Zeile in der Liste wechseln zusammen, ohne Pause und ohne Flackern.
+- Reaktionen sehen aus wie in Telegram.
+- Am Archiv steht, wie viele Chats dir geschrieben haben, und nicht, wie viele Nachrichten es sind.
+- In der schmalen Chatliste ist der offene Chat in der Form seines Fotos markiert, rund oder eckig.
+- Fotos und Videos öffnen sich sofort im Vollbild. Machst du das Fenster klein, sind auch die nächsten klein, bis du das große zurückholst. Die Größentaste zeigt immer das Richtige.
+- Nach dem Wechsel der Tastatursprache gibt Windows beim Tippen keinen Fehlerton mehr aus.
+- Suche: Das Wort „Suche“ bleibt an seinem Platz, und Chats, Ordner und Emojis kehren sanft zurück, wenn der Text gelöscht ist.
+- Ein Chat mit einer gelöschten Person heißt „Gelöschtes Konto“ statt „Ohne Namen“.
+- Eine Nachricht, die du beim Senden der vorigen begonnen hast, wird nicht mehr gelöscht. Ein Entwurf vom Handy kommt auch in einem geschlossenen Chat an.
+- Zitat und Linkvorschau bleiben nicht mehr vom vorigen Text zurück.
+- Meldet sich jemand anderes an, sieht er Entwürfe und Notizen der vorigen Person nicht.
+- Ein vor dem Annehmen ausgeschaltetes Mikrofon bleibt aus. Kamera und Mikrofon werden freigegeben, auch wenn der Anruf vorher endete.
+- Die Mitteilung über einen Anruf an ein anderes deiner Konten erscheint immer und verschwindet mit dem Anruf.
+- Eine Sprachnachricht wird auch bei doppeltem Drücken nur einmal gesendet. Von mehreren nacheinander gedrückten spielt die letzte.
+- Die Lautstärke ist in allen Playern gleich und kehrt zum vorigen Wert zurück, wenn der Ton wieder eingeschaltet wird.
+- Im schmalen Fotofenster passen alle Tasten hinein, auch die zum Zeichnen. Leertaste und Pfeile blättern nicht mehr, während du schreibst oder einen Regler bewegst.
+- „Einstellungen zurücksetzen“ holt auch den Standardton zurück. Name und Anzahl der Geräte werden in den Einstellungen sofort aktualisiert.
+- In einer langen Liste der Blockierten fehlt nach dem Freigeben niemand mehr.
+- Der Nachtmodus kehrt zum zuletzt benutzten dunklen Design zurück.
+- Das Menü neben der Uhr passt auch mit zehn Konten auf den Bildschirm.
+
 ## 0.9.3 · 31.12.2026
 
 ### Neu
