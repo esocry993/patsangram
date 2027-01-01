@@ -310,10 +310,10 @@ const scenarios = {
     await p.keyboard.type("черновик")
     await p.keyboard.press("Control+a")
     await p.keyboard.press("Control+b")
-    const buttons = () => p.locator(".composer form button").evaluateAll((l) => l.map((x) => x.ariaLabel))
+    const buttons = () => p.locator(".conversation:not([data-coming]) .composer form button").evaluateAll((l) => l.map((x) => x.ariaLabel))
     for (const name of ["Иван", "Тест", "Избранное", "Иван"]) {
       await p.locator(".dialog-row", { hasText: name }).click()
-      await p.locator(".chat-head", { hasText: name }).waitFor()
+      await p.locator(".conversation:not([data-coming]) .chat-head", { hasText: name }).waitFor()
       assert.deepEqual(await buttons(), ["Прикрепить", "Эмодзи и стикеры", name === "Тест" ? "Отправить" : "Записать голосовое"])
     }
     await p.locator(".dialog-row", { hasText: "Тест" }).click()
@@ -2061,11 +2061,11 @@ const scenarios = {
     await click(p, "Настройки")
     await click(p, "Настройки чатов")
     await p.getByLabel("Двойной щелчок").selectOption("react")
-    assert.equal(await p.locator(".quick-choice i").innerText(), "❤️")
+    assert.equal(await p.locator(".quick-choice i").evaluate((e) => said(e)), "❤️")
     await p.locator(".quick-choice").click()
     if (process.env.SHOTS) await p.waitForTimeout(300), await p.screenshot({ path: process.env.SHOTS + "/quick.png" })
     await p.locator(".quick-sheet").getByRole("button", { name: "🔥", exact: true }).click()
-    await p.waitForFunction(() => document.querySelector(".quick-choice i").innerText === "🔥")
+    await p.waitForFunction(() => said(document.querySelector(".quick-choice i")) === "🔥")
     // Telegram keeps it, and nothing of it stays in the settings of this computer.
     assert.deepEqual(await last(p), { kind: "quick", emoji: "🔥", custom: null })
     assert.ok(await p.evaluate(() => !("quick" in JSON.parse(localStorage.getItem("potsangram.settings")))))
@@ -2085,7 +2085,7 @@ const scenarios = {
     const first = async () => {
       await right(p, bubble(p, 7), { x: 14, y: 12 })
       await p.locator(".reactions-line button").first().waitFor()
-      const all = await p.locator(".reactions-line button").allInnerTexts()
+      const all = await p.locator(".reactions-line button").evaluateAll((l) => l.map(said))
       await p.keyboard.press("Escape")
       await p.locator(".sheet.context").waitFor({ state: "detached" })
       assert.equal(new Set(all).size, all.length)
@@ -2132,7 +2132,7 @@ const scenarios = {
     const seen = () => p.evaluate(() => [...document.querySelectorAll(".reactions-bar button:not(.reactions-more)")].filter((b) => {
       const r = b.getBoundingClientRect()
       return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-    }).map((b) => b.textContent))
+    }).map(said))
     // The quick reaction comes first, and a half of the sixth one tells that there are more.
     assert.deepEqual(await seen(), ["❤️", "👍", "🔥", "😂", "😮"])
     const cut = () => p.evaluate(() => {
@@ -2158,7 +2158,7 @@ const scenarios = {
     await p.waitForFunction(() => document.querySelector(".reactions-grid").dataset.whole)
     await p.waitForTimeout(400)
     const all = "❤️ 👍 🔥 😂 😮 😢 👎 🎉 🤔 🤯 😱 🤬 🥰 👏 🤩 🙏 👌 🕊 🤡 🥱 🥴 😍 🐳 💯 🤣 ⚡️ 🍌 🏆 💔".split(" ")
-    assert.deepEqual(await p.locator(".reactions-grid button:not(.reactions-more)").allInnerTexts(), all)
+    assert.deepEqual(await p.locator(".reactions-grid button:not(.reactions-more)").evaluateAll((l) => l.map(said)), all)
     assert.equal(await p.locator(".reactions-grid h4").count(), 0)
     const lefts = (sel) => p.locator(sel).evaluateAll((all) => all.slice(0, 8).map((b) => Math.round(b.getBoundingClientRect().x)))
     assert.deepEqual(await lefts(".reactions-line button"), await lefts(".reactions-rest .reactions-bar > button"))
@@ -2166,7 +2166,7 @@ const scenarios = {
     assert.equal((await p.locator(".reactions-more").boundingBox()).width, 0)
     const box = await p.locator(".sheet.context").boundingBox()
     assert.ok(box.y >= 0 && box.y + box.height <= 740)
-    await p.locator(".reactions-grid").getByText("🏆").click()
+    await p.locator(".reactions-grid").getByRole("button", { name: "🏆" }).click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "🏆", custom: null, remove: false })
   },
   async "reactions: the sets of emoji have a ribbon"(p) {
@@ -2213,8 +2213,8 @@ const scenarios = {
       window.got.searchEmojis = { emoji_keywords: [{ emoji: "🍌", keyword: "банан" }, { emoji: "👍", keyword: "банан" }, { emoji: "🍌", keyword: "ба" }] }
     })
     const input = p.locator(".reactions input")
-    const found = () => p.locator(".reactions-found .reactions-bar button").allInnerTexts()
-    const until = (list) => p.waitForFunction((list) => [...document.querySelectorAll(".reactions-found .reactions-bar button")].map((b) => b.textContent).join() === list, list.join())
+    const found = () => p.locator(".reactions-found .reactions-bar button").evaluateAll((l) => l.map(said))
+    const until = (list) => p.waitForFunction((list) => [...document.querySelectorAll(".reactions-found .reactions-bar button")].map(said).join() === list, list.join())
     await right(p, bubble(p, 7), { x: 14, y: 12 })
     await p.getByLabel("Все реакции").click()
     await p.waitForFunction(() => document.activeElement?.closest(".reactions"))
@@ -2273,7 +2273,7 @@ const scenarios = {
     await input.fill("ъъъ")
     await p.getByText("Ничего не нашлось").waitFor()
     await input.fill("банан")
-    await p.locator(".reactions-found button", { hasText: "🍌" }).click()
+    await p.locator(".reactions-found").getByRole("button", { name: "🍌" }).click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "🍌", custom: null, remove: false })
     // Escape closes the window, and the next menu has its actions again.
     await right(p, bubble(p, 7), { x: 14, y: 12 })
@@ -2289,10 +2289,11 @@ const scenarios = {
       chats[1].find((m) => m.id === 7).reactions = ["👍", "❤️", "🔥", "😂", "💯", "⚡"].map((emoji, i) => ({ emoji, custom: null, paid: false, count: 3, chosen: !i }))
       bump()
     })
-    await p.waitForFunction(() => [...document.querySelectorAll('[data-mid="7"] .small-face > i')].filter((i) => i.style.transform).length === 6)
+    await p.waitForFunction(() => [...document.querySelectorAll('[data-mid="7"] .small-face')].filter((e) => e.querySelector("i")?.style.transform || e.querySelector("img")?.naturalWidth).length === 6)
     const all = await bubble(p, 7).locator(".reaction-row button").evaluateAll((l) => l.map((b) => {
-      const [face, n] = [b.querySelector(".small-face").getBoundingClientRect(), b.querySelector("span:last-child").getBoundingClientRect()]
-      const k = Number(/scale\((.*?)\)/.exec(b.querySelector("i").style.transform)[1])
+      const [face, n] = [b.querySelector(".small-face").getBoundingClientRect(), b.querySelector(":scope > span:last-child").getBoundingClientRect()]
+      // The pictures of Telegram are of one size as they are.
+      const k = b.querySelector(".small-face > i") ? Number(/scale\((.*?)\)/.exec(b.querySelector("i").style.transform)[1]) : 1
       return { k, side: face.width, gap: n.left - face.right }
     }))
     for (const { k, side, gap } of all) assert.ok(k > 0.6 && k < 1.12 && side === 18 && gap >= 3, JSON.stringify(all))
@@ -3608,12 +3609,12 @@ const scenarios = {
     const bar = p.locator(".reactions-bar").first()
     const [a, b] = [await bar.boundingBox(), await p.locator(".sheet.context .row").first().boundingBox()]
     assert.ok(a.y + a.height <= b.y)
-    await bar.locator("img").waitFor()
+    await bar.locator("img").first().waitFor()
     const more = await p.getByLabel("Все реакции").boundingBox()
     assert.equal(more.width, more.height)
     if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/reactions.png" })
     // The quick one is the first, the others keep the order of the chat.
-    assert.equal(await bar.locator("button").first().innerText(), "❤️")
+    assert.equal(await bar.locator("button").first().evaluate((e) => said(e)), "❤️")
     await bar.locator("button").nth(1).click()
     assert.deepEqual((await last(p)).action, { kind: "react", emoji: "", custom: own, remove: true })
     // Any other custom emoji, where the channel allows it.

@@ -152,6 +152,8 @@ exports.installFixtures = async (page, messages, saved) => {
       window.state = state
       document.addEventListener("error", (e) => ["VIDEO", "IMG"].includes(e.target.tagName) && !e.target.matches(".attached-photo") && window.mediaError(e.target.src), true)
       window.calls = []
+// What a button of a reaction means: in the open build it is a picture of Telegram, not a letter.
+window.said = (e) => e.textContent.trim() || e.querySelector("img")?.alt || ""
       window.invoked = []
       window.art = { 77: "good", 78: "broken", 79: "external", 80: "webm", ...saved.kinds }
       const inbox = () => structuredClone({ me: 7, live: state.live ?? [0, 0], presence: state.presence, typing: state.typing, alerts_ready: true, discussion: state.discussion, current: state.discussion?.dialog ?? dialogs.find((d) => d.id === state.active) ?? null, anchor: state.anchor ?? 0, mark: state.mark ?? 0, perks: window.perks, revision: state.revision, dialogs, active: state.active, loading: false, more: false, failed: false, messages: structuredClone(state.discussion?.messages ?? chats[state.active] ?? []), ads: [], fetching: !!state.fetching, older: !!window.behind?.length, newer: !!state.newer, leading: false, problem: false, wall: state.wall ?? null, call: state.call ?? null, room: state.room ?? null, stars: state.stars === undefined ? 120 : state.stars, quick: state.quick === undefined ? { emoji: "❤", custom: null } : state.quick, giving: state.giving ?? null, stowed: !!state.stowed, stowed_unread: state.waits, folders: state.folders ?? [], pins: state.pins?.[state.active] ?? [], keyboard: state.keyboard ?? null })

@@ -321,7 +321,7 @@ module.exports = {
     if (own) return assert.deepEqual(asked, [])
     assert.ok(asked.includes("👍"), asked.join())
     await row.locator(".custom-emoji :is(img, canvas)").waitFor()
-    await p.locator('#timeline [data-mid="9"]').click({ button: "right", position: { x: 20, y: 8 } })
+    await p.locator('#timeline [data-mid="7"]').click({ button: "right", position: { x: 14, y: 12 } })
     const line = p.locator(".context .reactions-line button")
     await line.first().waitFor()
     await p.waitForFunction(() => document.querySelectorAll(".context .reactions-line button :is(img, canvas)").length >= 10)
