@@ -694,9 +694,39 @@ index 1596f4d..b090a79 100644
    }
  
 diff --git a/td/telegram/UpdatesManager.cpp b/td/telegram/UpdatesManager.cpp
-index 185ccc7..cc1cc59 100644
+index 185ccc7..e7260b1 100644
 --- a/td/telegram/UpdatesManager.cpp
 +++ b/td/telegram/UpdatesManager.cpp
+@@ -1257,11 +1257,11 @@ void UpdatesManager::on_get_updates_impl(telegram_api::object_ptr<telegram_api::
+       auto from_id = update->out_ ? td_->user_manager_->get_my_id().get() : update->user_id_;
+       auto message = telegram_api::make_object<telegram_api::message>(
+           0 /*unused*/, update->out_, update->mentioned_, update->media_unread_, update->silent_, false, false, false,
+-          false, false, false, false, false, 0, false, false, false, update->id_,
++          false, false, false, false, false, 0, false, false, false, false, update->id_,
+           telegram_api::make_object<telegram_api::peerUser>(from_id), 0, string(),
+           telegram_api::make_object<telegram_api::peerUser>(update->user_id_), nullptr, std::move(update->fwd_from_),
+-          update->via_bot_id_, 0, nullptr, std::move(update->reply_to_), update->date_, update->message_, nullptr,
+-          nullptr, std::move(update->entities_), 0, 0, nullptr, 0, string(), 0, nullptr, Auto(), update->ttl_period_, 0,
++          update->via_bot_id_, 0, nullptr, std::move(update->reply_to_), update->date_, update->message_, Auto(),
++          nullptr, nullptr, std::move(update->entities_), 0, 0, nullptr, 0, string(), 0, nullptr, Auto(), update->ttl_period_, 0,
+           0, nullptr, 0, 0, nullptr, 0, string(), nullptr);
+       on_pending_update(telegram_api::make_object<telegram_api::updateNewMessage>(std::move(message), update->pts_,
+                                                                                   update->pts_count_),
+@@ -1272,11 +1272,11 @@ void UpdatesManager::on_get_updates_impl(telegram_api::object_ptr<telegram_api::
+       auto update = telegram_api::move_object_as<telegram_api::updateShortChatMessage>(updates_ptr);
+       auto message = telegram_api::make_object<telegram_api::message>(
+           0 /*unused*/, update->out_, update->mentioned_, update->media_unread_, update->silent_, false, false, false,
+-          false, false, false, false, false, 0, false, false, false, update->id_,
++          false, false, false, false, false, 0, false, false, false, false, update->id_,
+           telegram_api::make_object<telegram_api::peerUser>(update->from_id_), 0, string(),
+           telegram_api::make_object<telegram_api::peerChat>(update->chat_id_), nullptr, std::move(update->fwd_from_),
+-          update->via_bot_id_, 0, nullptr, std::move(update->reply_to_), update->date_, update->message_, nullptr,
+-          nullptr, std::move(update->entities_), 0, 0, nullptr, 0, string(), 0, nullptr, Auto(), update->ttl_period_, 0,
++          update->via_bot_id_, 0, nullptr, std::move(update->reply_to_), update->date_, update->message_, Auto(),
++          nullptr, nullptr, std::move(update->entities_), 0, 0, nullptr, 0, string(), 0, nullptr, Auto(), update->ttl_period_, 0,
+           0, nullptr, 0, 0, nullptr, 0, string(), nullptr);
+       on_pending_update(telegram_api::make_object<telegram_api::updateNewMessage>(std::move(message), update->pts_,
+                                                                                   update->pts_count_),
 @@ -2673,7 +2673,7 @@ void UpdatesManager::on_pending_updates(vector<tl_object_ptr<telegram_api::Updat
                    }
                  }
@@ -795,7 +825,7 @@ index 5642fb8..66a0518 100644
  enum class Version : int32 {
    Initial,  // 0
 diff --git a/td/telegram/VideoNotesManager.cpp b/td/telegram/VideoNotesManager.cpp
-index 739d97f..ba1203a 100644
+index 739d97f..1383af7 100644
 --- a/td/telegram/VideoNotesManager.cpp
 +++ b/td/telegram/VideoNotesManager.cpp
 @@ -14,9 +14,15 @@
@@ -999,26 +1029,24 @@ index 739d97f..ba1203a 100644
    if (!td_->auth_manager_->is_bot()) {
      v->minithumbnail = std::move(minithumbnail);
    }
-@@ -228,10 +365,24 @@ tl_object_ptr<telegram_api::InputMedia> VideoNotesManager::get_input_media(
+@@ -228,10 +365,23 @@ tl_object_ptr<telegram_api::InputMedia> VideoNotesManager::get_input_media(
      vector<telegram_api::object_ptr<telegram_api::DocumentAttribute>> attributes;
      auto suggested_video_note_length =
          narrow_cast<int32>(td_->option_manager_->get_option_integer("suggested_video_note_length"));
 +    telegram_api::object_ptr<telegram_api::videoMessageDisplayMetadata> display_metadata;
-+    int32 attribute_flags = 0;
 +    // only a shape chosen for the whole video can be sent
 +    for (const char *name : {"heart", "hexagon", "squircle"}) {
 +      if (!video_note->display.empty() && video_note->display == get_video_note_shape_display(name)) {
 +        vector<telegram_api::object_ptr<telegram_api::videoMessageTrackEvent>> events;
 +        events.push_back(telegram_api::make_object<telegram_api::videoMessageTrackEvent>(
-+            telegram_api::videoMessageTrackEvent::INSTANT_MASK, true, 0,
-+            telegram_api::make_object<telegram_api::videoMessageTrackEventDataShape>(get_video_message_shape(name))));
++            0, true, 0,
++            telegram_api::make_object<telegram_api::videoMessageTrackEventDataShape>(
++                get_video_message_shape(Slice(name)))));
 +        display_metadata = telegram_api::make_object<telegram_api::videoMessageDisplayMetadata>(std::move(events));
-+        attribute_flags |= telegram_api::documentAttributeVideo::DISPLAY_METADATA_MASK;
 +      }
 +    }
      attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeVideo>(
--        0, true, false, false, video_note->duration,
-+        attribute_flags, true, false, false, video_note->duration,
+         0, true, false, false, video_note->duration,
          video_note->dimensions.width ? video_note->dimensions.width : suggested_video_note_length,
 -        video_note->dimensions.height ? video_note->dimensions.height : suggested_video_note_length, 0, 0.0, string()));
 +        video_note->dimensions.height ? video_note->dimensions.height : suggested_video_note_length, 0, 0.0, string(),
@@ -1106,6 +1134,33 @@ index 7c7fb53..f23e63d 100644
    }
    if (!video->file_name.empty()) {
      attributes.push_back(telegram_api::make_object<telegram_api::documentAttributeFilename>(video->file_name));
+diff --git a/td/telegram/WelcomeMessageManager.cpp b/td/telegram/WelcomeMessageManager.cpp
+index e556be5..9bf5cd2 100644
+--- a/td/telegram/WelcomeMessageManager.cpp
++++ b/td/telegram/WelcomeMessageManager.cpp
+@@ -96,9 +96,9 @@ class AddWelcomeMessageQuery final : public Td::ResultHandler {
+     auto *text = get_message_content_text(content);
+     auto entities = get_input_message_entities(td_->user_manager_.get(), text, "AddWelcomeMessageQuery");
+     send_query(G()->net_query_creator().create(
+-        telegram_api::ephemeral_sendMessage(0, invert_media, true, false, false, std::move(input_peer),
++        telegram_api::ephemeral_sendMessage(0, invert_media, true, false, false, false, std::move(input_peer),
+                                             telegram_api::make_object<telegram_api::inputUserEmpty>(), 0,
+-                                            text == nullptr ? string() : text->text, std::move(entities),
++                                            text == nullptr ? string() : text->text, Auto(), std::move(entities),
+                                             std::move(input_media.media_), nullptr,
+                                             std::move(input_media.rich_message_), Random::secure_int64(), nullptr),
+         {{dialog_id}}));
+@@ -148,8 +148,8 @@ class EditWelcomeMessageQuery final : public Td::ResultHandler {
+       entities = get_input_message_entities(td_->user_manager_.get(), text, "EditWelcomeMessageQuery");
+     }
+     send_query(G()->net_query_creator().create(telegram_api::ephemeral_editMessage(
+-        flags, invert_media, true, std::move(input_peer), telegram_api::make_object<telegram_api::inputUserEmpty>(),
+-        ephemeral_message_id.get(), text == nullptr ? string() : text->text, std::move(input_media.media_),
++        flags, invert_media, true, false, std::move(input_peer), telegram_api::make_object<telegram_api::inputUserEmpty>(),
++        ephemeral_message_id.get(), text == nullptr ? string() : text->text, Auto(), std::move(input_media.media_),
+         std::move(entities), nullptr, std::move(input_media.rich_message_))));
+   }
+ 
 diff --git a/td/telegram/cli.cpp b/td/telegram/cli.cpp
 index e8ca242..5ee9d02 100644
 --- a/td/telegram/cli.cpp
